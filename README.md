@@ -11,6 +11,11 @@ The colour-LCD original is [Perch OS](https://github.com/JobinBiju/Perch-OS).
 | ![Home, landscape](docs/home-landscape.png) | ![Settings, landscape](docs/settings-landscape-1.png) |
 | ![Home, portrait](docs/home-portrait.png) | ![Settings, portrait](docs/settings-portrait-1.png) |
 
+| Reader | |
+|---|---|
+| ![A page, landscape](docs/page-landscape.png) | ![Library](docs/library-landscape.png) |
+| ![A page, portrait](docs/page-portrait.png) | ![Reading menu](docs/menu-portrait.png) |
+
 These pictures come from the desktop simulator.
 
 ## Status
@@ -23,10 +28,12 @@ Nothing here has run on a device yet. What exists:
 - navigation and the refresh manager
 - a desktop simulator driven by scripted input
 - Home and Settings in both orientations, responding to touch and buttons
+- the reader: Library, justified and hyphenated pages, reading menu, chapter list, saved places
+- settings and reading places saved to a file on the internal volume
 
-Still to come, in order: Sticky bring-up (panel driver, touch, buttons), power and auto-rotation from the IMU, the
-reader, then weather, WiFi and Spotify. Settings are not saved yet, and the rows that open their own screen (WiFi,
-Location, Battery, Storage, About) do nothing.
+Still to come, in order: Sticky bring-up (panel driver, touch, buttons), power and auto-rotation from the IMU, then
+weather, WiFi, the web portal for uploading books, and Spotify. Book covers are not shown yet, and the Settings rows
+that open their own screen (WiFi, Location, Battery, Storage, About) do nothing.
 
 ## Layout
 
@@ -35,10 +42,11 @@ src/
   gfx/      canvas (800 x 480, 2 bits per pixel, rotation built in), fonts, icons
   hal/      what the OS needs from a board: Panel, Touch, Keys, Power, Clock, Motion, Storage, Buzzer, Env, Light
   ui/       layout in points, widgets, events and gestures, navigation, the refresh manager
-  sys/      settings and status shared by the screens
-  apps/     home, settings
+  sys/      settings and status shared by the screens, the key-value store
+  apps/     home, settings, reader (book.h is the format and layout engine)
   boards/   one folder per board; sim is the desktop simulator
-tools/      fontgen.py
+tools/      fontgen.py, book_convert.py (EPUB to the book format), sample_book.py
+sim-data/   the simulator's internal volume, with the sample book
 fonts/      Plus Jakarta Sans, Literata (OFL), Lucide icons (ISC)
 ```
 
@@ -65,6 +73,8 @@ lacks is a null pointer, and the UI leaves its controls out (Brightness appears 
 | Open | tap | |
 | Back | tap the header chevron, or swipe right | Select |
 | Next / previous page | swipe up / down | Next / Prev |
+| Reader: next / previous page | tap the right / left third, or swipe left / right | Next / Prev |
+| Reader: menu | tap the middle | |
 
 On the Sticky, Prev and Next are the Up and Down buttons and Select is the AI button.
 
@@ -91,6 +101,19 @@ build/sim log tap:350,180 key:next tap:380,108 shot:dark.png
 
 That opens Settings, turns to page 2, switches dark mode on and saves what the glass shows, printing each refresh.
 The commands are listed at the top of `src/boards/sim/main.cpp`.
+
+## Books
+
+A book is a UTF-8 text file in the `books` folder of a volume: a title and author line, chapters, one paragraph per
+line, with markers for italic and bold and soft hyphens where words may break. `src/apps/book.h` describes it. To
+convert an EPUB (English text is hyphenated) into the simulator's library:
+
+```bash
+python tools/book_convert.py "My Book.epub"
+```
+
+Each paragraph's line breaks are chosen together to keep word spacing even, then lines are justified. The place in
+each book is saved when you leave it, open the menu, change chapter, and every ten pages.
 
 ## Fonts
 

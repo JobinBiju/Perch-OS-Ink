@@ -5,10 +5,15 @@
 //   key:prev|next|select     keylong:...
 //   tick[:n]                 n minutes pass
 //   rot:n                    the device is turned to rotation n (0..3), as the IMU would report
-//   open:settings            jump to a screen
+//   open:settings|books      jump to a screen
 //   shot:file.png            save what the glass shows, as the device is held
 //   expect:fast|text|full|grey|none   fail unless the previous command caused exactly that refresh
 //   log                      print every refresh
+//   book                     print the open book's place: chapter, page, offset, percent, and the library size
+// Options, before any command:
+//   -root <dir>   the internal volume (default sim-data/flash); books are read from <dir>/books
+//   -card <dir>   a microSD card is inserted, with this content
+//   -keep         settings and reading places are saved to <root>/perch.cfg and loaded from it
 // Touches and keys go through the real gesture recogniser, and partial refreshes update only their area.
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +22,7 @@
 #include "../../ui/ui.h"
 #include "../../apps/home.h"
 #include "../../apps/settings.h"
+#include "../../apps/reader.h"
 
 // ---- minimal PNG writer: 8-bit greyscale, stored (uncompressed) deflate blocks ----
 static uint32_t crcTable[256];
@@ -70,8 +76,15 @@ struct SimPanel : hal::Panel {
     return writePng(path, view.W, view.H, g);
   }
 };
+struct SimStorage : hal::Storage {
+  const char *dir = "";
+  bool mount() override { return true; }
+  void unmount() override {}
+  const char *root() override { return dir; }
+};
 static SimPanel panel;
-static hal::Board simBoard = {"reTerminal Sticky (simulated)", 20, &panel, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+static SimStorage flash, card;
+static hal::Board simBoard = {"reTerminal Sticky (simulated)", 20, &panel, nullptr, nullptr, nullptr, nullptr, nullptr, &flash, nullptr, nullptr, nullptr, nullptr};
 static uint32_t fakeMs = 0;
 hal::Board &hal::board() { return simBoard; }
 uint32_t hal::ms() { return fakeMs; }
@@ -106,14 +119,27 @@ static void key(const char *name, int ms) {
 }
 
 int main(int argc, char **argv) {
+  int first = 1; bool keep = false; flash.dir = "sim-data/flash";
+  for (; first < argc && argv[first][0] == '-'; first++) {
+    if (!strcmp(argv[first], "-keep")) keep = true;
+    else if (!strcmp(argv[first], "-root") && first + 1 < argc) flash.dir = argv[++first];
+    else if (!strcmp(argv[first], "-card") && first + 1 < argc) { card.dir = argv[++first]; simBoard.card = &card; }
+    else fail("unknown option", argv[first]);
+  }
   fakeState(); panel.begin();
-  home::target[3] = &settingsScreen;
+  if (keep) { store::begin(flash.dir); store::loadSettings(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
+  home::target[0] = &reader::libraryScreen; home::target[3] = &settingsScreen;
   ui::push(&homeScreen); ui::flush();
-  for (int i = 1; i < argc; i++) {
+  for (int i = first; i < argc; i++) {
     const char *c = argv[i], *v = strchr(c, ':'); v = v ? v + 1 : ""; int x = 0, y = 0;
     auto is = [&](const char *name) { size_t n = strlen(name); return !strncmp(c, name, n) && (c[n] == ':' || !c[n]); };
     if (is("expect")) { if (strcmp(v, panel.last)) { fprintf(stderr, "sim: expected a %s refresh after \"%s\", got %s\n", v, argv[i - 1], panel.last); return 1; } continue; }
     if (is("log")) { panel.log = true; continue; }
+    if (is("book")) {
+      if (book::bk.isOpen()) printf("ch=%d page=%d/%d off=%d pct=%d lib=%d\n", book::bk.ch, book::bk.page + 1, book::bk.npages(), (int)(book::bk.pageStart(book::bk.page) - book::bk.data.data()), book::bk.percent(), (int)book::lib.size());
+      else printf("closed lib=%d\n", (int)book::lib.size());
+      continue;
+    }
     if (is("shot")) { if (!panel.shot(v)) fail("cannot write", v); continue; }
     panel.last = "none"; fakeMs += 1000;
     if (is("tap") && sscanf(v, "%d,%d", &x, &y) == 2) touch(x, y, 80);
@@ -128,6 +154,7 @@ int main(int argc, char **argv) {
     else if (is("tick")) { int n = *v ? atoi(v) : 1; st.min += n; st.hour = (st.hour + st.min / 60) % 24; st.min %= 60; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
     else if (is("rot")) { panel.held = atoi(v) & 3; ui::dispatch({ui::Ev::Rotate, 0, 0, (uint8_t)panel.held}); }
     else if (is("open") && !strcmp(v, "settings")) ui::push(&settingsScreen);
+    else if (is("open") && !strcmp(v, "books")) ui::push(&reader::libraryScreen);
     else fail("unknown command", c);
     ui::flush();
   }
