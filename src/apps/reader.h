@@ -146,7 +146,7 @@ struct Library : Paged {
     if (p) { rule(0, 712, W()); text(F20M, W() / 2, 776, "Add books from a browser at perch.local", CENTER); }
     drawPaging();
   }
-  void activate(int i) override { if (book::open(cv, book::lib[i].path)) push(&menuScreen); }
+  void activate(int i) override { if (book::open(cv, book::lib[i].path)) { push(&menuScreen); push(&pageScreen); } }   // straight to the page; back leads to the menu
 } libraryScreen;
 
 // the Home card: straight to the page, with the menu behind it

@@ -9,16 +9,16 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/flash/books" "$T/card/books" "$T/empty"
 cp sim-data/flash/books/welcome.txt "$T/flash/books/"
 printf '\002Card Book\nSomeone\n\001Only chapter\nA single short paragraph.\n' > "$T/card/books/card.txt"
-OPEN="tap:530,150 tap:200,200 tap:580,430"
+OPEN="tap:530,150 tap:200,200"
 is() { [ "$1" = "$2" ] || { echo "reader test: $3: expected \"$2\", got \"$1\""; exit 1; }; }
 field() { echo "$1" | tr ' ' '\n' | grep "^$2=" | cut -d= -f2; }
 
-# Home > Library > Reading menu > page one of chapter one; a page turn is a large partial update
+# Home > Library > the page (the Reading menu sits behind it) > page one of chapter one; a page turn is a large partial update
 is "$($SIM $OPEN book)" "$($SIM $OPEN key:next key:prev book)" "next then prev returns to the same page"
 $SIM $OPEN expect:text key:next expect:text key:prev expect:text key:prev expect:none
 is "$(field "$($SIM $OPEN book)" page | cut -d/ -f1)" 1 "a new book opens on page 1"
 # Next on the Reading menu starts reading as well
-is "$($SIM tap:530,150 tap:200,200 key:next book)" "$($SIM $OPEN book)" "Next from the menu opens the page"
+is "$($SIM $OPEN key:select key:next book)" "$($SIM $OPEN book)" "Next from the menu opens the page"
 
 # touch: right third and swipe left go forward, left third and swipe right go back
 A=$($SIM $OPEN key:next book)
@@ -51,7 +51,7 @@ S1=$($SIM -root "$T/flash" -keep $OPEN key:next key:next key:next key:select boo
 is "$(field "$($SIM -root "$T/flash" -keep $OPEN book)" off)" "$(field "$S1" off)" "reopened from the Library at the saved place"
 is "$(field "$($SIM -root "$T/flash" -keep tap:200,400 book)" off)" "$(field "$S1" off)" "Home's continue card opens the saved place"
 # so do the reader's settings: Large text chosen in one run is still chosen in the next
-$SIM -root "$T/flash" -keep tap:530,150 tap:200,200 tap:720,188
+$SIM -root "$T/flash" -keep $OPEN key:select tap:720,188
 grep -q '^bookfont 2$' "$T/flash/perch.cfg" || { echo "reader test: text size not saved"; exit 1; }
 is "$(field "$($SIM -root "$T/flash" -keep $OPEN book)" size)" 2 "saved text size is used after a restart"
 
