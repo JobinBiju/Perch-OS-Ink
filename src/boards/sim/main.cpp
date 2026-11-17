@@ -2,7 +2,8 @@
 // image the glass would hold. It starts on Home; each argument is one command, run in order:
 //   tap:x,y  long:x,y        touch, in pixels of the screen as it is held
 //   touch:x0,y0,x1,y1,ms     a finger down at x0,y0 for ms milliseconds, moved to x1,y1 and lifted
-//   swipe:left|right|up|down
+//   swipe:left|right|up|down   from the middle of the screen
+//   pull                     swipe down from the status bar: the control centre
 //   key:prev|next|select     keylong:...
 //   tick[:n]                 n minutes pass
 //   rot:n                    the device is turned to rotation n (0..3), as the IMU would report
@@ -25,6 +26,7 @@
 #include <string>
 #include <vector>
 #include "../../ui/ui.h"
+#include "../../ui/control.h"
 #include "../../apps/home.h"
 #include "../../apps/settings.h"
 #include "../../apps/reader.h"
@@ -155,6 +157,7 @@ static void run(const char *c, const char *prev) {
     if (!dx && !dy) fail("unknown direction", c);
     touch(ui::W() / 2, ui::H() / 2, 40, dx, dy);
   }
+  else if (is("pull")) touch(ui::W() / 2, 20, 40, 0, 160);
   else if (is("key")) key(v, 100);
   else if (is("keylong")) key(v, 900);
   else if (is("tick")) { int n = *v ? atoi(v) : 1; st.min += n; st.hour = (st.hour + st.min / 60) % 24; st.min %= 60; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
@@ -176,6 +179,8 @@ int main(int argc, char **argv) {
   }
   fakeState(); panel.begin();
   if (keep) { store::begin(flash.dir); store::loadSettings(); book::loadLast(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
+  ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen;
+  radiosChanged = [] { st.wifi = cfg.wifiOn; if (st.wifi) strcpy(st.ssid, "Home"); };
   home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen;
   spotify::command = [](int c) {
     if (c == spotify::TOGGLE) now.playing = !now.playing; else if (c == spotify::VOL_UP) now.volume = now.volume > 90 ? 100 : now.volume + 10; else if (c == spotify::VOL_DOWN) now.volume = now.volume < 10 ? 0 : now.volume - 10;

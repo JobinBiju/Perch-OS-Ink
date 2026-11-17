@@ -12,6 +12,7 @@ struct Settings {
   int fullEvery = 10;       // partial refreshes between full ones
   int bright = 128;         // frontlight, on boards that have one
   bool fahrenheit = false;
+  bool wifiOn = true, bluetooth = true, airplane = false;   // radios, switched from the control centre
   int bookFont = 1, bookSpacing = 1;   // reader text size and line spacing, 0..2
   char city[24] = "";
   bool autoLocation = false;   // place from the IP address rather than a chosen city
@@ -40,5 +41,8 @@ std::vector<std::string> places;   // cities chosen before, most recent first
 
 // the book the Home card offers to continue
 struct LastBook { bool valid = false; std::string title, path; int chapter = 0, pct = 0; };
+
+void (*radiosChanged)();   // set by the board's network service: act on cfg.wifiOn, cfg.bluetooth, cfg.airplane
+void (*sleepNow)();        // set by the power manager
 
 Settings cfg; Weather wx; Status st; LastBook last; Playing now;

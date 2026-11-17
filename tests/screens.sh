@@ -38,4 +38,28 @@ $SIM tap:700,150 expect:text key:select expect:text tap:200,280 expect:text
 $SIM tap:530,360 expect:text tap:576,350 expect:fast tap:752,432 expect:fast
 $SIM tap:530,360 keylong:next key:next key:select expect:fast
 
+# Control centre (landscape): toggles at y = 108, x = 81 Wi-Fi, 208 Bluetooth, 335 Airplane, 462 Dark, 589 Rotate,
+# 716 Sounds; pills at y = 200, x = 145 Refresh, 400 Sleep, 655 Settings.
+# a swipe down from the status bar opens it over any screen; a swipe up, or a tap below it, closes it
+$SIM pull expect:text swipe:up expect:text
+$SIM open:settings pull expect:text tap:400,400 expect:text
+# the tap that closes it does not reach the tile underneath: still on Home, where Select does nothing
+$SIM pull tap:700,400 key:select expect:none
+# a toggle is a small update, Dark is a full refresh, and so is the Refresh action, which also closes the panel
+$SIM pull tap:716,108 expect:fast
+$SIM pull tap:462,108 expect:full
+$SIM pull tap:145,200 expect:full key:select expect:none
+# the Settings pill opens Settings
+$SIM pull tap:655,200 expect:text key:select expect:text
+# toggles are saved; airplane mode switches both radios off, and switching Wi-Fi back on ends it
+rm -f "$T/perch.cfg"
+$SIM -root "$T" -keep pull tap:716,108 tap:335,108
+is "$(cfg buzzer)$(cfg airplane)$(cfg wifion)$(cfg bt)" "0100" "sounds off, airplane on, radios off"
+$SIM -root "$T" -keep pull tap:81,108
+is "$(cfg airplane)$(cfg wifion)$(cfg bt)" "010" "Wi-Fi back on ends airplane mode"
+# buttons alone: hold Select to open, Next moves the outline to Wi-Fi, Select switches it off, Select with no outline closes
+$SIM -root "$T" -keep keylong:select key:next key:select
+is "$(cfg wifion)" 0 "focus and Select switch Wi-Fi off"
+$SIM keylong:select expect:text key:select expect:text key:select expect:none
+
 echo "screens tests passed"

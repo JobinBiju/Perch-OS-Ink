@@ -68,7 +68,7 @@ inline void statusBar(bool showTime = true) {
   if (showTime) text(F22S, M, cy, timeText());
   icon(IC28, x - 14, cy, batteryIcon()); x -= 28 + 10;
   snprintf(b, sizeof b, "%d%%", st.batPct); x -= text(F22M, x, cy, b, RIGHT) + 10;
-  icon(IC24, x - 12, cy, st.wifi ? IC_WIFI : IC_WIFI_OFF); x -= 24 + 10;
+  icon(IC24, x - 12, cy, cfg.airplane ? IC_PLANE : st.wifi && cfg.wifiOn ? IC_WIFI : IC_WIFI_OFF); x -= 24 + 10;
   if (cfg.rotLock) icon(IC24, x - 12, cy, IC_LOCK);
 }
 // ---- navigation header: back chevron and title over a hairline ----
@@ -141,6 +141,8 @@ struct Screen {
 // ---- navigation: a stack of screens, the bottom one is Home ----
 Refresher refresher;
 Screen *stack[8]; int depth = 0; bool invalid = false;
+Screen *overlay = nullptr;       // drawn over the top screen and given every event while it is up
+Screen *statusSheet = nullptr;   // the overlay a swipe down from the status bar, or holding Select, brings up
 inline Screen *top() { return depth ? stack[depth - 1] : nullptr; }
 inline void invalidate() { invalid = true; }
 inline void push(Screen *s) { if (depth < 8) { stack[depth++] = s; s->enter(); invalid = true; } }
@@ -151,6 +153,8 @@ inline void setRotation(int r) { cfg.rot = r & 3; cv.setRotation(cfg.rot); refre
 inline void dispatch(const Event &e) {
   if (e.type == Ev::Rotate) { if (cfg.autoRotate && !cfg.rotLock && e.arg != cfg.rot && !(top() && top()->holdsRotation())) setRotation(e.arg); return; }
   if (e.type == Ev::Tick) invalid = true;   // the minute changed; only the pixels that differ reach the panel
+  if (overlay) { overlay->onEvent(e); return; }
+  if (statusSheet && ((e.type == Ev::Swipe && e.arg == DIR_DOWN && e.y < SB_H) || (e.type == Ev::KeyLong && e.arg == hal::ACT_SELECT))) { overlay = statusSheet; overlay->enter(); invalid = true; return; }
   Screen *s = top(); if (!s || s->onEvent(e) || depth < 2) return;
   bool back = (e.type == Ev::Tap && backHit(e.x, e.y)) || (e.type == Ev::Swipe && e.arg == DIR_RIGHT) || (e.type == Ev::Key && e.arg == hal::ACT_SELECT);
   if (back) pop();
@@ -158,7 +162,8 @@ inline void dispatch(const Event &e) {
 // Draw the top screen if anything asked for it and hand the frame to the refresh manager.
 inline void flush() {
   Screen *s = top(); if (!s || !invalid) return;
-  invalid = false; cv.mono = !s->grey(); s->draw(); refresher.flush(cv, s->grey());
+  invalid = false; cv.mono = !s->grey(); s->draw(); if (overlay) { cv.noClip(); overlay->draw(); }
+  refresher.flush(cv, s->grey());
 }
 
 // ---- a screen of selectable items, in pages ----

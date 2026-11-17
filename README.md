@@ -17,6 +17,7 @@ The colour-LCD original is [Perch OS](https://github.com/JobinBiju/Perch-OS).
 | ![Spotify](docs/spotify-landscape.png) | ![Spotify](docs/spotify-portrait.png) |
 | ![Wi-Fi](docs/wifi-landscape.png) | ![Battery](docs/battery-portrait.png) |
 | ![Keyboard](docs/keyboard-landscape.png) | ![Storage](docs/storage-portrait.png) |
+| ![Control centre](docs/control-landscape.png) | ![Control centre](docs/control-portrait.png) |
 
 These pictures come from the desktop simulator.
 
@@ -31,7 +32,7 @@ Nothing here has run on a device yet. What exists:
 - a desktop simulator: clickable in a browser, and scriptable for tests
 - every screen on the design boards, in both orientations and responding to touch and buttons: Home, Settings,
   Library, the Reading menu, the reader page, Chapters, Weather, Spotify, Wi-Fi, Location, the keyboard, Battery,
-  Storage and About
+  Storage, About and the control centre
 - justified, hyphenated book pages in three text sizes and three line spacings, with saved places
 - settings and reading places saved to a file on the internal volume
 
@@ -86,6 +87,7 @@ The screens follow the e-paper boards of the Perch design file.
 | Next / previous page of a list | swipe up / down, or tap the dots | Next / Prev |
 | Reader: next / previous page | tap the right / left third, or swipe left / right | Next / Prev |
 | Reader: back to the Reading menu | tap the middle or the chapter name | Select |
+| Control centre | swipe down from the status bar; swipe up or tap below it to close | hold Select; Prev / Next move the outline |
 
 On the Sticky, Prev and Next are the Up and Down buttons and Select is the AI button. The focus outline goes away on
 any touch, or when moved off the top of the list.
