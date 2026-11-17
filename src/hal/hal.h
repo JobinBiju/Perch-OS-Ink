@@ -53,8 +53,10 @@ struct Motion {
   virtual ~Motion() {}
 };
 
+// A volume of files. Every board has one on its internal flash, where books go by default (about 24 MB of the
+// Sticky's 32 MB); a microSD card is a second, optional volume that may be absent.
 struct Storage {
-  virtual bool mount() = 0;                       // card appears under root()
+  virtual bool mount() = 0;                       // files appear under root(); false when there is no card
   virtual void unmount() = 0;
   virtual const char *root() = 0;
   virtual ~Storage() {}
@@ -67,9 +69,10 @@ struct Light { virtual void set(uint8_t level) = 0; virtual ~Light() {} };      
 struct Board {
   const char *name;
   int partialBudget;        // partial refreshes allowed before a full one
-  Panel *panel; Touch *touch; Keys *keys; Power *power; Clock *clock; Motion *motion; Storage *storage; Buzzer *buzzer;
-  Env *env; Light *light;   // null when the board has none
+  Panel *panel; Touch *touch; Keys *keys; Power *power; Clock *clock; Motion *motion; Storage *storage; Buzzer *buzzer;   // storage: the internal flash volume
+  Storage *card; Env *env; Light *light;   // null when the board has none
 };
 Board &board();             // defined once by the board being built
+uint32_t ms();              // milliseconds since boot, likewise
 
 }  // namespace hal

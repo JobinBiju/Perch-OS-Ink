@@ -17,18 +17,34 @@ public:
   uint8_t fb[PW * PH / 4];                   // packed, row-major, leftmost pixel in the top two bits
   int W = PW, H = PH, rot = 0;               // logical size; rot 0..3 = quarter turns clockwise
   bool mono = true;
-  Rect dirty = {0, 0, 0, 0};                 // panel-native box of everything drawn since clean()
 
   Canvas() { memset(fb, 0xFF, sizeof fb); }
   void setRotation(int r) { rot = r & 3; W = rot & 1 ? PH : PW; H = rot & 1 ? PW : PH; noClip(); }
   void clip(int x, int y, int w, int h) { cx0 = x < 0 ? 0 : x; cy0 = y < 0 ? 0 : y; cx1 = x + w > W ? W : x + w; cy1 = y + h > H ? H : y + h; }
   void noClip() { cx0 = cy0 = 0; cx1 = W; cy1 = H; }
-  void clean() { dirty = {0, 0, 0, 0}; }
   void clear(Ink c = WHITE) { fillRect(0, 0, W, H, c); }
+
+  // ---- logical <-> panel-native coordinates ----
+  void toPanel(int x, int y, int &px, int &py) const {
+    switch (rot) {
+      case 0: px = x; py = y; break;
+      case 1: px = y; py = PH - 1 - x; break;
+      case 2: px = PW - 1 - x; py = PH - 1 - y; break;
+      default: px = PW - 1 - y; py = x; break;
+    }
+  }
+  void fromPanel(int px, int py, int &x, int &y) const {
+    switch (rot) {
+      case 0: x = px; y = py; break;
+      case 1: x = PH - 1 - py; y = px; break;
+      case 2: x = PW - 1 - px; y = PH - 1 - py; break;
+      default: x = py; y = PW - 1 - px; break;
+    }
+  }
 
   // ---- pixels ----
   Ink get(int x, int y) const { int px, py; toPanel(x, y, px, py); return rawGet(px, py); }
-  void set(int x, int y, Ink c) { if (x < cx0 || y < cy0 || x >= cx1 || y >= cy1) return; int px, py; toPanel(x, y, px, py); rawSet(px, py, c); grow(px, py, 1, 1); }
+  void set(int x, int y, Ink c) { if (x < cx0 || y < cy0 || x >= cx1 || y >= cy1) return; int px, py; toPanel(x, y, px, py); rawSet(px, py, c); }
 
   // ---- shapes ----
   void fillRect(int x, int y, int w, int h, Ink c) {
@@ -43,7 +59,6 @@ public:
       default: px = PW - y - h; py = x; pw = h; ph = w; break;
     }
     for (int j = py; j < py + ph; j++) for (int i = px; i < px + pw; i++) rawSet(i, j, c);
-    grow(px, py, pw, ph);
   }
   void hline(int x, int y, int w, Ink c, int t = 1) { fillRect(x, y, w, t, c); }
   void vline(int x, int y, int h, Ink c, int t = 1) { fillRect(x, y, t, h, c); }
@@ -83,25 +98,11 @@ public:
 private:
   int cx0 = 0, cy0 = 0, cx1 = PW, cy1 = PH;
 
-  void toPanel(int x, int y, int &px, int &py) const {
-    switch (rot) {
-      case 0: px = x; py = y; break;
-      case 1: px = y; py = PH - 1 - x; break;
-      case 2: px = PW - 1 - x; py = PH - 1 - y; break;
-      default: px = PW - 1 - y; py = x; break;
-    }
-  }
   Ink rawGet(int px, int py) const { return (Ink)((fb[(py * PW + px) >> 2] >> ((3 - (px & 3)) * 2)) & 3); }
   void rawSet(int px, int py, Ink c) {
     if (mono && (c == DARK || c == LIGHT)) c = c == DARK ? (((px ^ py) & 1) ? WHITE : BLACK) : (!(px & 1) && !(py & 1) ? BLACK : WHITE);   // 50% and 25% black
     uint8_t &b = fb[(py * PW + px) >> 2]; int sh = (3 - (px & 3)) * 2;
     b = (b & ~(3 << sh)) | (c << sh);
-  }
-  void grow(int px, int py, int pw, int ph) {
-    if (!dirty.w) { dirty = {px, py, pw, ph}; return; }
-    int x1 = dirty.x + dirty.w > px + pw ? dirty.x + dirty.w : px + pw, y1 = dirty.y + dirty.h > py + ph ? dirty.y + dirty.h : py + ph;
-    if (px < dirty.x) dirty.x = px; if (py < dirty.y) dirty.y = py;
-    dirty.w = x1 - dirty.x; dirty.h = y1 - dirty.y;
   }
   static int clampR(int r, int w, int h) { int m = (w < h ? w : h) / 2; return r > m ? m : r < 0 ? 0 : r; }
   // how far row j (0 = outermost) of a corner of radius r is cut in from the side
