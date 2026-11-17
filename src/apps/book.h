@@ -23,7 +23,7 @@ namespace book {
 
 // reader faces by text size (0..2) and style bits (1 italic, 2 bold)
 inline const Font &face(int size, int style = 0) {
-  static const Font *const F[3][4] = {{&RD10, &RD10I, &RD10B, &RD10Z}, {&RD12, &RD12I, &RD12B, &RD12Z}, {&RD14, &RD14I, &RD14B, &RD14Z}};
+  static const Font *const F[3][4] = {{&RD22, &RD22I, &RD22B, &RD22Z}, {&RD26, &RD26I, &RD26B, &RD26Z}, {&RD32, &RD32I, &RD32B, &RD32Z}};
   return *F[size < 0 ? 0 : size > 2 ? 2 : size][style & 3];
 }
 
@@ -71,9 +71,9 @@ struct Book {
   std::string path, title, author; std::vector<char> data; std::vector<Chapter> chapters;
   int ch = 0, page = 0, stamp = 0;
   std::vector<Line> lines; std::vector<int> pages;   // the chapter's lines; index of each page's first line
-  // geometry of the current layout, px
+  // geometry of the current layout, px: `cols` columns of `perCol` lines; the chapter's first column starts lower
   int size = -1, spacing = -1, laidW = 0, laidH = 0;
-  int textX = 0, textY = 0, textW = 0, lineH = 0, perPage = 0, perFirst = 0, headH = 0;
+  int textX = 0, textY = 0, textW = 0, colGap = 32, cols = 1, lineH = 0, perCol = 0, perFirst = 0, headH = 0;
 
   bool isOpen() const { return !chapters.empty(); }
   int npages() const { return (int)pages.size(); }
@@ -159,26 +159,32 @@ inline void breakParagraph(const std::vector<Frag> &fr, std::vector<Line> &out, 
 }
 
 // ---- layout ----
-static constexpr int FOOT = 56;   // px kept at the bottom for the page footer
-inline int indentPx() { return face(bk.size).px; }
+// Portrait is one 416 px column; landscape is two 352 px columns, like an open book. Text is 22, 26 or 32 px; each
+// size has three line heights and its own paragraph indent. As many whole lines as fit are centred between the top
+// line of chrome and the footer.
+inline int indentPx() { static const int IND[3] = {24, 28, 34}; return IND[bk.size]; }
+inline int headingLines(const Canvas &cv, int w) { std::string t; chapterNum(bk.chapters[bk.ch], t); return (int)wrapTitle(t, RD40B, w, cv).size(); }
 // lay the current chapter out for the canvas as it is now; keeps the reading position when `at` is given
 inline void paginate(const Canvas &cv, int size, int spacing, const char *at = nullptr) {
-  bk.size = size; bk.spacing = spacing; bk.laidW = cv.W; bk.laidH = cv.H;
-  const Font &f = face(size); bool tall = cv.H > cv.W;
-  bk.lineH = f.px + f.px * (5 + 4 * spacing) / 20;   // a quarter, 45% or 65% of the size between lines
-  bk.textX = tall ? 32 : 48; bk.textY = 40; bk.textW = cv.W - 2 * bk.textX;
+  static const int LINE[3][3] = {{30, 34, 38}, {36, 40, 46}, {44, 50, 56}};   // [text size][line spacing]
+  bk.size = size < 0 ? 0 : size > 2 ? 2 : size; bk.spacing = spacing < 0 ? 0 : spacing > 2 ? 2 : spacing; bk.laidW = cv.W; bk.laidH = cv.H;
+  const Font &f = face(bk.size); bool tall = cv.H > cv.W; int room = tall ? 672 : 360;
+  bk.lineH = LINE[bk.size][bk.spacing]; bk.cols = tall ? 1 : 2; bk.textX = 32;
+  int boxH = room / bk.lineH * bk.lineH; bk.textY = tall ? 48 + (704 - boxH) / 2 : 56 + (360 - boxH) / 2;
+  bk.textW = (cv.W - 2 * bk.textX - (bk.cols - 1) * bk.colGap) / bk.cols;
   const Chapter &c = bk.chapters[bk.ch]; std::string title; int num = chapterNum(c, title);
-  bk.headH = (num ? 40 : 0) + (int)wrapTitle(title, RD20B, bk.textW, cv).size() * 56 + 24;
-  bk.perPage = (cv.H - FOOT - bk.textY) / bk.lineH; bk.perFirst = (cv.H - FOOT - bk.textY - bk.headH) / bk.lineH;
-  if (bk.perPage < 1) bk.perPage = 1; if (bk.perFirst < 1) bk.perFirst = 1;
+  bk.headH = (num ? 36 : 0) + headingLines(cv, bk.textW) * 48 + 20;
+  bk.perCol = boxH / bk.lineH; bk.perFirst = (boxH - bk.headH) / bk.lineH;
+  if (bk.perCol < 1) bk.perCol = 1; if (bk.perFirst < 1) bk.perFirst = 1;
   bk.lines.clear(); bk.pages.clear();
   int spaceW = adv(f, ' '), hyphW = adv(f, '-'); std::vector<Frag> fr;
   for (const char *p = c.text; p < c.end;) {
     const char *nl = (const char *)memchr(p, '\n', c.end - p), *pe = nl ? nl : c.end;
-    if (pe > p) { fragments(fr, p, pe, size, bk.textW); breakParagraph(fr, bk.lines, bk.textW, indentPx(), spaceW, hyphW); }
+    if (pe > p) { fragments(fr, p, pe, bk.size, bk.textW); breakParagraph(fr, bk.lines, bk.textW, indentPx(), spaceW, hyphW); }
     p = pe + 1;
   }
-  for (int l = 0; l < (int)bk.lines.size(); l += bk.pages.size() == 1 ? bk.perFirst : bk.perPage) bk.pages.push_back(l);
+  int full = bk.cols * bk.perCol, first = bk.perFirst + (bk.cols - 1) * bk.perCol;
+  for (int l = 0; l < (int)bk.lines.size(); l += bk.pages.size() == 1 ? first : full) bk.pages.push_back(l);
   if (bk.pages.empty()) bk.pages.push_back(0);
   bk.page = 0;
   if (at) while (bk.page + 1 < bk.npages() && bk.pageStart(bk.page + 1) <= at) bk.page++;
@@ -189,7 +195,15 @@ inline void savePlace() {
   if (!bk.isOpen()) return;
   const Chapter &c = bk.chapters[bk.ch]; char v[64];
   snprintf(v, sizeof v, "%d %d %d %d %d", bk.ch, (int)(bk.pageStart(bk.page) - c.text), (int)(c.end - c.text), bk.stamp, bk.percent());
-  store::set(keyFor(bk.path), v); store::set("lastbook", bk.path); store::save();
+  store::set(keyFor(bk.path), v); store::set("lastbook", bk.path); store::set("lasttitle", bk.title);
+  std::string t; int num = chapterNum(c, t); last = {true, bk.title, bk.path, num ? num : bk.ch + 1, bk.percent()};
+  store::setInt("lastch", last.chapter); store::save();
+}
+// the book Home offers to continue, as the store remembers it
+inline void loadLast() {
+  last = LastBook(); last.path = store::get("lastbook"); if (last.path.empty()) return;
+  Place p; if (!loadPlace(last.path, p)) return;
+  last.valid = true; last.title = store::get("lasttitle"); last.chapter = store::getInt("lastch", p.ch + 1); last.pct = p.pct;
 }
 inline void openChapter(const Canvas &cv, int ch, const char *at = nullptr) {
   bk.ch = ch < 0 ? 0 : ch >= (int)bk.chapters.size() ? (int)bk.chapters.size() - 1 : ch;
@@ -235,37 +249,40 @@ inline bool turn(const Canvas &cv, int d) {
 }
 
 // ---- drawing ----
-inline void drawPage(Canvas &cv) {
-  const Chapter &c = bk.chapters[bk.ch]; int y = bk.textY;
-  if (bk.page == 0) {   // chapter heading
-    std::string title; int num = chapterNum(c, title);
-    if (num) { char b[24]; snprintf(b, sizeof b, "CHAPTER %d", num); cv.text(F12B, bk.textX, y + 24, b); y += 40; }
-    for (auto &l : wrapTitle(title, RD20B, bk.textW, cv)) { cv.text(RD20B, bk.textX, y + 40, l.c_str()); y += 56; }
-    y += 24;
-  }
+inline void drawLine(Canvas &cv, const Line &L, int x0, int y) {
   const Font &base = face(bk.size); int spaceW = adv(base, ' '), hyphW = adv(base, '-');
+  // measure: the pieces between spaces, and the gaps to spread the spare space over
+  int gaps = 0, width = L.hyph ? hyphW : 0; uint8_t st = L.style;
+  for (const char *p = L.s; p < L.e;) {
+    if (*p == ' ') { gaps++; p++; continue; } if (isToggle(*p)) { st ^= *p == 3 ? 1 : 2; p++; continue; }
+    const char *q = p; while (q < L.e && *q != ' ' && !isToggle(*q)) q++;
+    width += runWidth(p, q, bk.size, st); p = q;
+  }
+  int indent = L.first ? indentPx() : 0, slack = bk.textW - indent - width - gaps * spaceW;
+  bool just = !L.last && gaps > 0 && slack > 0 && slack <= bk.textW / 3;   // a very loose line reads better ragged
+  int extra = just ? slack / gaps : 0, rem = just ? slack % gaps : 0, x = x0 + indent, base_y = y + (bk.lineH + base.ascent - base.descent + 1) / 2;
+  st = L.style;
+  for (const char *p = L.s; p < L.e;) {
+    if (*p == ' ') { x += spaceW + extra + (rem > 0 ? 1 : 0); rem--; p++; continue; }
+    if (isToggle(*p)) { st ^= *p == 3 ? 1 : 2; p++; continue; }
+    const char *q = p; while (q < L.e && *q != ' ' && !isToggle(*q)) q++;
+    const Font &f = face(bk.size, st);
+    while (p < q) { uint32_t cp = utf8Next(p, q); if (cp != 0xAD) x += cv.put(f, cp, x, base_y); }
+  }
+  if (L.hyph) cv.put(face(bk.size, st), '-', x, base_y);
+}
+inline void drawPage(Canvas &cv) {
+  const Chapter &c = bk.chapters[bk.ch]; int y = bk.textY, col = 0, inCol = 0, cap = bk.perCol;
+  if (bk.page == 0) {   // chapter heading at the top of the first column
+    std::string title; int num = chapterNum(c, title);
+    if (num) { char b[24]; snprintf(b, sizeof b, "CHAPTER %d", num); cv.textMid(F20S, bk.textX, y + 14, b, BLACK, LEFT, 2); y += 36; }
+    for (auto &l : wrapTitle(title, RD40B, bk.textW, cv)) { cv.textMid(RD40B, bk.textX, y + 24, l.c_str()); y += 48; }
+    y += 20; cap = bk.perFirst;
+  }
   int first = bk.pages[bk.page], end = bk.page + 1 < bk.npages() ? bk.pages[bk.page + 1] : (int)bk.lines.size();
-  for (int i = first; i < end; i++, y += bk.lineH) {
-    const Line &L = bk.lines[i];
-    // measure: the pieces between spaces, and the gaps to spread the spare space over
-    int gaps = 0, width = L.hyph ? hyphW : 0; uint8_t st = L.style;
-    for (const char *p = L.s; p < L.e;) {
-      if (*p == ' ') { gaps++; p++; continue; } if (isToggle(*p)) { st ^= *p == 3 ? 1 : 2; p++; continue; }
-      const char *q = p; while (q < L.e && *q != ' ' && !isToggle(*q)) q++;
-      width += runWidth(p, q, bk.size, st); p = q;
-    }
-    int indent = L.first ? indentPx() : 0, slack = bk.textW - indent - width - gaps * spaceW;
-    bool just = !L.last && gaps > 0 && slack > 0 && slack <= bk.textW / 3;   // a very loose line reads better ragged
-    int extra = just ? slack / gaps : 0, rem = just ? slack % gaps : 0, x = bk.textX + indent, base_y = y + base.ascent;
-    st = L.style;
-    for (const char *p = L.s; p < L.e;) {
-      if (*p == ' ') { x += spaceW + extra + (rem > 0 ? 1 : 0); rem--; p++; continue; }
-      if (isToggle(*p)) { st ^= *p == 3 ? 1 : 2; p++; continue; }
-      const char *q = p; while (q < L.e && *q != ' ' && !isToggle(*q)) q++;
-      const Font &f = face(bk.size, st);
-      while (p < q) { uint32_t cp = utf8Next(p, q); if (cp != 0xAD) x += cv.put(f, cp, x, base_y); }
-    }
-    if (L.hyph) cv.put(face(bk.size, st), '-', x, base_y);
+  for (int i = first; i < end; i++) {
+    if (inCol == cap) { col++; inCol = 0; cap = bk.perCol; y = bk.textY; }
+    drawLine(cv, bk.lines[i], bk.textX + col * (bk.textW + bk.colGap), y); y += bk.lineH; inCol++;
   }
 }
 

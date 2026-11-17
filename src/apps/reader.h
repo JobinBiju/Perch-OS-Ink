@@ -1,7 +1,8 @@
 #pragma once
-// The reader's screens: Library, the reading page, its menu, and the chapter list.
-// Reading page: tap the right third, swipe left or press Next for the next page; the left third, swipe right or
-// Prev for the previous one; tap the middle for the menu; Select goes back to the Library.
+// The reader's screens: Library, the Reading menu for a book, the page, and the chapter list.
+// A book opens on its Reading menu; "Continue reading" goes to the page. On the page: tap the right third, swipe
+// left or press Next for the next page; the left third, swipe right or Prev for the previous one; tap the middle,
+// the chapter name at the top, or press Select to go back to the menu.
 #include "../ui/ui.h"
 #include "book.h"
 
@@ -9,81 +10,24 @@ namespace reader {
 using namespace ui;
 using book::bk;
 
-inline std::string chapterTitle(int i) { std::string t; int n = book::chapterNum(bk.chapters[i], t); return n ? std::to_string(n) + "  " + t : t; }
-inline bool nextKey(const Event &e) { return (e.type == Ev::Key && e.arg == hal::ACT_NEXT) || (e.type == Ev::Swipe && e.arg == DIR_UP); }
-inline bool prevKey(const Event &e) { return (e.type == Ev::Key && e.arg == hal::ACT_PREV) || (e.type == Ev::Swipe && e.arg == DIR_DOWN); }
-
-// ---- chapter list ----
-struct Chapters : Screen {
-  int page = 0; bool fresh = true;
-  int perPage() const { return (H() - CONTENT_Y - 28) / ROW_H; }
-  int pages() const { return ((int)bk.chapters.size() + perPage() - 1) / perPage(); }
-  void enter() override { fresh = true; }
-  void draw() override {
-    int per = perPage(), m = margin(); if (fresh) { page = bk.ch / per; fresh = false; } if (page >= pages()) page = pages() - 1;
-    cv.clear(); statusBar(); navHeader("Chapters");
-    for (int i = 0; i < per && page * per + i < (int)bk.chapters.size(); i++) {
-      int c = page * per + i, y = CONTENT_Y + i * ROW_H, cy = y + ROW_H / 2;
-      if (c == bk.ch) fillRound(m + 4, cy - 4, 8, 8, 4);
-      text(c == bk.ch ? F16B : F16, m + 28, cy, fit(c == bk.ch ? F16B : F16, chapterTitle(c), W() - 2 * m - 28).c_str());
-      if (i < per - 1 && c < (int)bk.chapters.size() - 1) rule(m + 28, y + ROW_H - 1, W() - 2 * m - 28);
-    }
-    pageFooter(page, pages());
-  }
-  void turnTo(int p) { if (p >= 0 && p < pages()) { page = p; invalidate(); } }
-  bool onEvent(const Event &e) override {
-    if (nextKey(e)) { turnTo(page + 1); return true; }
-    if (prevKey(e)) { turnTo(page - 1); return true; }
-    if (e.type == Ev::Tap && e.y >= CONTENT_Y) {
-      int c = page * perPage() + (e.y - CONTENT_Y) / ROW_H;
-      if ((e.y - CONTENT_Y) / ROW_H < perPage() && c < (int)bk.chapters.size()) { book::openChapter(cv, c); book::savePlace(); pop(); pop(); }   // back to the page
-      return true;
-    }
-    return false;
-  }
-} chaptersScreen;
-
-// ---- reading menu: text size, line spacing, chapters, orientation lock ----
-struct Menu : Screen {
-  struct Geo { Rect size, spacing; int capY1, capY2, rowY, noteY; };
-  Geo geo() const {
-    int m = margin(), w = W() - 2 * m;
-    if (portrait()) return {{m, 72, w, 32}, {m, 132, w, 32}, 62, 122, 176, 276};
-    int half = (w - 16) / 2; return {{m, 72, half, 32}, {m + half + 16, 72, half, 32}, 62, 62, 112, 216};
-  }
-  void draw() override {
-    static const char *const SIZES[] = {"Small", "Medium", "Large"}, *const SPACE[] = {"Tight", "Normal", "Loose"};
-    Geo g = geo(); char b[64];
-    cv.clear(); statusBar(); navHeader(fit(F16B, bk.title, W() - 2 * margin() - 20).c_str());
-    text(F12B, g.size.x, g.capY1, "TEXT SIZE"); segmented(g.size.x, g.size.y, g.size.w, g.size.h, SIZES, 3, cfg.bookFont);
-    text(F12B, g.spacing.x, g.capY2, "LINE SPACING"); segmented(g.spacing.x, g.spacing.y, g.spacing.w, g.spacing.h, SPACE, 3, cfg.bookSpacing);
-    rowValue(g.rowY, IC_LIBRARY, "Chapters", fit(F12, chapterTitle(bk.ch), W() - 2 * margin() - 136).c_str());
-    rowSwitch(g.rowY + ROW_H, IC_LOCK, "Lock rotation", cfg.readLock, true);
-    snprintf(b, sizeof b, "%d%% read  \xC2\xB7  chapter %d of %d", bk.percent(), bk.ch + 1, (int)bk.chapters.size());
-    text(F12, W() / 2, g.noteY, b, CENTER);
-  }
-  bool onEvent(const Event &e) override {
-    if (e.type != Ev::Tap || e.y < CONTENT_Y) return false;
-    Geo g = geo(); int s;
-    if ((s = segmentAt(g.size.x, g.size.y, g.size.w, g.size.h, 3, e.x, e.y)) >= 0) cfg.bookFont = s;
-    else if ((s = segmentAt(g.spacing.x, g.spacing.y, g.spacing.w, g.spacing.h, 3, e.x, e.y)) >= 0) cfg.bookSpacing = s;
-    else if (e.y >= g.rowY && e.y < g.rowY + ROW_H) { push(&chaptersScreen); return true; }
-    else if (e.y >= g.rowY + ROW_H && e.y < g.rowY + 2 * ROW_H) cfg.readLock = !cfg.readLock;
-    else return true;
-    store::saveSettings(); invalidate(); return true;
-  }
-} menuScreen;
+inline std::string chapterLabel(int i) { std::string t; int n = book::chapterNum(bk.chapters[i], t); return n ? "Chapter " + std::to_string(n) : t; }
 
 // ---- the page ----
 struct Page : Screen {
-  bool holdsRotation() const override { return cfg.readLock; }
   void draw() override {
     if (bk.laidW != cv.W || bk.laidH != cv.H || bk.size != cfg.bookFont || bk.spacing != cfg.bookSpacing)   // turned, or restyled from the menu
       book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page));
-    cv.clear(); book::drawPage(cv);
-    char b[32]; snprintf(b, sizeof b, "%d / %d", bk.page + 1, bk.npages());
-    int x = bk.textX / S, cy = H() - 12, pw = text(F12, W() - x, cy, b, RIGHT);
-    text(F12, x, cy, fit(F12, chapterTitle(bk.ch), W() - 2 * x - pw - 16).c_str());
+    cv.clear();
+    // one quiet line of chrome: back and chapter on the left, clock and battery on the right
+    icon(IC24, 28, 28, IC_CHEVRON_LEFT); icon(IC26, W() - 24 - 13, 28, batteryIcon());
+    int tw = text(F20M, W() - 24 - 26 - 10, 28, timeText(), RIGHT);
+    text(F20M, 46, 28, fit(F20M, chapterLabel(bk.ch), W() - 46 - 24 - 26 - 10 - tw - 24));
+    book::drawPage(cv);
+    // footer: progress through the book as a hairline, page in chapter on the left, book percent on the right
+    int y = H() - 52, w = W() - 64, pct = bk.percent(); char b[24];
+    fill(32, y, w, 2, LIGHT); fill(32, y, w * pct / 100 < 2 ? 2 : w * pct / 100, 2, BLACK);
+    snprintf(b, sizeof b, "%d / %d", bk.page + 1, bk.npages()); text(F20M, 32, y + 24, b);
+    snprintf(b, sizeof b, "%d%%", pct); text(F20M, W() - 32, y + 24, b, RIGHT);
   }
   void turn(int d) { int ch = bk.ch; if (!book::turn(cv, d)) return; if (bk.ch != ch || ++turns % 10 == 0) book::savePlace(); invalidate(); }
   bool onEvent(const Event &e) override {
@@ -91,7 +35,8 @@ struct Page : Screen {
     if (e.type == Ev::Key && e.arg == hal::ACT_PREV) { turn(-1); return true; }
     if (e.type == Ev::Swipe && (e.arg == DIR_LEFT || e.arg == DIR_RIGHT)) { turn(e.arg == DIR_LEFT ? 1 : -1); return true; }
     if (e.type == Ev::Tap) {
-      if (e.x < W() / 3) turn(-1); else if (e.x >= W() - W() / 3) turn(1); else { book::savePlace(); push(&menuScreen); }
+      if (e.y < 56 && e.x < W() / 2) { book::savePlace(); pop(); }
+      else if (e.x < W() / 3) turn(-1); else if (e.x >= W() - W() / 3) turn(1); else { book::savePlace(); pop(); }
       return true;
     }
     if (e.type == Ev::Key && e.arg == hal::ACT_SELECT) book::savePlace();   // leaving: the system's "back" follows
@@ -101,39 +46,110 @@ private:
   int turns = 0;
 } pageScreen;
 
-// ---- library ----
-struct Library : Screen {
-  static constexpr int LROW = 48;
-  int page = 0;
-  int perPage() const { return (H() - CONTENT_Y - 24) / LROW; }
-  int pages() const { int n = (int)book::lib.size(); return n ? (n + perPage() - 1) / perPage() : 1; }
-  void enter() override { book::scan(); page = 0; }
+// ---- chapter list: 64 px rows, ten to a portrait page, two columns of five in landscape ----
+struct Chapters : Paged {
+  static constexpr int CROW = 64;
+  bool fresh = true;
+  int count() override { return (int)bk.chapters.size(); }
+  int perCol() { return (H() - CONTENT_Y - 48) / CROW; }
+  int cols() { return portrait() ? 1 : 2; }
+  int perPage() override { return perCol() * cols(); }
+  int dotsY() override { return H() - 17; }
+  Rect slot(int k) override { int cw = W() / cols(); return {(k / perCol()) * cw, CONTENT_Y + (k % perCol()) * CROW, cw, CROW}; }
+  void enter() override { fresh = true; focus = -1; }
   void draw() override {
-    int per = perPage(), m = margin(), n = (int)book::lib.size(); if (page >= pages()) page = pages() - 1;
-    cv.clear(); statusBar(); navHeader("Books");
-    if (!n) { text(F16B, W() / 2, H() / 2 - 4, "No books yet", CENTER); text(F12, W() / 2, H() / 2 + 20, "Copy books into the books folder", CENTER); return; }
-    for (int i = 0; i < per && page * per + i < n; i++) {
-      const book::Entry &b = book::lib[page * per + i]; int y = CONTENT_Y + i * LROW; char pc[8];
-      if (b.stamp) snprintf(pc, sizeof pc, "%d%%", b.pct); else snprintf(pc, sizeof pc, "New");
-      icon(IC16, m + 8, y + 16, IC_BOOK_OPEN);
-      text(F16, m + 28, y + 16, fit(F16, b.title, W() - 2 * m - 28).c_str());
-      int pw = text(F12, W() - m, y + 34, pc, RIGHT);
-      text(F12, m + 28, y + 34, fit(F12, b.author, W() - 2 * m - 28 - pw - 12).c_str());
-      if (i < per - 1 && page * per + i < n - 1) rule(m + 28, y + LROW - 1, W() - 2 * m - 28);
+    if (fresh) { page = bk.ch / perPage(); fresh = false; } clamp();
+    cv.clear(); statusBar(); navHeader("Chapters");
+    int per = perPage(), n = count();
+    for (int k = 0; k < per && page * per + k < n; k++) {
+      int c = page * per + k; Rect r = slot(k); int cy = r.y + CROW / 2; bool cur = c == bk.ch;
+      std::string title; int num = book::chapterNum(bk.chapters[c], title); char nb[8]; snprintf(nb, sizeof nb, "%d", num);
+      if (cur) { fill(r.x, r.y, r.w, r.h); icon(IC24, r.x + r.w - 24 - 12, cy, IC_BOOKMARK, WHITE); }
+      if (num) text(cur ? F26B : F26S, r.x + 24, cy, nb, LEFT, cur ? WHITE : BLACK);
+      text(cur ? F26B : F26, r.x + 72, cy, fit(cur ? F26B : F26, title, r.w - 72 - 24 - (cur ? 36 : 0)), LEFT, cur ? WHITE : BLACK);
+      bool lastInCol = k % perCol() == perCol() - 1 || c == n - 1, nextCur = c + 1 == bk.ch && !lastInCol;
+      if (!cur && !lastInCol && !nextCur) rule(r.x + 24, r.y + CROW - 1, r.w - 48);
     }
-    pageFooter(page, pages());
+    if (cols() == 2) fill(W() / 2, CONTENT_Y + 16, 1, perCol() * CROW - 32);
+    drawPaging();
   }
-  void turnTo(int p) { if (p >= 0 && p < pages()) { page = p; invalidate(); } }
+  void activate(int i) override { book::openChapter(cv, i); book::savePlace(); pop(); push(&pageScreen); }   // menu > page
+} chaptersScreen;
+
+// ---- Reading menu: the book, text size, line spacing, chapters, continue ----
+struct Menu : Screen {
+  struct Geo { Rect cover, size, spacing, chapters, go; int cap1, cap2; };
+  Geo geo() const {
+    if (portrait()) return {{24, 140, 112, 168}, {24, 376, 432, 64}, {24, 492, 432, 64}, {24, 584, 432, 80}, {24, 696, 432, 80}, 356, 472};
+    return {{24, 136, 104, 156}, {392, 160, 384, 56}, {392, 260, 384, 56}, {392, 332, 384, 60}, {392, 404, 384, 60}, 140, 240};
+  }
+  void draw() override {
+    static const char *const SIZES[] = {"Small", "Medium", "Large"}, *const SPACE[] = {"Tight", "Normal", "Loose"};
+    Geo g = geo(); bool p = portrait(); char b[16]; std::string lines[3];
+    cv.clear(); statusBar(); navHeader("Reading");
+    cover(g.cover, bk.title, F28B); snprintf(b, sizeof b, "%d%%", bk.percent());
+    if (p) {   // title, author and progress beside the cover, centred on it
+      int x = 160, w = W() - x - 24, n = wrap(F30B, bk.title, w, 3, lines), h = n * 38 + 6 + 30 + 12 + 28, y = g.cover.y + g.cover.h / 2 - h / 2;
+      for (int i = 0; i < n; i++, y += 38) text(F30B, x, y + 19, lines[i]);
+      y += 6; text(F24, x, y + 15, fit(F24, bk.author, w)); y += 30 + 12;
+      int pw = text(F22S, x + w, y + 14, b, RIGHT); bar(x, y + 14, w - pw - 12, bk.percent());
+    } else {   // under the cover, in the left column
+      int x = 24, w = 336, y = g.cover.y + g.cover.h + 16, n = wrap(F28B, bk.title, w, 2, lines);
+      for (int i = 0; i < n; i++, y += 36) text(F28B, x, y + 18, lines[i]);
+      y += 6; text(F22, x, y + 14, fit(F22, bk.author, w)); y += 28 + 16;
+      if (y + 28 <= H() - 8) { int pw = text(F22S, x + w, y + 14, b, RIGHT); bar(x, y + 14, w - pw - 12, bk.percent()); }
+    }
+    caption(g.size.x, g.cap1, "TEXT SIZE"); segmented(g.size, SIZES, 3, cfg.bookFont, p ? F24 : F22, p ? F24S : F22S);
+    caption(g.spacing.x, g.cap2, "LINE SPACING"); segmented(g.spacing, SPACE, 3, cfg.bookSpacing, p ? F24 : F22, p ? F24S : F22S);
+    card(g.chapters); int cy = g.chapters.y + g.chapters.h / 2, rx = g.chapters.x + g.chapters.w - 18;
+    icon(IC28, g.chapters.x + 36, cy, IC_LIST); text(F28, g.chapters.x + 64, cy, "Chapters");
+    icon(IC28, rx - 14, cy, IC_CHEVRON_RIGHT); text(F22, rx - 28 - 14, cy, fit(F22, chapterLabel(bk.ch), g.chapters.w - 64 - 130 - 80), RIGHT);
+    button(g.go, "Continue reading", true, F28B);
+  }
   bool onEvent(const Event &e) override {
-    if (nextKey(e)) { turnTo(page + 1); return true; }
-    if (prevKey(e)) { turnTo(page - 1); return true; }
-    if (e.type == Ev::Tap && e.y >= CONTENT_Y) {
-      int row = (e.y - CONTENT_Y) / LROW, i = page * perPage() + row;
-      if (row < perPage() && i < (int)book::lib.size() && book::open(cv, book::lib[i].path)) push(&pageScreen);
-      return true;
-    }
-    return false;
+    if (e.type == Ev::Key && e.arg == hal::ACT_NEXT) { push(&pageScreen); return true; }   // Next from the menu starts reading
+    if (e.type != Ev::Tap || e.y < CONTENT_Y) return false;
+    Geo g = geo(); int s;
+    if ((s = segmentAt(g.size, 3, e.x, e.y)) >= 0) cfg.bookFont = s;
+    else if ((s = segmentAt(g.spacing, 3, e.x, e.y)) >= 0) cfg.bookSpacing = s;
+    else if (inside(g.chapters, e.x, e.y)) { push(&chaptersScreen); return true; }
+    else if (inside(g.go, e.x, e.y) || inside(g.cover, e.x, e.y)) { push(&pageScreen); return true; }
+    else return true;
+    book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page));   // the place and percent stay true to the new layout
+    store::saveSettings(); invalidate(); return true;
   }
+} menuScreen;
+
+// ---- library: 148 px rows in portrait, a 2 x 2 shelf of cards in landscape ----
+struct Library : Paged {
+  int count() override { return (int)book::lib.size(); }
+  int perPage() override { return 4; }
+  int dotsY() override { return portrait() ? H() - 45 : H() - 17; }
+  Rect slot(int k) override { return portrait() ? Rect{0, CONTENT_Y + k * 148, W(), 148} : Rect{24 + (k % 2) * 384, 128 + (k / 2) * 156, 368, 140}; }
+  Rect focusRect(int k) override { Rect r = slot(k); return portrait() ? Rect{8, r.y + 4, r.w - 16, r.h - 8} : r; }
+  void enter() override { book::scan(); page = 0; focus = -1; }
+  void draw() override {
+    clamp(); bool p = portrait(); int n = count(), per = perPage();
+    cv.clear(); statusBar(); navHeader("Library");
+    if (!n) { text(F28S, W() / 2, H() / 2 - 8, "No books yet", CENTER); text(F22, W() / 2, H() / 2 + 32, "Add books from a browser at perch.local", CENTER); return; }
+    for (int k = 0; k < per && page * per + k < n; k++) {
+      const book::Entry &b = book::lib[page * per + k]; Rect r = slot(k); int cy = r.y + r.h / 2;
+      int cw = p ? 80 : 72, ch = p ? 120 : 108, x = r.x + (p ? 24 : 18), tx = x + cw + 20, tw = r.x + r.w - (p ? 24 : 18) - tx;
+      if (!p) card(r); else if (k < per - 1 && page * per + k < n - 1) rule(0, r.y + r.h - 1, W());
+      cover({x, cy - ch / 2, cw, ch}, b.title, F24B);
+      std::string lines[2]; int nl = wrap(F26S, b.title, tw, 2, lines), h = nl * 32 + 4 + 28 + 4 + 28, y = cy - h / 2;
+      for (int i = 0; i < nl; i++, y += 32) text(F26S, tx, y + 16, lines[i]);
+      y += 4; text(F22, tx, y + 14, fit(F22, b.author, tw)); y += 28 + 4;
+      if (b.stamp) { char pc[8]; snprintf(pc, sizeof pc, "%d%%", b.pct); bar(tx, y + 14, 120, b.pct, 6); text(F20M, tx + 132, y + 14, pc); }
+      else { int pw = width(F20S, "New") + 20; outline(tx, y, pw, 28, 14); text(F20S, tx + pw / 2, y + 14, "New", CENTER); }
+    }
+    if (p) { rule(0, 712, W()); text(F20M, W() / 2, 776, "Add books from a browser at perch.local", CENTER); }
+    drawPaging();
+  }
+  void activate(int i) override { if (book::open(cv, book::lib[i].path)) push(&menuScreen); }
 } libraryScreen;
+
+// the Home card: straight to the page, with the menu behind it
+inline void openLast() { if (book::open(cv, last.path)) { push(&menuScreen); push(&pageScreen); } }
 
 }  // namespace reader
