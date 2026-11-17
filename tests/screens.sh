@@ -32,4 +32,10 @@ is "$(cfg autoloc)" 0 "a typed city turns Automatic off"
 $SIM -root "$T" -keep tap:700,360 tap:400,232 tap:600,152 tap:88,329 tap:88,329 tap:730,385 tap:66,441 tap:50,273 tap:710,441
 is "$(cfg city)" "A1" "backspace and the digit layer"
 
+# Home: the Weather tile (700,150) and the weather card (200,280) open Weather; the Spotify tile (530,360) opens Spotify
+$SIM tap:700,150 expect:text key:select expect:text tap:200,280 expect:text
+# Spotify: play / pause (576,350) and the volume stepper (752,432) are small updates; buttons reach them through focus
+$SIM tap:530,360 expect:text tap:576,350 expect:fast tap:752,432 expect:fast
+$SIM tap:530,360 keylong:next key:next key:select expect:fast
+
 echo "screens tests passed"

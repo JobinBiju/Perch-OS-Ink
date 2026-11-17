@@ -16,7 +16,14 @@ struct Settings {
   char city[24] = "";
   bool autoLocation = false;   // place from the IP address rather than a chosen city
 };
-struct Weather { bool valid = false; int code = 0, temp = 0, hi = 0, lo = 0; char cond[24] = ""; };
+struct Day { int wday = 0, code = 0, lo = 0, hi = 0; };
+struct Weather {
+  bool valid = false; int code = 0, temp = 0, hi = 0, lo = 0; char cond[24] = "";   // temperatures in Celsius
+  int humidity = 0, wind = 0;   // percent, km/h
+  Day days[5];                  // today first
+};
+// what Spotify is playing, as last polled
+struct Playing { bool valid = false, playing = false; std::string title, artist, device; int posSec = 0, durSec = 0, volume = 0; };
 struct Status {
   int hour = 0, min = 0, wday = 0, day = 1, month = 1;   // wday 0 = Sunday, month 1..12
   bool wifi = false; char ssid[33] = "";
@@ -34,4 +41,4 @@ std::vector<std::string> places;   // cities chosen before, most recent first
 // the book the Home card offers to continue
 struct LastBook { bool valid = false; std::string title, path; int chapter = 0, pct = 0; };
 
-Settings cfg; Weather wx; Status st; LastBook last;
+Settings cfg; Weather wx; Status st; LastBook last; Playing now;

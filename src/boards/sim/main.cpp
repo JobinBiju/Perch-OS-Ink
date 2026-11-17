@@ -30,6 +30,8 @@
 #include "../../apps/reader.h"
 #include "../../apps/info.h"
 #include "../../apps/network.h"
+#include "../../apps/weather.h"
+#include "../../apps/spotify.h"
 
 // ---- minimal PNG writer: 8-bit greyscale, stored (uncompressed) deflate blocks ----
 static uint32_t crcTable[256];
@@ -107,6 +109,8 @@ static void fakeState() {
   strcpy(cfg.city, "Kochi"); places = {"Kochi"};
   networks = {{"Studio", -52, true, true}, {"Cafe Guest", -66, false, false}, {"Neighbour 5G", -71, true, false}, {"Printer-Setup", -80, false, false}, {"Upstairs", -84, true, false}, {"Mobile hotspot", -88, true, false}};
   wx.valid = true; wx.code = 2; wx.temp = 29; wx.hi = 31; wx.lo = 24; strcpy(wx.cond, "Partly cloudy");
+  wx.humidity = 58; wx.wind = 4; wx.days[0] = {2, 2, 24, 31}; wx.days[1] = {3, 53, 24, 29}; wx.days[2] = {4, 63, 23, 28}; wx.days[3] = {5, 2, 24, 31}; wx.days[4] = {6, 0, 25, 33};
+  now = {true, true, "Suzume (feat. Toaka)", "RADWIMPS", "iPhone", 36, 236, 70};
 }
 
 static home::Home homeScreen;
@@ -172,7 +176,11 @@ int main(int argc, char **argv) {
   }
   fakeState(); panel.begin();
   if (keep) { store::begin(flash.dir); store::loadSettings(); book::loadLast(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
-  home::target[0] = &reader::libraryScreen; home::target[3] = &settingsScreen; home::openLastBook = reader::openLast;
+  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen;
+  spotify::command = [](int c) {
+    if (c == spotify::TOGGLE) now.playing = !now.playing; else if (c == spotify::VOL_UP) now.volume = now.volume > 90 ? 100 : now.volume + 10; else if (c == spotify::VOL_DOWN) now.volume = now.volume < 10 ? 0 : now.volume - 10;
+    else now.posSec = 0;
+  }; home::openLastBook = reader::openLast;
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   network::connect = [](const std::string &ssid, const std::string &) { st.wifi = true; snprintf(st.ssid, sizeof st.ssid, "%s", ssid.c_str()); };
   network::forget = [] { st.wifi = false; st.ssid[0] = 0; };

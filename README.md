@@ -13,6 +13,10 @@ The colour-LCD original is [Perch OS](https://github.com/JobinBiju/Perch-OS).
 | ![Library](docs/library-landscape.png) | ![Library](docs/library-portrait.png) |
 | ![Reading menu](docs/reading-landscape.png) | ![Reading menu](docs/reading-portrait.png) |
 | ![A page](docs/page-landscape.png) | ![A page](docs/page-portrait.png) |
+| ![Weather](docs/weather-landscape.png) | ![Weather](docs/weather-portrait.png) |
+| ![Spotify](docs/spotify-landscape.png) | ![Spotify](docs/spotify-portrait.png) |
+| ![Wi-Fi](docs/wifi-landscape.png) | ![Battery](docs/battery-portrait.png) |
+| ![Keyboard](docs/keyboard-landscape.png) | ![Storage](docs/storage-portrait.png) |
 
 These pictures come from the desktop simulator.
 
@@ -25,14 +29,18 @@ Nothing here has run on a device yet. What exists:
 - events and the gesture recogniser (tap, long press, swipe, short and long button presses)
 - navigation and the refresh manager
 - a desktop simulator: clickable in a browser, and scriptable for tests
-- Home, Settings, Library, the Reading menu, the reader page and the chapter list, built to the design boards in
-  both orientations and responding to touch and buttons
+- every screen on the design boards, in both orientations and responding to touch and buttons: Home, Settings,
+  Library, the Reading menu, the reader page, Chapters, Weather, Spotify, Wi-Fi, Location, the keyboard, Battery,
+  Storage and About
 - justified, hyphenated book pages in three text sizes and three line spacings, with saved places
 - settings and reading places saved to a file on the internal volume
 
+The screens are ahead of the services behind them. In the simulator the weather, the Wi-Fi scan, the Spotify track
+and the battery figures are fixed sample values; connecting, forgetting a network and the Spotify controls change
+only what is shown. Covers and album art are placeholders on grey.
+
 Still to come, in order: Sticky bring-up (panel driver, touch, buttons), power and auto-rotation from the IMU, then
-Weather, Spotify, Wi-Fi and the web portal for uploading books. Covers are initials on grey until real ones are
-drawn, and the Settings rows that open their own screen (Wi-Fi, Location, Battery, Storage, About) do nothing yet.
+the services: Wi-Fi, time, weather, Spotify and the web portal for uploading books.
 
 ## Layout
 
@@ -42,7 +50,7 @@ src/
   hal/      what the OS needs from a board: Panel, Touch, Keys, Power, Clock, Motion, Storage, Buzzer, Env, Light
   ui/       widgets, paged screens with button focus, events and gestures, navigation, the refresh manager
   sys/      settings and status shared by the screens, the key-value store
-  apps/     home, settings, reader (book.h is the format and layout engine)
+  apps/     home, settings, reader (book.h is the format and layout engine), weather, spotify, network, info
   boards/   one folder per board; sim is the desktop simulator
 tools/      fontgen.py and svgicon.py (fonts and icons), book_convert.py (EPUB to the book format), simview.py
 icons/      the Lucide icons the screens use, as SVG
