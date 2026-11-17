@@ -15,8 +15,8 @@ shots: $(SIM)
 	@mkdir -p sim-out
 	$(SIM) shot:sim-out/home-landscape.png open:settings shot:sim-out/settings-landscape.png tap:700,392 shot:sim-out/settings-dark.png
 	$(SIM) rot:1 shot:sim-out/home-portrait.png open:settings shot:sim-out/settings-portrait.png key:next shot:sim-out/settings-portrait-2.png
-	$(SIM) open:books shot:sim-out/library-landscape.png tap:200,200 key:select shot:sim-out/reading-landscape.png tap:580,430 key:next shot:sim-out/page-landscape.png tap:400,240 tap:580,360 shot:sim-out/chapters-landscape.png
-	$(SIM) rot:1 open:books shot:sim-out/library-portrait.png tap:200,200 key:select shot:sim-out/reading-portrait.png tap:240,730 shot:sim-out/page-portrait.png tap:240,400 tap:240,620 shot:sim-out/chapters-portrait.png
+	$(SIM) open:books shot:sim-out/library-landscape.png tap:200,200 tap:400,240 shot:sim-out/reading-landscape.png tap:580,430 key:next shot:sim-out/page-landscape.png tap:400,240 tap:580,360 shot:sim-out/chapters-landscape.png
+	$(SIM) rot:1 open:books shot:sim-out/library-portrait.png tap:200,200 tap:240,400 shot:sim-out/reading-portrait.png tap:240,730 shot:sim-out/page-portrait.png tap:240,400 tap:240,620 shot:sim-out/chapters-portrait.png
 	$(SIM) keylong:next key:next key:next shot:sim-out/home-focus.png
 	$(SIM) pull shot:sim-out/control-landscape.png rot:1 shot:sim-out/control-portrait.png
 	$(SIM) tap:700,150 shot:sim-out/weather-landscape.png key:select tap:530,360 shot:sim-out/spotify-landscape.png key:select tap:700,360 tap:400,152 shot:sim-out/wifi-landscape.png tap:600,364 shot:sim-out/keyboard-landscape.png

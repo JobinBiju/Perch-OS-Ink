@@ -1,8 +1,8 @@
 #pragma once
 // The reader's screens: Library, the Reading menu for a book, the page, and the chapter list.
-// A book opens on its Reading menu; "Continue reading" goes to the page. On the page: tap the right third, swipe
-// left or press Next for the next page; the left third, swipe right or Prev for the previous one; tap the middle,
-// the chapter name at the top, or press Select to go back to the menu.
+// As on the LCD Perch, a book opens straight on its page. On the page: tap the right third, swipe left or press Next
+// for the next page; the left third, swipe right or Prev for the previous one. Tapping the middle opens the Reading
+// menu over the page, and "Continue reading" closes it; the chapter name at the top or Select go back to the Library.
 #include "../ui/ui.h"
 #include "book.h"
 
@@ -13,6 +13,7 @@ using book::bk;
 inline std::string chapterLabel(int i) { std::string t; int n = book::chapterNum(bk.chapters[i], t); return n ? "Chapter " + std::to_string(n) : t; }
 
 // ---- the page ----
+Screen *menu();   // the Reading menu, defined below
 struct Page : Screen {
   void draw() override {
     if (bk.laidW != cv.W || bk.laidH != cv.H || bk.size != cfg.bookFont || bk.spacing != cfg.bookSpacing)   // turned, or restyled from the menu
@@ -36,7 +37,7 @@ struct Page : Screen {
     if (e.type == Ev::Swipe && (e.arg == DIR_LEFT || e.arg == DIR_RIGHT)) { turn(e.arg == DIR_LEFT ? 1 : -1); return true; }
     if (e.type == Ev::Tap) {
       if (e.y < 56 && e.x < W() / 2) { book::savePlace(); pop(); }
-      else if (e.x < W() / 3) turn(-1); else if (e.x >= W() - W() / 3) turn(1); else { book::savePlace(); pop(); }
+      else if (e.x < W() / 3) turn(-1); else if (e.x >= W() - W() / 3) turn(1); else { book::savePlace(); push(menu()); }   // the middle: the Reading menu, over the page
       return true;
     }
     if (e.type == Ev::Key && e.arg == hal::ACT_SELECT) book::savePlace();   // leaving: the system's "back" follows
@@ -73,7 +74,7 @@ struct Chapters : Paged {
     if (cols() == 2) fill(W() / 2, CONTENT_Y + 16, 1, perCol() * CROW - 32);
     drawPaging();
   }
-  void activate(int i) override { book::openChapter(cv, i); book::savePlace(); pop(); push(&pageScreen); }   // menu > page
+  void activate(int i) override { book::openChapter(cv, i); book::savePlace(); pop(); pop(); }   // chapters and the menu close onto the page
 } chaptersScreen;
 
 // ---- Reading menu: the book, text size, line spacing, chapters, continue ----
@@ -107,18 +108,19 @@ struct Menu : Screen {
     button(g.go, "Continue reading", true, F28B);
   }
   bool onEvent(const Event &e) override {
-    if (e.type == Ev::Key && e.arg == hal::ACT_NEXT) { push(&pageScreen); return true; }   // Next from the menu starts reading
+    if (e.type == Ev::Key && e.arg == hal::ACT_NEXT) { pop(); return true; }   // Next from the menu goes back to reading
     if (e.type != Ev::Tap || e.y < CONTENT_Y) return false;
     Geo g = geo(); int s;
     if ((s = segmentAt(g.size, 3, e.x, e.y)) >= 0) cfg.bookFont = s;
     else if ((s = segmentAt(g.spacing, 3, e.x, e.y)) >= 0) cfg.bookSpacing = s;
     else if (inside(g.chapters, e.x, e.y)) { push(&chaptersScreen); return true; }
-    else if (inside(g.go, e.x, e.y) || inside(g.cover, e.x, e.y)) { push(&pageScreen); return true; }
+    else if (inside(g.go, e.x, e.y) || inside(g.cover, e.x, e.y)) { pop(); return true; }
     else return true;
     book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page));   // the place and percent stay true to the new layout
     store::saveSettings(); invalidate(); return true;
   }
 } menuScreen;
+Screen *menu() { return &menuScreen; }
 
 // ---- library: 148 px rows in portrait, a 2 x 2 shelf of cards in landscape ----
 struct Library : Paged {
@@ -146,10 +148,10 @@ struct Library : Paged {
     if (p) { rule(0, 712, W()); text(F20M, W() / 2, 776, "Add books from a browser at perch.local", CENTER); }
     drawPaging();
   }
-  void activate(int i) override { if (book::open(cv, book::lib[i].path)) { push(&menuScreen); push(&pageScreen); } }   // straight to the page; back leads to the menu
+  void activate(int i) override { if (book::open(cv, book::lib[i].path)) push(&pageScreen); }   // straight to the page, as on the LCD Perch
 } libraryScreen;
 
 // the Home card: straight to the page, with the menu behind it
-inline void openLast() { if (book::open(cv, last.path)) { push(&menuScreen); push(&pageScreen); } }
+inline void openLast() { if (book::open(cv, last.path)) push(&pageScreen); }
 
 }  // namespace reader

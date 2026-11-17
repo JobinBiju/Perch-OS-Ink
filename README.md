@@ -93,7 +93,8 @@ The screens follow the e-paper boards of the Perch design file.
 | Back | tap the header chevron, or swipe right | Select (when no outline is showing) |
 | Next / previous page of a list | swipe up / down, or tap the dots | Next / Prev |
 | Reader: next / previous page | tap the right / left third, or swipe left / right | Next / Prev |
-| Reader: back to the Reading menu | tap the middle or the chapter name | Select |
+| Reader: the Reading menu | tap the middle | |
+| Reader: back to the Library | tap the chapter name | Select |
 | Control centre | swipe down from the status bar; swipe up or tap below it to close | hold Select; Prev / Next move the outline |
 
 On the Sticky, Prev and Next are the Up and Down buttons and Select is the AI button. The focus outline goes away on

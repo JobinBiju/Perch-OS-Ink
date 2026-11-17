@@ -13,12 +13,12 @@ OPEN="tap:530,150 tap:200,200"
 is() { [ "$1" = "$2" ] || { echo "reader test: $3: expected \"$2\", got \"$1\""; exit 1; }; }
 field() { echo "$1" | tr ' ' '\n' | grep "^$2=" | cut -d= -f2; }
 
-# Home > Library > the page (the Reading menu sits behind it) > page one of chapter one; a page turn is a large partial update
+# Home > Library > page one of chapter one; a page turn is a large partial update
 is "$($SIM $OPEN book)" "$($SIM $OPEN key:next key:prev book)" "next then prev returns to the same page"
 $SIM $OPEN expect:text key:next expect:text key:prev expect:text key:prev expect:none
 is "$(field "$($SIM $OPEN book)" page | cut -d/ -f1)" 1 "a new book opens on page 1"
 # Next on the Reading menu starts reading as well
-is "$($SIM $OPEN key:select key:next book)" "$($SIM $OPEN book)" "Next from the menu opens the page"
+is "$($SIM $OPEN tap:400,240 key:next book)" "$($SIM $OPEN book)" "Next from the menu opens the page"
 
 # touch: right third and swipe left go forward, left third and swipe right go back
 A=$($SIM $OPEN key:next book)
@@ -26,8 +26,10 @@ is "$($SIM $OPEN tap:700,240 book)" "$A" "tap right = next"
 is "$($SIM $OPEN swipe:left book)" "$A" "swipe left = next"
 is "$($SIM $OPEN key:next key:next tap:100,240 book)" "$A" "tap left = previous"
 is "$($SIM $OPEN key:next key:next swipe:right book)" "$A" "swipe right = previous"
-# the middle, the chapter name at the top and Select all go back to the menu, from where Continue returns
-for back in tap:400,240 tap:60,28 key:select; do is "$($SIM $OPEN key:next $back tap:580,430 book)" "$A" "$back returns to the menu"; done
+# as on the LCD Perch: the middle opens the Reading menu over the page, and Continue closes it again
+is "$($SIM $OPEN key:next tap:400,240 tap:580,430 book)" "$A" "the menu closes onto the same page"
+# the chapter name at the top and Select leave for the Library, which reopens the book at the same place
+for back in tap:60,28 key:select; do is "$($SIM $OPEN key:next $back tap:200,200 book)" "$A" "$back returns to the Library"; done
 
 # pages run on into the next chapter and stop at the end of the book
 N=""; i=0; while [ $i -lt 60 ]; do N="$N key:next"; i=$((i + 1)); done
@@ -51,7 +53,7 @@ S1=$($SIM -root "$T/flash" -keep $OPEN key:next key:next key:next key:select boo
 is "$(field "$($SIM -root "$T/flash" -keep $OPEN book)" off)" "$(field "$S1" off)" "reopened from the Library at the saved place"
 is "$(field "$($SIM -root "$T/flash" -keep tap:200,400 book)" off)" "$(field "$S1" off)" "Home's continue card opens the saved place"
 # so do the reader's settings: Large text chosen in one run is still chosen in the next
-$SIM -root "$T/flash" -keep $OPEN key:select tap:720,188
+$SIM -root "$T/flash" -keep $OPEN tap:400,240 tap:720,188
 grep -q '^bookfont 2$' "$T/flash/perch.cfg" || { echo "reader test: text size not saved"; exit 1; }
 is "$(field "$($SIM -root "$T/flash" -keep $OPEN book)" size)" 2 "saved text size is used after a restart"
 
