@@ -19,11 +19,14 @@ Nothing here has run on a device yet. What exists:
 
 - the canvas, fonts and icons
 - the hardware interfaces
-- a desktop simulator that renders screens to PNG
-- the Home and Settings layouts in both orientations
+- events and the gesture recogniser (tap, long press, swipe, short and long button presses)
+- navigation and the refresh manager
+- a desktop simulator driven by scripted input
+- Home and Settings in both orientations, responding to touch and buttons
 
-Still to come, in order: Sticky bring-up (panel driver, touch, buttons), the event loop and refresh manager, power and
-auto-rotation, the reader, then weather, WiFi and Spotify.
+Still to come, in order: Sticky bring-up (panel driver, touch, buttons), power and auto-rotation from the IMU, the
+reader, then weather, WiFi and Spotify. Settings are not saved yet, and the rows that open their own screen (WiFi,
+Location, Battery, Storage, About) do nothing.
 
 ## Layout
 
@@ -31,7 +34,7 @@ auto-rotation, the reader, then weather, WiFi and Spotify.
 src/
   gfx/      canvas (800 x 480, 2 bits per pixel, rotation built in), fonts, icons
   hal/      what the OS needs from a board: Panel, Touch, Keys, Power, Clock, Motion, Storage, Buzzer, Env, Light
-  ui/       layout in points, status bar, navigation header, list rows
+  ui/       layout in points, widgets, events and gestures, navigation, the refresh manager
   sys/      settings and status shared by the screens
   apps/     home, settings
   boards/   one folder per board; sim is the desktop simulator
@@ -49,6 +52,21 @@ lacks is a null pointer, and the UI leaves its controls out (Brightness appears 
   patterns. A screen that needs the four grey levels says so and always gets a full refresh.
 - **Pages, not scrolling.** Lists are paged and turn with the Prev and Next buttons.
 - **No animation.** A frame is drawn whole, shown, and left.
+- **Screens never touch the panel.** A screen redraws its frame; the refresh manager compares it with what the glass
+  shows and sends nothing, a small fast update, a large partial update or a full refresh. After a set number of
+  partial updates (Settings > Full refresh) the next one is full, to clear ghosting. Turning the device and switching
+  dark mode are always full.
+- **Books live on the internal flash**, with a microSD card as a second, optional library.
+
+## Input
+
+| | Touch | Buttons |
+|---|---|---|
+| Open | tap | |
+| Back | tap the header chevron, or swipe right | Select |
+| Next / previous page | swipe up / down | Next / Prev |
+
+On the Sticky, Prev and Next are the Up and Down buttons and Select is the AI button.
 
 ## Simulator
 
@@ -58,13 +76,21 @@ Needs a C++17 compiler and make.
 make shots
 ```
 
-renders every screen into `sim-out/`. A single screen:
+renders every screen into `sim-out/`, and
 
 ```bash
-build/sim settings 1 out.png 0
+make test
 ```
 
-The arguments are the screen (`home` or `settings`), the rotation in quarter turns, the output file and, for lists, the page.
+checks the refresh policy and input handling. The simulator starts on Home and runs its arguments as a script, through
+the same gesture recogniser and refresh manager as the device:
+
+```bash
+build/sim log tap:350,180 key:next tap:380,108 shot:dark.png
+```
+
+That opens Settings, turns to page 2, switches dark mode on and saves what the glass shows, printing each refresh.
+The commands are listed at the top of `src/boards/sim/main.cpp`.
 
 ## Fonts
 

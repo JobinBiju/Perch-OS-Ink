@@ -1,4 +1,5 @@
-# Desktop simulator. `make shots` renders every screen to sim-out/*.png; `make fonts` regenerates the font data.
+# Desktop simulator. `make shots` renders every screen to sim-out/*.png, `make test` checks the refresh policy,
+# `make fonts` regenerates the font data.
 CXX ?= c++
 SIM := build/sim
 SRC := $(shell find src -name '*.h' -o -name '*.cpp')
@@ -9,12 +10,12 @@ $(SIM): $(SRC)
 
 shots: $(SIM)
 	@mkdir -p sim-out
-	$(SIM) home 0 sim-out/home-landscape.png
-	$(SIM) home 1 sim-out/home-portrait.png
-	$(SIM) settings 0 sim-out/settings-landscape-1.png 0
-	$(SIM) settings 0 sim-out/settings-landscape-2.png 1
-	$(SIM) settings 1 sim-out/settings-portrait-1.png 0
-	$(SIM) settings 1 sim-out/settings-portrait-2.png 1
+	$(SIM) shot:sim-out/home-landscape.png open:settings shot:sim-out/settings-landscape-1.png key:next shot:sim-out/settings-landscape-2.png
+	$(SIM) rot:1 shot:sim-out/home-portrait.png open:settings shot:sim-out/settings-portrait-1.png key:next shot:sim-out/settings-portrait-2.png
+	$(SIM) open:settings key:next tap:380,108 shot:sim-out/settings-dark.png
+
+test: $(SIM)
+	sh tests/refresh.sh $(SIM)
 
 fonts:
 	python tools/fontgen.py
@@ -22,4 +23,4 @@ fonts:
 clean:
 	rm -rf build sim-out
 
-.PHONY: shots fonts clean
+.PHONY: shots test fonts clean

@@ -1,7 +1,15 @@
-// Desktop simulator: the same UI code as the device, with a "panel" that writes PNG files.
-//   sim <screen> <rotation 0..3> <out.png> [page]     screen: home | settings
-// The picture is written the way the device would be held for that rotation. A mono refresh is shown in pure
-// black and white, a grey one in four levels, as the glass would show them.
+// Desktop simulator: the same UI code as the device, driven by a script of commands and a "panel" that keeps the
+// image the glass would hold. It starts on Home; each argument is one command, run in order:
+//   tap:x,y  long:x,y        touch, in points
+//   swipe:left|right|up|down
+//   key:prev|next|select     keylong:...
+//   tick[:n]                 n minutes pass
+//   rot:n                    the device is turned to rotation n (0..3), as the IMU would report
+//   open:settings            jump to a screen
+//   shot:file.png            save what the glass shows, as the device is held
+//   expect:fast|text|full|grey|none   fail unless the previous command caused exactly that refresh
+//   log                      print every refresh
+// Touches and keys go through the real gesture recogniser, and partial refreshes update only their area.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,23 +50,31 @@ static bool writePng(const char *path, int w, int h, const std::vector<uint8_t> 
 }
 
 // ---- the simulated board: a Sticky's parts list, with only the panel doing anything yet ----
+static const char *const MODE[] = {"fast", "text", "full", "grey"};
 struct SimPanel : hal::Panel {
-  const char *path = "out.png"; int held = 0;   // held: rotation the viewer holds the device at
-  bool begin() override { return true; }
+  uint8_t glass[Canvas::PW * Canvas::PH];   // level 0..3 per pixel, panel-native
+  int held = 0, count = 0; const char *last = "none"; bool log = false;
+  bool begin() override { memset(glass, 3, sizeof glass); return true; }
   void sleep() override {}
-  void refresh(const uint8_t *fb, Rect, hal::Refresh mode) override {
-    Canvas view; memcpy(view.fb, fb, sizeof view.fb); view.setRotation(held);
-    std::vector<uint8_t> g(view.W * view.H);
-    for (int y = 0; y < view.H; y++) for (int x = 0; x < view.W; x++) {
-      int v = view.get(x, y); if (mode != hal::Refresh::Grey) v = v >= 2 ? 3 : 0;   // a mono waveform shows two levels only
-      g[y * view.W + x] = v * 85;
+  void refresh(const uint8_t *fb, Rect a, hal::Refresh mode) override {
+    for (int y = a.y; y < a.y + a.h; y++) for (int x = a.x; x < a.x + a.w; x++) {
+      int v = (fb[(y * Canvas::PW + x) >> 2] >> ((3 - (x & 3)) * 2)) & 3;
+      glass[y * Canvas::PW + x] = mode == hal::Refresh::Grey ? v : v >= 2 ? 3 : 0;   // a mono waveform shows two levels only
     }
-    if (!writePng(path, view.W, view.H, g)) { fprintf(stderr, "sim: cannot write %s\n", path); exit(1); }
+    last = MODE[(int)mode]; count++;
+    if (log) printf("refresh %d: %s %dx%d at %d,%d\n", count, last, a.w, a.h, a.x, a.y);
+  }
+  bool shot(const char *path) {
+    Canvas view; view.setRotation(held); std::vector<uint8_t> g(view.W * view.H);
+    for (int y = 0; y < view.H; y++) for (int x = 0; x < view.W; x++) { int px, py; view.toPanel(x, y, px, py); g[y * view.W + x] = glass[py * Canvas::PW + px] * 85; }
+    return writePng(path, view.W, view.H, g);
   }
 };
 static SimPanel panel;
-static hal::Board simBoard = {"reTerminal Sticky (simulated)", 20, &panel, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+static hal::Board simBoard = {"reTerminal Sticky (simulated)", 20, &panel, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+static uint32_t fakeMs = 0;
 hal::Board &hal::board() { return simBoard; }
+uint32_t hal::ms() { return fakeMs; }
 
 static void fakeState() {
   st.hour = 10; st.min = 24; st.wday = 2; st.day = 17; st.month = 11;
@@ -68,17 +84,52 @@ static void fakeState() {
   wx.valid = true; wx.code = 2; wx.temp = 29; wx.hi = 31; wx.lo = 24; strcpy(wx.cond, "Partly cloudy");
 }
 
+static home::Home homeScreen;
+static settings::Settings settingsScreen;
+static ui::Input input;
+
+static void fail(const char *why, const char *cmd) { fprintf(stderr, "sim: %s: %s\n", why, cmd); exit(1); }
+// a finger at a point (in points) for `ms`, then moved by dx,dy and lifted
+static void touch(int x, int y, int ms, int dx = 0, int dy = 0) {
+  ui::Event e; int px, py;
+  auto sample = [&](int sx, int sy) { cv.toPanel(sx * 2 + 1, sy * 2 + 1, px, py); if (input.touch(cv, true, px, py, fakeMs, e)) ui::dispatch(e); };
+  sample(x, y); fakeMs += ms; sample(x, y);
+  if (dx || dy) { fakeMs += 40; sample(x + dx, y + dy); }
+  fakeMs += 20; if (input.touch(cv, false, 0, 0, fakeMs, e)) ui::dispatch(e);
+}
+static void key(const char *name, int ms) {
+  uint8_t m = !strcmp(name, "prev") ? hal::ACT_PREV : !strcmp(name, "next") ? hal::ACT_NEXT : !strcmp(name, "select") ? hal::ACT_SELECT : 0;
+  if (!m) fail("unknown key", name);
+  ui::Event e; if (input.keys(m, fakeMs, e)) ui::dispatch(e);
+  fakeMs += ms; if (input.keys(m, fakeMs, e)) ui::dispatch(e);
+  fakeMs += 20; if (input.keys(0, fakeMs, e)) ui::dispatch(e);
+}
+
 int main(int argc, char **argv) {
-  if (argc < 4) { fprintf(stderr, "usage: sim <home|settings> <rotation 0..3> <out.png> [page]\n"); return 2; }
-  fakeState();
-  int rot = atoi(argv[2]) & 3; panel.path = argv[3]; panel.held = rot;
-  cfg.rot = rot; cv.setRotation(rot);
-  home::Home homeScreen; settings::Settings settingsScreen;
-  ui::Screen *s = nullptr;
-  if (!strcmp(argv[1], "home")) s = &homeScreen;
-  else if (!strcmp(argv[1], "settings")) { settingsScreen.page = argc > 4 ? atoi(argv[4]) : 0; s = &settingsScreen; }
-  else { fprintf(stderr, "sim: unknown screen %s\n", argv[1]); return 2; }
-  cv.mono = !s->grey(); s->draw();
-  hal::board().panel->refresh(cv.fb, cv.dirty, s->grey() ? hal::Refresh::Grey : hal::Refresh::Full);
+  fakeState(); panel.begin();
+  home::target[3] = &settingsScreen;
+  ui::push(&homeScreen); ui::flush();
+  for (int i = 1; i < argc; i++) {
+    const char *c = argv[i], *v = strchr(c, ':'); v = v ? v + 1 : ""; int x = 0, y = 0;
+    auto is = [&](const char *name) { size_t n = strlen(name); return !strncmp(c, name, n) && (c[n] == ':' || !c[n]); };
+    if (is("expect")) { if (strcmp(v, panel.last)) { fprintf(stderr, "sim: expected a %s refresh after \"%s\", got %s\n", v, argv[i - 1], panel.last); return 1; } continue; }
+    if (is("log")) { panel.log = true; continue; }
+    if (is("shot")) { if (!panel.shot(v)) fail("cannot write", v); continue; }
+    panel.last = "none"; fakeMs += 1000;
+    if (is("tap") && sscanf(v, "%d,%d", &x, &y) == 2) touch(x, y, 80);
+    else if (is("long") && sscanf(v, "%d,%d", &x, &y) == 2) touch(x, y, 700);
+    else if (is("swipe")) {
+      int d = 60, dx = !strcmp(v, "left") ? -d : !strcmp(v, "right") ? d : 0, dy = !strcmp(v, "up") ? -d : !strcmp(v, "down") ? d : 0;
+      if (!dx && !dy) fail("unknown direction", c);
+      touch(ui::W() / 2, ui::H() / 2, 40, dx, dy);
+    }
+    else if (is("key")) key(v, 100);
+    else if (is("keylong")) key(v, 900);
+    else if (is("tick")) { int n = *v ? atoi(v) : 1; st.min += n; st.hour = (st.hour + st.min / 60) % 24; st.min %= 60; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
+    else if (is("rot")) { panel.held = atoi(v) & 3; ui::dispatch({ui::Ev::Rotate, 0, 0, (uint8_t)panel.held}); }
+    else if (is("open") && !strcmp(v, "settings")) ui::push(&settingsScreen);
+    else fail("unknown command", c);
+    ui::flush();
+  }
   return 0;
 }
