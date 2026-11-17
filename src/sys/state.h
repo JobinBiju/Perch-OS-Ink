@@ -9,6 +9,8 @@ struct Settings {
   int sleepMin = 5;         // minutes idle before deep sleep
   int fullEvery = 20;       // partial refreshes between full ones
   int bright = 128;         // frontlight, on boards that have one
+  bool readLock = false;    // the reader keeps its orientation even when the rest of the system turns
+  int bookFont = 1, bookSpacing = 1;   // reader text size and line spacing, 0..2
   char city[24] = "";
 };
 struct Weather { bool valid = false; int code = 0, temp = 0, hi = 0, lo = 0; char cond[24] = ""; };

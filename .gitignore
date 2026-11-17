@@ -8,3 +8,9 @@ __pycache__/
 
 # macOS
 .DS_Store
+
+# Simulator storage: only the sample book is kept; your own books and saved state stay local
+sim-data/**/perch.cfg*
+sim-data/card/
+sim-data/flash/books/*
+!sim-data/flash/books/welcome.txt

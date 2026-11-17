@@ -1,0 +1,53 @@
+#pragma once
+// Small key-value store kept as one text file ("key value" per line) on the internal volume. It holds the settings
+// and each book's place. Writes go to a temporary file that is renamed over the old one, so a power cut cannot
+// leave half a file. Without begin() it lives in memory only.
+#include <stdio.h>
+#include <stdlib.h>
+#include <map>
+#include <string>
+#include "state.h"
+
+namespace store {
+
+std::map<std::string, std::string> kv; std::string path;
+
+inline void save() {
+  if (path.empty()) return;
+  std::string tmp = path + ".tmp"; FILE *f = fopen(tmp.c_str(), "w"); if (!f) return;
+  for (auto &e : kv) fprintf(f, "%s %s\n", e.first.c_str(), e.second.c_str());
+  if (fclose(f) == 0) { remove(path.c_str()); rename(tmp.c_str(), path.c_str()); }
+}
+inline void begin(const char *root) {
+  path = std::string(root) + "/perch.cfg"; kv.clear();
+  FILE *f = fopen(path.c_str(), "r"); if (!f) return;
+  char line[256];
+  while (fgets(line, sizeof line, f)) {
+    std::string s = line; while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
+    size_t sp = s.find(' '); if (sp != std::string::npos && sp) kv[s.substr(0, sp)] = s.substr(sp + 1);
+  }
+  fclose(f);
+}
+inline std::string get(const std::string &k, const char *def = "") { auto it = kv.find(k); return it == kv.end() ? def : it->second; }
+inline int getInt(const std::string &k, int def) { auto it = kv.find(k); return it == kv.end() ? def : atoi(it->second.c_str()); }
+inline void set(const std::string &k, const std::string &v) { kv[k] = v; }
+inline void setInt(const std::string &k, int v) { kv[k] = std::to_string(v); }
+
+// ---- the settings ----
+inline void loadSettings() {
+  cfg.h24 = getInt("h24", cfg.h24); cfg.dark = getInt("dark", cfg.dark); cfg.autoRotate = getInt("autorot", cfg.autoRotate);
+  cfg.rotLock = getInt("rotlock", cfg.rotLock); cfg.touchWake = getInt("touchwake", cfg.touchWake); cfg.buzzer = getInt("buzzer", cfg.buzzer);
+  cfg.rot = getInt("rot", cfg.rot) & 3; cfg.sleepMin = getInt("sleep", cfg.sleepMin); cfg.fullEvery = getInt("full", cfg.fullEvery);
+  cfg.bright = getInt("bright", cfg.bright); cfg.readLock = getInt("readlock", cfg.readLock);
+  cfg.bookFont = getInt("bookfont", cfg.bookFont); cfg.bookSpacing = getInt("booksp", cfg.bookSpacing);
+  std::string c = get("city", cfg.city); snprintf(cfg.city, sizeof cfg.city, "%s", c.c_str());
+}
+inline void saveSettings() {
+  setInt("h24", cfg.h24); setInt("dark", cfg.dark); setInt("autorot", cfg.autoRotate); setInt("rotlock", cfg.rotLock);
+  setInt("touchwake", cfg.touchWake); setInt("buzzer", cfg.buzzer); setInt("rot", cfg.rot); setInt("sleep", cfg.sleepMin);
+  setInt("full", cfg.fullEvery); setInt("bright", cfg.bright); setInt("readlock", cfg.readLock);
+  setInt("bookfont", cfg.bookFont); setInt("booksp", cfg.bookSpacing); set("city", cfg.city);
+  save();
+}
+
+}  // namespace store

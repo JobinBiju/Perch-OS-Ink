@@ -1,6 +1,7 @@
 #pragma once
 // Settings: a paged list. Rows that need hardware a board lacks (frontlight) are left out.
 #include "../ui/ui.h"
+#include "../sys/store.h"
 
 namespace settings {
 using namespace ui;
@@ -60,7 +61,7 @@ struct Settings : Screen {
       case R_BUZZER: cfg.buzzer = !cfg.buzzer; break;
       default: return;   // rows that open their own screen: not built yet
     }
-    invalidate();
+    store::saveSettings(); invalidate();
   }
   void turn(int d) { int p = page + d; if (p >= 0 && p < pages()) { page = p; invalidate(); } }
   void enter() override { page = 0; }
