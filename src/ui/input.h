@@ -9,16 +9,16 @@ namespace ui {
 enum class Ev : uint8_t { Tap, LongPress, Swipe, Key, KeyLong, Tick, Rotate };
 enum Dir : uint8_t { DIR_LEFT, DIR_RIGHT, DIR_UP, DIR_DOWN };
 struct Event {
-  Ev type; int16_t x, y;   // points, in the current rotation (touch events)
+  Ev type; int16_t x, y;   // pixels, in the current rotation (touch events)
   uint8_t arg;             // Swipe: Dir; Key, KeyLong: hal::Action; Rotate: the rotation the device is now held at
 };
 
 struct Input {
-  static constexpr int SWIPE_PT = 24, LONG_MS = 600, KEY_LONG_MS = 800, PX_PER_PT = 2;
+  static constexpr int SWIPE_PX = 48, LONG_MS = 600, KEY_LONG_MS = 800;
 
   // One touch sample (panel-native pixels). Returns true when it completes an event.
   bool touch(const Canvas &cv, bool down, int px, int py, uint32_t now, Event &e) {
-    int x, y; if (down) { cv.fromPanel(px, py, x, y); x /= PX_PER_PT; y /= PX_PER_PT; }
+    int x = 0, y = 0; if (down) cv.fromPanel(px, py, x, y);
     if (down && !tDown) { tDown = true; tFired = false; tx0 = tx = x; ty0 = ty = y; t0 = now; return false; }
     if (down) {
       tx = x; ty = y;
@@ -43,7 +43,7 @@ struct Input {
 private:
   bool tDown = false, tFired = false, kFired = false; int tx0 = 0, ty0 = 0, tx = 0, ty = 0; uint32_t t0 = 0, k0 = 0; uint8_t kMask = 0;
   static int abs(int v) { return v < 0 ? -v : v; }
-  bool moved() const { return abs(tx - tx0) >= SWIPE_PT || abs(ty - ty0) >= SWIPE_PT; }
+  bool moved() const { return abs(tx - tx0) >= SWIPE_PX || abs(ty - ty0) >= SWIPE_PX; }
   static uint8_t lowest(uint8_t m) { return m & (uint8_t)-m; }
 };
 

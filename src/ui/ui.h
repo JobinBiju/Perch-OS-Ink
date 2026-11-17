@@ -1,6 +1,6 @@
 #pragma once
-// Shared UI: one canvas, layout in points (2 px each, so 400 x 240 landscape or 240 x 400 portrait, multiples of 4),
-// a status bar, a navigation header and the list-row widgets. Screens draw a whole frame; nothing animates.
+// Shared UI, measured in pixels as the design boards are: 8 px grid, 24 px margins, 2 px card outlines at r20,
+// 1 px hairlines, targets at least 64 px. Everything is ink or paper. Screens draw a whole frame; nothing animates.
 #include <stdio.h>
 #include <string>
 #include "../gfx/canvas.h"
@@ -13,85 +13,118 @@
 Canvas cv;
 namespace ui {
 
-static constexpr int S = 2;                                  // px per point
-static constexpr int SB_H = 20, NAV_H = 28, CONTENT_Y = 48;  // status bar, navigation header, first content line
-static constexpr int ROW_H = 40;
-inline int W() { return cv.W / S; }
-inline int H() { return cv.H / S; }
+static constexpr int SB_H = 48, NAV_H = 64, CONTENT_Y = 112;   // status bar, navigation header, first content line
+static constexpr int ROW_H = 80, M = 24;                       // list row height, page margin
+inline int W() { return cv.W; }
+inline int H() { return cv.H; }
 inline bool portrait() { return cv.H > cv.W; }
-inline int margin() { return portrait() ? 12 : 16; }
+inline bool inside(const Rect &r, int x, int y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
 
-// ---- drawing in points ----
-inline void fill(int x, int y, int w, int h, Ink c = BLACK) { cv.fillRect(x * S, y * S, w * S, h * S, c); }
-inline void fillRound(int x, int y, int w, int h, int r, Ink c = BLACK) { cv.fillRoundRect(x * S, y * S, w * S, h * S, r * S, c); }
-inline void card(int x, int y, int w, int h, int r = 8) { cv.strokeRoundRect(x * S, y * S, w * S, h * S, r * S, S, BLACK); }   // 1 pt outline
-inline void rule(int x, int y, int w) { cv.fillRect(x * S, y * S, w * S, 1, BLACK); }                                          // hairline, 1 px
-inline int text(const Font &f, int x, int cy, const char *s, Align a = LEFT, Ink c = BLACK) { return (cv.textMid(f, x * S, cy * S, s, c, a) + S - 1) / S; }
-inline int width(const Font &f, const char *s) { return (cv.textWidth(f, s) + S - 1) / S; }
-inline void icon(const Font &f, int cx, int cy, const char *s, Ink c = BLACK) { cv.icon(f, cx * S, cy * S, s, c); }
+// ---- drawing ----
+inline void fill(int x, int y, int w, int h, Ink c = BLACK) { cv.fillRect(x, y, w, h, c); }
+inline void fillRound(int x, int y, int w, int h, int r, Ink c = BLACK) { cv.fillRoundRect(x, y, w, h, r, c); }
+inline void outline(int x, int y, int w, int h, int r, int t = 2, Ink c = BLACK) { cv.strokeRoundRect(x, y, w, h, r, t, c); }
+inline void card(const Rect &r) { outline(r.x, r.y, r.w, r.h, 20); }
+inline void rule(int x, int y, int w) { cv.fillRect(x, y, w, 1, BLACK); }
+// text centred on the line whose middle is cy; returns its width
+inline int text(const Font &f, int x, int cy, const char *s, Align a = LEFT, Ink c = BLACK, int track = 0) { return cv.textMid(f, x, cy, s, c, a, track); }
+inline int text(const Font &f, int x, int cy, const std::string &s, Align a = LEFT, Ink c = BLACK, int track = 0) { return cv.textMid(f, x, cy, s.c_str(), c, a, track); }
+inline int width(const Font &f, const std::string &s, int track = 0) { return cv.textWidth(f, s.c_str(), track); }
+inline void icon(const Font &f, int cx, int cy, const char *s, Ink c = BLACK) { cv.icon(f, cx, cy, s, c); }
+// small capitals label, 20/600 with wide tracking: the smallest text in the system
+inline int caption(int x, int cy, const char *s, Align a = LEFT, Ink c = BLACK) { return text(F20S, x, cy, s, a, c, 2); }
 
-// ---- status bar: time (or nothing on Home, which has its own clock) on the left, WiFi and battery on the right ----
-inline const char *batteryIcon() { return st.external ? IC_BATTERY_CHARGING : st.batPct > 60 ? IC_BATTERY_FULL : st.batPct > 25 ? IC_BATTERY_MEDIUM : IC_BATTERY_LOW; }
-inline void fmtTime(char *b, size_t n) {
-  if (cfg.h24) snprintf(b, n, "%d:%02d", st.hour, st.min);
-  else snprintf(b, n, "%d:%02d", st.hour % 12 ? st.hour % 12 : 12, st.min);
-}
-inline void statusBar(bool showTime = true) {
-  int m = margin(), cy = SB_H / 2 + 2; char b[16];
-  if (showTime) { fmtTime(b, sizeof b); text(F12B, m, cy, b); }
-  int x = W() - m;
-  icon(IC16, x - 8, cy, batteryIcon()); x -= 20;
-  snprintf(b, sizeof b, "%d%%", st.batPct); x -= text(F12, x, cy, b, RIGHT) + 8;
-  icon(IC16, x - 8, cy, st.wifi ? IC_WIFI : IC_WIFI_OFF); x -= 20;
-  if (cfg.rotLock) icon(IC16, x - 8, cy, IC_LOCK);
-}
-
-// ---- navigation header: back chevron and title, with a rule under it ----
-inline void navHeader(const char *title) {
-  int m = margin(), cy = SB_H + NAV_H / 2;
-  icon(IC20, m + 4, cy, IC_CHEVRON_LEFT); text(F16B, m + 20, cy, title);
-  rule(0, CONTENT_Y - 1, W());
-}
-
-// ---- list rows: icon, label, then a value with a chevron or a switch ----
-inline void rowBase(int y, const char *ic, const char *label, bool last) {
-  int m = margin(), cy = y + ROW_H / 2;
-  icon(IC16, m + 8, cy, ic); text(F16, m + 28, cy, label);
-  if (!last) rule(m + 28, y + ROW_H - 1, W() - 2 * m - 28);
-}
-inline void rowValue(int y, const char *ic, const char *label, const char *value, bool last = false) {
-  int m = margin(), cy = y + ROW_H / 2; rowBase(y, ic, label, last);
-  icon(IC16, W() - m - 8, cy, IC_CHEVRON_RIGHT);
-  if (value && *value) text(F12, W() - m - 20, cy, value, RIGHT);
-}
-inline void rowSwitch(int y, const char *ic, const char *label, bool on, bool last = false) {
-  int m = margin(), cy = y + ROW_H / 2, x = W() - m - 36; rowBase(y, ic, label, last);
-  if (on) { fillRound(x, cy - 10, 36, 20, 10); cv.fillCircle((x + 26) * S, cy * S, 7 * S, WHITE); }
-  else { cv.strokeRoundRect(x * S, (cy - 10) * S, 36 * S, 20 * S, 10 * S, S, BLACK); cv.fillCircle((x + 10) * S, cy * S, 6 * S, BLACK); }
-}
-// a row of equal segments with one selected; returns nothing, hit-test with segmentAt()
-inline void segmented(int x, int y, int w, int h, const char *const *labels, int n, int sel) {
-  card(x, y, w, h, 8);
-  for (int i = 0; i < n; i++) {
-    int x0 = x + w * i / n, x1 = x + w * (i + 1) / n;
-    if (i == sel) fillRound(x0 + 3, y + 3, x1 - x0 - 6, h - 6, 5);
-    text(F12B, (x0 + x1) / 2, y + h / 2, labels[i], CENTER, i == sel ? WHITE : BLACK);
-  }
-}
-inline int segmentAt(int x, int y, int w, int h, int n, int ex, int ey) { return ex >= x && ex < x + w && ey >= y && ey < y + h ? (ex - x) * n / w : -1; }
-// a string cut to fit `maxw` points, ending in an ellipsis when cut
+// a string cut to fit `maxw`, ending in an ellipsis when cut
 inline std::string fit(const Font &f, const std::string &s, int maxw) {
-  if (width(f, s.c_str()) <= maxw) return s;
+  if (width(f, s) <= maxw) return s;
   std::string out; const char *p = s.c_str(), *e = p + s.size();
-  while (p < e) { const char *q = p; utf8Next(q, e); std::string t = out + std::string(p, q) + "\xE2\x80\xA6"; if (width(f, t.c_str()) > maxw) break; out.append(p, q); p = q; }
+  while (p < e) { const char *q = p; utf8Next(q, e); if (width(f, out + std::string(p, q) + "\xE2\x80\xA6") > maxw) break; out.append(p, q); p = q; }
   while (!out.empty() && out.back() == ' ') out.pop_back();
   return out + "\xE2\x80\xA6";
 }
-// page marker for paged lists: e-paper turns pages, it does not scroll
-inline void pageFooter(int page, int pages) {
-  if (pages < 2) return;
-  int cy = H() - 14, x = W() / 2 - (pages * 12 - 4) / 2;
-  for (int i = 0; i < pages; i++) { if (i == page) fillRound(x + i * 12, cy - 4, 8, 8, 4); else cv.strokeRoundRect((x + i * 12) * S, (cy - 4) * S, 8 * S, 8 * S, 4 * S, S, BLACK); }
+// a string wrapped by words into at most `maxLines` lines of `maxw`; the last line is cut with an ellipsis
+inline int wrap(const Font &f, const std::string &s, int maxw, int maxLines, std::string *lines) {
+  int n = 0; std::string line; size_t i = 0;
+  while (i < s.size() && n < maxLines) {
+    size_t sp = s.find(' ', i); std::string word = s.substr(i, sp == std::string::npos ? std::string::npos : sp - i);
+    std::string trial = line.empty() ? word : line + " " + word;
+    if (!line.empty() && width(f, trial) > maxw) {
+      if (n == maxLines - 1) { lines[n++] = fit(f, line + " " + s.substr(i), maxw); return n; }
+      lines[n++] = line; line = word;
+    } else line = trial;
+    if (sp == std::string::npos) break; i = sp + 1;
+  }
+  if (!line.empty() && n < maxLines) lines[n++] = fit(f, line, maxw);
+  return n;
+}
+
+// ---- status bar: time on the left (not on Home, which has its own clock), Wi-Fi, percent and battery on the right ----
+inline const char *batteryIcon() { return st.external ? IC_BATTERY_CHARGING : st.batPct > 60 ? IC_BATTERY_FULL : st.batPct > 25 ? IC_BATTERY_MEDIUM : IC_BATTERY_LOW; }
+inline std::string timeText() {
+  char b[16]; snprintf(b, sizeof b, "%d:%02d", cfg.h24 ? st.hour : (st.hour % 12 ? st.hour % 12 : 12), st.min); return b;
+}
+inline void statusBar(bool showTime = true) {
+  int cy = SB_H / 2, x = W() - M; char b[8];
+  if (showTime) text(F22S, M, cy, timeText());
+  icon(IC28, x - 14, cy, batteryIcon()); x -= 28 + 10;
+  snprintf(b, sizeof b, "%d%%", st.batPct); x -= text(F22M, x, cy, b, RIGHT) + 10;
+  icon(IC24, x - 12, cy, st.wifi ? IC_WIFI : IC_WIFI_OFF); x -= 24 + 10;
+  if (cfg.rotLock) icon(IC24, x - 12, cy, IC_LOCK);
+}
+// ---- navigation header: back chevron and title over a hairline ----
+inline void navHeader(const std::string &title) {
+  int cy = SB_H + NAV_H / 2;
+  icon(IC32, 36, cy, IC_CHEVRON_LEFT); text(F32S, 64, cy, fit(F32S, title, W() - 64 - M));
+  rule(0, CONTENT_Y - 1, W());
+}
+inline bool backHit(int x, int y) { return y >= SB_H && y < CONTENT_Y && x < 120; }
+
+// ---- controls ----
+inline void toggle(int x, int cy, bool on) {   // 72 x 40
+  if (on) { fillRound(x, cy - 20, 72, 40, 20); cv.fillCircle(x + 72 - 6 - 14, cy, 14, WHITE); }
+  else { outline(x, cy - 20, 72, 40, 20); cv.fillCircle(x + 6 + 12, cy, 12, BLACK); }
+}
+// a pill of equal segments with one selected
+inline void segmented(const Rect &r, const char *const *labels, int n, int sel, const Font &plain = F24, const Font &bold = F24S) {
+  outline(r.x, r.y, r.w, r.h, r.h / 2);
+  for (int i = 0; i < n; i++) {
+    int x0 = r.x + 4 + (r.w - 8) * i / n, x1 = r.x + 4 + (r.w - 8) * (i + 1) / n;
+    if (i == sel) fillRound(x0, r.y + 4, x1 - x0, r.h - 8, (r.h - 8) / 2);
+    text(i == sel ? bold : plain, (x0 + x1) / 2, r.y + r.h / 2, labels[i], CENTER, i == sel ? WHITE : BLACK);
+  }
+}
+inline int segmentAt(const Rect &r, int n, int x, int y) { return inside(r, x, y) ? (x - r.x) * n / r.w : -1; }
+// progress: a light track with an ink span
+inline void bar(int x, int cy, int w, int pct, int h = 8) {
+  fillRound(x, cy - h / 2, w, h, h / 2, LIGHT);
+  int f = w * (pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100; fillRound(x, cy - h / 2, f < h ? h : f, h, h / 2, BLACK);
+}
+inline void button(const Rect &r, const char *label, bool primary, const Font &f = F24B) {
+  if (primary) fillRound(r.x, r.y, r.w, r.h, r.h > 64 ? 20 : 16); else outline(r.x, r.y, r.w, r.h, r.h > 64 ? 20 : 16);
+  text(f, r.x + r.w / 2, r.y + r.h / 2, label, CENTER, primary ? WHITE : BLACK);
+}
+// a book cover stand-in until real covers are drawn: the title's initials on light grey
+inline void cover(const Rect &r, const std::string &title, const Font &f) {
+  std::string in; bool start = true;
+  for (char c : title) { if (c == ' ') start = true; else if (start) { if (c >= 'a' && c <= 'z') c -= 32; if (c >= 'A' && c <= 'Z' && in.size() < 2) in += c; start = false; } }
+  fillRound(r.x, r.y, r.w, r.h, 6, LIGHT); outline(r.x, r.y, r.w, r.h, 6);
+  int tw = width(f, in); fill(r.x + r.w / 2 - tw / 2 - 4, r.y + r.h / 2 - f.px / 2 - 2, tw + 8, f.px + 4, WHITE);   // paper under the letters keeps them crisp
+  text(f, r.x + r.w / 2, r.y + r.h / 2, in, CENTER);
+}
+
+// ---- list rows, 80 px: glyph 32 at x24, label 28 at x80, then a value with a chevron or a toggle; hairlines from x80 ----
+inline void rowBase(int y, const char *ic, const std::string &label, bool last, int reserve) {
+  int cy = y + ROW_H / 2;
+  icon(IC32, M + 16, cy, ic); text(F28, 80, cy, fit(F28, label, W() - 80 - M - reserve));
+  if (!last) rule(80, y + ROW_H - 1, W() - 80 - M);
+}
+inline void rowValue(int y, const char *ic, const std::string &label, const std::string &value, bool last = false) {
+  int cy = y + ROW_H / 2, vw = width(F22, value);
+  rowBase(y, ic, label, last, 28 + 12 + vw + 12);
+  icon(IC28, W() - M - 14, cy, IC_CHEVRON_RIGHT); text(F22, W() - M - 28 - 12, cy, value, RIGHT);
+}
+inline void rowSwitch(int y, const char *ic, const std::string &label, bool on, bool last = false) {
+  rowBase(y, ic, label, last, 72 + 12); toggle(W() - M - 72, y + ROW_H / 2, on);
 }
 
 // A screen draws one whole frame into `cv` and reacts to events. It never touches the panel: it asks for a redraw
@@ -119,7 +152,7 @@ inline void dispatch(const Event &e) {
   if (e.type == Ev::Rotate) { if (cfg.autoRotate && !cfg.rotLock && e.arg != cfg.rot && !(top() && top()->holdsRotation())) setRotation(e.arg); return; }
   if (e.type == Ev::Tick) invalid = true;   // the minute changed; only the pixels that differ reach the panel
   Screen *s = top(); if (!s || s->onEvent(e) || depth < 2) return;
-  bool back = (e.type == Ev::Tap && e.y >= SB_H && e.y < CONTENT_Y && e.x < 96) || (e.type == Ev::Swipe && e.arg == DIR_RIGHT) || (e.type == Ev::Key && e.arg == hal::ACT_SELECT);
+  bool back = (e.type == Ev::Tap && backHit(e.x, e.y)) || (e.type == Ev::Swipe && e.arg == DIR_RIGHT) || (e.type == Ev::Key && e.arg == hal::ACT_SELECT);
   if (back) pop();
 }
 // Draw the top screen if anything asked for it and hand the frame to the refresh manager.
@@ -127,5 +160,54 @@ inline void flush() {
   Screen *s = top(); if (!s || !invalid) return;
   invalid = false; cv.mono = !s->grey(); s->draw(); refresher.flush(cv, s->grey());
 }
+
+// ---- a screen of selectable items, in pages ----
+// Touch: tap an item; swipe up or down, or tap the dots, to turn the page.
+// Buttons: Prev and Next turn the page. Holding one brings up a 4 px focus outline that the buttons then move item
+// by item and Select activates; the outline goes away on any touch, or by moving it off the top.
+struct Paged : Screen {
+  int page = 0, focus = -1;
+  virtual int count() = 0;
+  virtual int perPage() = 0;
+  virtual Rect slot(int k) = 0;          // where the k-th item of a page is
+  virtual void activate(int i) = 0;
+  virtual int dotsY() { return H() - 21; }
+  virtual Rect focusRect(int k) { return slot(k); }
+
+  int pages() { int n = count(), per = perPage(); return n ? (n + per - 1) / per : 1; }
+  void clamp() { if (page >= pages()) page = pages() - 1; if (page < 0) page = 0; if (focus >= count()) focus = -1; }
+  void turn(int d) { int p = page + d; if (p >= 0 && p < pages()) { page = p; invalidate(); } }
+  // dots and the focus outline: call at the end of draw()
+  void drawPaging() {
+    int n = pages(), cy = dotsY(), x = W() / 2 - (n * 14 + (n - 1) * 10) / 2;
+    if (n > 1) for (int i = 0; i < n; i++, x += 24) { if (i == page) cv.fillCircle(x + 7, cy, 7, BLACK); else outline(x, cy - 7, 14, 14, 7); }
+    if (focus >= 0 && focus / perPage() == page) { Rect r = focusRect(focus % perPage()); outline(r.x, r.y, r.w, r.h, 16, 4); }
+  }
+  void moveFocus(int d) {
+    int per = perPage(), n = count(); if (!n) return;
+    if (focus < 0) focus = d > 0 ? page * per : (page * per + per - 1 < n ? page * per + per - 1 : n - 1);
+    else { focus += d; if (focus >= n) focus = n - 1; }   // moving above the first item puts the outline away
+    if (focus >= 0) page = focus / per;
+    invalidate();
+  }
+  bool onEvent(const Event &e) override {
+    clamp();
+    bool key = e.type == Ev::Key || e.type == Ev::KeyLong;
+    if (!key && e.type != Ev::Tick && focus >= 0) { focus = -1; invalidate(); }   // touch puts the outline away
+    if (key && e.arg != hal::ACT_SELECT) {
+      int d = e.arg == hal::ACT_NEXT ? 1 : -1;
+      if (e.type == Ev::KeyLong || focus >= 0) moveFocus(d); else turn(d);
+      return true;
+    }
+    if (e.type == Ev::Key && e.arg == hal::ACT_SELECT && focus >= 0) { activate(focus); return true; }
+    if (e.type == Ev::Swipe && e.arg == DIR_UP) { turn(1); return true; }
+    if (e.type == Ev::Swipe && e.arg == DIR_DOWN) { turn(-1); return true; }
+    if (e.type == Ev::Tap) {
+      if (pages() > 1 && e.y >= dotsY() - 24 && e.y < dotsY() + 24 && e.x >= W() / 2 - 80 && e.x < W() / 2 + 80) { page = (page + 1) % pages(); invalidate(); return true; }
+      for (int k = 0; k < perPage() && page * perPage() + k < count(); k++) if (inside(slot(k), e.x, e.y)) { activate(page * perPage() + k); return true; }
+    }
+    return false;
+  }
+};
 
 }  // namespace ui

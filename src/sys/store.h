@@ -38,14 +38,14 @@ inline void loadSettings() {
   cfg.h24 = getInt("h24", cfg.h24); cfg.dark = getInt("dark", cfg.dark); cfg.autoRotate = getInt("autorot", cfg.autoRotate);
   cfg.rotLock = getInt("rotlock", cfg.rotLock); cfg.touchWake = getInt("touchwake", cfg.touchWake); cfg.buzzer = getInt("buzzer", cfg.buzzer);
   cfg.rot = getInt("rot", cfg.rot) & 3; cfg.sleepMin = getInt("sleep", cfg.sleepMin); cfg.fullEvery = getInt("full", cfg.fullEvery);
-  cfg.bright = getInt("bright", cfg.bright); cfg.readLock = getInt("readlock", cfg.readLock);
+  cfg.bright = getInt("bright", cfg.bright); cfg.fahrenheit = getInt("fahrenheit", cfg.fahrenheit);
   cfg.bookFont = getInt("bookfont", cfg.bookFont); cfg.bookSpacing = getInt("booksp", cfg.bookSpacing);
   std::string c = get("city", cfg.city); snprintf(cfg.city, sizeof cfg.city, "%s", c.c_str());
 }
 inline void saveSettings() {
   setInt("h24", cfg.h24); setInt("dark", cfg.dark); setInt("autorot", cfg.autoRotate); setInt("rotlock", cfg.rotLock);
   setInt("touchwake", cfg.touchWake); setInt("buzzer", cfg.buzzer); setInt("rot", cfg.rot); setInt("sleep", cfg.sleepMin);
-  setInt("full", cfg.fullEvery); setInt("bright", cfg.bright); setInt("readlock", cfg.readLock);
+  setInt("full", cfg.fullEvery); setInt("bright", cfg.bright); setInt("fahrenheit", cfg.fahrenheit);
   setInt("bookfont", cfg.bookFont); setInt("booksp", cfg.bookSpacing); set("city", cfg.city);
   save();
 }
