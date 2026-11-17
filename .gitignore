@@ -1,0 +1,10 @@
+# Build output
+build/
+sim-out/
+.pio/
+.vscode/
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store
