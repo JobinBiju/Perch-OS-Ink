@@ -113,18 +113,23 @@ inline bool coverImage(const Rect &r, const std::string &book) {
   uint8_t h[4]; std::vector<uint16_t> px; bool ok = fread(h, 1, 4, f) == 4 && h[0] == 'P' && h[1] == 'C' && h[2] >= 16 && h[3] >= 16;
   int sw = h[2], sh = h[3]; if (ok) { px.resize(sw * sh); ok = fread(px.data(), 2, px.size(), f) == px.size(); }
   fclose(f); if (!ok) return false;
-  static const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
-  const int rad = 6;
+  // Atkinson dithering: each pixel's error goes, an eighth at a time, to six neighbours ahead of it. It passes on only
+  // three quarters of the error, which keeps thin lines and type crisp and leaves flat areas clean, unlike a fixed pattern.
+  const int rad = 6; std::vector<int16_t> lum(r.w * r.h);
   for (int y = 0; y < r.h; y++) for (int x = 0; x < r.w; x++) {
-    float ex = x < rad ? rad - 0.5f - x : x >= r.w - rad ? x - (r.w - rad - 0.5f) : 0, ey = y < rad ? rad - 0.5f - y : y >= r.h - rad ? y - (r.h - rad - 0.5f) : 0;
-    if (ex * ex + ey * ey > rad * rad) continue;
     int x0 = x * sw / r.w, x1 = std::max(x0 + 1, (x + 1) * sw / r.w), y0 = y * sh / r.h, y1 = std::max(y0 + 1, (y + 1) * sh / r.h), sum = 0, n = 0;
     for (int v = y0; v < y1; v++) for (int u = x0; u < x1; u++) {
       uint16_t c = px[v * sw + u]; if (c == 0xF81F) continue;   // the old keyed corners
       sum += ((c >> 11) * 527 * 77 + ((c >> 5) & 63) * 259 * 150 + (c & 31) * 527 * 29) >> 14; n++;   // 0..255 luminance
     }
-    int lum = n ? sum / n : 255;
-    cv.set(r.x + x, r.y + y, lum * 16 / 256 > BAYER[(r.y + y) & 3][(r.x + x) & 3] ? WHITE : BLACK);
+    lum[y * r.w + x] = n ? sum / n : 255;
+  }
+  auto add = [&](int x, int y, int e) { if (x >= 0 && x < r.w && y < r.h) lum[y * r.w + x] += e; };
+  for (int y = 0; y < r.h; y++) for (int x = 0; x < r.w; x++) {
+    int old = lum[y * r.w + x], ink = old < 128 ? 0 : 255, e = (old - ink) / 8;
+    add(x + 1, y, e); add(x + 2, y, e); add(x - 1, y + 1, e); add(x, y + 1, e); add(x + 1, y + 1, e); add(x, y + 2, e);
+    float ex = x < rad ? rad - 0.5f - x : x >= r.w - rad ? x - (r.w - rad - 0.5f) : 0, ey = y < rad ? rad - 0.5f - y : y >= r.h - rad ? y - (r.h - rad - 0.5f) : 0;
+    if (ex * ex + ey * ey <= rad * rad) cv.set(r.x + x, r.y + y, ink ? WHITE : BLACK);
   }
   outline(r.x, r.y, r.w, r.h, rad);
   return true;
