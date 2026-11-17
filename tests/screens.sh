@@ -28,8 +28,8 @@ $SIM -root "$T" -keep tap:700,360 tap:400,232 tap:200,312 tap:88,329 tap:486,385
 is "$(cfg city)" "Ab" "typed city saved"
 is "$(cfg place0)" "Ab" "typed city heads the places"
 is "$(cfg autoloc)" 0 "a typed city turns Automatic off"
-# backspace removes a letter; 123 switches to digits
-$SIM -root "$T" -keep tap:700,360 tap:400,232 tap:200,312 tap:88,329 tap:88,329 tap:730,385 tap:66,441 tap:50,273 tap:710,441
+# with two places listed, Other city is the first row of the second column. Backspace removes a letter; 123 gives digits
+$SIM -root "$T" -keep tap:700,360 tap:400,232 tap:600,152 tap:88,329 tap:88,329 tap:730,385 tap:66,441 tap:50,273 tap:710,441
 is "$(cfg city)" "A1" "backspace and the digit layer"
 
 echo "screens tests passed"
