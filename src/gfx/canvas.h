@@ -1,8 +1,8 @@
 #pragma once
 // The frame every screen draws into: 800 x 480, 2 bits per pixel (4 greys), kept in the panel's own orientation.
 // Rotation is done here, so a panel driver always receives the frame as the glass is wired.
-// In mono mode (the default, used by screens that want fast partial refresh) only black and white are stored: grey inks
-// are drawn as dither patterns and text uses the 1-bit glyphs. In grey mode text is antialiased over the four levels.
+// In mono mode (the default, used by screens that want fast partial refresh) only black and white are stored and grey
+// inks are drawn as dither patterns. In grey mode the two greys are real levels. Text and icons are always 1-bit.
 #include <math.h>
 #include <string.h>
 #include "font.h"
@@ -79,22 +79,23 @@ public:
   void fillCircle(int cx, int cy, int r, Ink c) { fillRoundRect(cx - r, cy - r, 2 * r, 2 * r, r, c); }
 
   // ---- text ----
-  int textWidth(const Font &f, const char *s) const {
-    int w = 0; while (*s) { const Glyph *g = f.find(utf8Next(s)); if (g) w += g->adv; } return w;
+  // `track` is extra space after every glyph (letter-spacing), in px; it may be negative
+  int textWidth(const Font &f, const char *s, int track = 0) const {
+    int w = 0, n = 0; while (*s) { const Glyph *g = f.find(utf8Next(s)); if (g) { w += g->adv; n++; } } return n ? w + track * (n - 1) : 0;
   }
   // x is the left, centre or right of the string by `a`; y is the baseline. Returns the width drawn.
-  int text(const Font &f, int x, int y, const char *s, Ink c = BLACK, Align a = LEFT) {
-    int w = textWidth(f, s); if (a == CENTER) x -= w / 2; else if (a == RIGHT) x -= w;
-    while (*s) { const Glyph *g = f.find(utf8Next(s)); if (!g) continue; glyph(f, *g, x + g->dx, y - g->dy, c); x += g->adv; }
+  int text(const Font &f, int x, int y, const char *s, Ink c = BLACK, Align a = LEFT, int track = 0) {
+    int w = textWidth(f, s, track); if (a == CENTER) x -= w / 2; else if (a == RIGHT) x -= w;
+    while (*s) { const Glyph *g = f.find(utf8Next(s)); if (!g) continue; glyph(f, *g, x + g->dx, y - g->dy, c); x += g->adv + track; }
     return w;
   }
+  // text centred vertically on cy the way a CSS line box centres it: by the font's ascent and descent
+  int textMid(const Font &f, int x, int cy, const char *s, Ink c = BLACK, Align a = LEFT, int track = 0) { return text(f, x, cy + (f.ascent - f.descent + 1) / 2, s, c, a, track); }
   // one codepoint with its pen at x on baseline y; returns the advance. For text laid out glyph by glyph.
   int put(const Font &f, uint32_t code, int x, int y, Ink c = BLACK) {
     const Glyph *g = f.find(code); if (!g) return 0; glyph(f, *g, x + g->dx, y - g->dy, c); return g->adv;
   }
-  // text centred vertically on cy by the font's capital height
-  int textMid(const Font &f, int x, int cy, const char *s, Ink c = BLACK, Align a = LEFT) { return text(f, x, cy + (f.cap + 1) / 2, s, c, a); }
-  // one glyph (an icon) centred on a point by its ink box
+  // one glyph (an icon) centred on a point by its box
   void icon(const Font &f, int cx, int cy, const char *s, Ink c = BLACK) {
     const Glyph *g = f.find(utf8Next(s)); if (g) glyph(f, *g, cx - g->w / 2, cy - g->h / 2, c);
   }
@@ -113,16 +114,7 @@ private:
   static int inset(int r, int j) { if (j >= r) return 0; float d = r - j - 0.5f; return r - (int)(sqrtf(r * (float)r - d * d) + 0.5f); }
 
   void glyph(const Font &f, const Glyph &g, int x, int y, Ink c) {
-    if (mono) {
-      int stride = (g.w + 7) / 8; const uint8_t *p = f.b1 + g.o1;
-      for (int j = 0; j < g.h; j++, p += stride) for (int i = 0; i < g.w; i++) if (p[i >> 3] & (0x80 >> (i & 7))) set(x + i, y + j, c);
-    } else {
-      int stride = (g.w + 3) / 4; const uint8_t *p = f.b2 + g.o2;
-      for (int j = 0; j < g.h; j++, p += stride) for (int i = 0; i < g.w; i++) {
-        int a = (p[i >> 2] >> ((3 - (i & 3)) * 2)) & 3; if (!a) continue;
-        int xx = x + i, yy = y + j; if (xx < cx0 || yy < cy0 || xx >= cx1 || yy >= cy1) continue;
-        int bg = get(xx, yy); set(xx, yy, (Ink)((bg * (3 - a) * 2 + c * a * 2 + 3) / 6));
-      }
-    }
+    int stride = (g.w + 7) / 8; const uint8_t *p = f.bits + g.off;
+    for (int j = 0; j < g.h; j++, p += stride) for (int i = 0; i < g.w; i++) if (p[i >> 3] & (0x80 >> (i & 7))) set(x + i, y + j, c);
   }
 };
