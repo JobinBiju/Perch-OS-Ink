@@ -1,0 +1,22 @@
+#pragma once
+// What the screens read. The services that keep these current (clock, WiFi, weather, power, settings store) arrive
+// with the hardware; until then the simulator fills them with fixed values.
+#include <stdint.h>
+
+struct Settings {
+  bool h24 = true, dark = false, autoRotate = true, rotLock = false, touchWake = false, buzzer = true;
+  int rot = 0;              // quarter turns clockwise; followed by the IMU unless rotLock
+  int sleepMin = 5;         // minutes idle before deep sleep
+  int fullEvery = 20;       // partial refreshes between full ones
+  int bright = 128;         // frontlight, on boards that have one
+  char city[24] = "";
+};
+struct Weather { bool valid = false; int code = 0, temp = 0, hi = 0, lo = 0; char cond[24] = ""; };
+struct Status {
+  int hour = 0, min = 0, wday = 0, day = 1, month = 1;   // wday 0 = Sunday, month 1..12
+  bool wifi = false; char ssid[33] = "";
+  int batPct = 0; bool external = false;
+  bool envValid = false; float inTemp = 0, inHum = 0;
+};
+
+Settings cfg; Weather wx; Status st;

@@ -1,0 +1,75 @@
+#pragma once
+// What the OS needs from a board. Apps and the UI see only these interfaces; a file in boards/ wires real drivers
+// (or the desktop simulator) into them. An optional part is a null pointer, and the UI asks before showing its controls.
+#include <stdint.h>
+#include "../gfx/canvas.h"
+
+namespace hal {
+
+// How the panel should show a frame. Fast and Text are partial mono updates, Full clears ghosting, Grey shows all four levels.
+enum class Refresh : uint8_t { Fast, Text, Full, Grey };
+struct Panel {
+  virtual bool begin() = 0;
+  virtual void refresh(const uint8_t *fb, Rect area, Refresh mode) = 0;   // fb: Canvas::fb, panel-native; blocks until done
+  virtual void sleep() = 0;                                               // controller off, image stays
+  virtual ~Panel() {}
+};
+
+struct Touch {
+  virtual bool begin() = 0;
+  virtual bool read(int &px, int &py) = 0;        // true while a finger is down; panel-native pixels
+  virtual void power(bool on) = 0;
+  virtual ~Touch() {}
+};
+
+// Buttons are reported by meaning, so a board with different keys needs no change above this layer.
+enum Action : uint8_t { ACT_PREV = 1, ACT_NEXT = 2, ACT_SELECT = 4 };
+struct Keys {
+  virtual uint8_t held() = 0;                     // mask of Actions pressed now
+  virtual ~Keys() {}
+};
+
+enum Wake : uint8_t { WAKE_KEY = 1, WAKE_TIMER = 2, WAKE_MOTION = 4, WAKE_TOUCH = 8 };
+struct Power {
+  virtual void begin() = 0;                       // latch the supply on
+  virtual int percent() = 0;
+  virtual int millivolts() = 0;
+  virtual bool external() = 0;                    // USB power present
+  virtual uint8_t wakeSources() = 0;              // mask of Wake this board can sleep on
+  virtual void deepSleep(uint8_t wake, uint32_t seconds) = 0;   // does not return
+  virtual uint8_t wokeBy() = 0;
+  virtual ~Power() {}
+};
+
+struct Clock {
+  virtual bool now(uint32_t &epoch) = 0;          // false when the RTC lost its time
+  virtual void set(uint32_t epoch) = 0;
+  virtual ~Clock() {}
+};
+
+struct Motion {
+  virtual int orientation() = 0;                  // rotation 0..3 that puts "up" at the top, or -1 lying flat
+  virtual void armWake(bool on) = 0;              // interrupt on an orientation change
+  virtual ~Motion() {}
+};
+
+struct Storage {
+  virtual bool mount() = 0;                       // card appears under root()
+  virtual void unmount() = 0;
+  virtual const char *root() = 0;
+  virtual ~Storage() {}
+};
+
+struct Buzzer { virtual void tone(int hz, int ms) = 0; virtual ~Buzzer() {} };
+struct Env { virtual bool read(float &celsius, float &humidity) = 0; virtual ~Env() {} };   // optional
+struct Light { virtual void set(uint8_t level) = 0; virtual ~Light() {} };                  // optional frontlight
+
+struct Board {
+  const char *name;
+  int partialBudget;        // partial refreshes allowed before a full one
+  Panel *panel; Touch *touch; Keys *keys; Power *power; Clock *clock; Motion *motion; Storage *storage; Buzzer *buzzer;
+  Env *env; Light *light;   // null when the board has none
+};
+Board &board();             // defined once by the board being built
+
+}  // namespace hal
