@@ -2,6 +2,7 @@
 // Shared UI: one canvas, layout in points (2 px each, so 400 x 240 landscape or 240 x 400 portrait, multiples of 4),
 // a status bar, a navigation header and the list-row widgets. Screens draw a whole frame; nothing animates.
 #include <stdio.h>
+#include <string>
 #include "../gfx/canvas.h"
 #include "../gfx/fonts_data.h"
 #include "../hal/hal.h"
@@ -68,6 +69,24 @@ inline void rowSwitch(int y, const char *ic, const char *label, bool on, bool la
   if (on) { fillRound(x, cy - 10, 36, 20, 10); cv.fillCircle((x + 26) * S, cy * S, 7 * S, WHITE); }
   else { cv.strokeRoundRect(x * S, (cy - 10) * S, 36 * S, 20 * S, 10 * S, S, BLACK); cv.fillCircle((x + 10) * S, cy * S, 6 * S, BLACK); }
 }
+// a row of equal segments with one selected; returns nothing, hit-test with segmentAt()
+inline void segmented(int x, int y, int w, int h, const char *const *labels, int n, int sel) {
+  card(x, y, w, h, 8);
+  for (int i = 0; i < n; i++) {
+    int x0 = x + w * i / n, x1 = x + w * (i + 1) / n;
+    if (i == sel) fillRound(x0 + 3, y + 3, x1 - x0 - 6, h - 6, 5);
+    text(F12B, (x0 + x1) / 2, y + h / 2, labels[i], CENTER, i == sel ? WHITE : BLACK);
+  }
+}
+inline int segmentAt(int x, int y, int w, int h, int n, int ex, int ey) { return ex >= x && ex < x + w && ey >= y && ey < y + h ? (ex - x) * n / w : -1; }
+// a string cut to fit `maxw` points, ending in an ellipsis when cut
+inline std::string fit(const Font &f, const std::string &s, int maxw) {
+  if (width(f, s.c_str()) <= maxw) return s;
+  std::string out; const char *p = s.c_str(), *e = p + s.size();
+  while (p < e) { const char *q = p; utf8Next(q, e); std::string t = out + std::string(p, q) + "\xE2\x80\xA6"; if (width(f, t.c_str()) > maxw) break; out.append(p, q); p = q; }
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  return out + "\xE2\x80\xA6";
+}
 // page marker for paged lists: e-paper turns pages, it does not scroll
 inline void pageFooter(int page, int pages) {
   if (pages < 2) return;
@@ -82,6 +101,7 @@ struct Screen {
   virtual bool onEvent(const Event &) { return false; }   // true: handled
   virtual void enter() {}                                  // called each time the screen is opened
   virtual bool grey() const { return false; }              // true: needs the four grey levels, so it always full-refreshes
+  virtual bool holdsRotation() const { return false; }     // true: the device turning does not turn this screen
   virtual ~Screen() {}
 };
 
@@ -96,7 +116,7 @@ inline void setRotation(int r) { cfg.rot = r & 3; cv.setRotation(cfg.rot); refre
 
 // One event in. The top screen sees it first; what it leaves alone gets the system's meaning.
 inline void dispatch(const Event &e) {
-  if (e.type == Ev::Rotate) { if (cfg.autoRotate && !cfg.rotLock && e.arg != cfg.rot) setRotation(e.arg); return; }
+  if (e.type == Ev::Rotate) { if (cfg.autoRotate && !cfg.rotLock && e.arg != cfg.rot && !(top() && top()->holdsRotation())) setRotation(e.arg); return; }
   if (e.type == Ev::Tick) invalid = true;   // the minute changed; only the pixels that differ reach the panel
   Screen *s = top(); if (!s || s->onEvent(e) || depth < 2) return;
   bool back = (e.type == Ev::Tap && e.y >= SB_H && e.y < CONTENT_Y && e.x < 96) || (e.type == Ev::Swipe && e.arg == DIR_RIGHT) || (e.type == Ev::Key && e.arg == hal::ACT_SELECT);
