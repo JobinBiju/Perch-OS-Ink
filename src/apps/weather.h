@@ -7,12 +7,13 @@ using namespace ui;
 using home::shownTemp; using home::weatherIcon;
 
 struct Weather : Screen {
+  // three labelled figures; the narrower landscape strip takes the values a size down
   void stats(const Rect &r) {
     char b[3][24]; static const char *const L[3] = {"High / Low", "Humidity", "Wind"}; card(r);
     snprintf(b[0], 24, "%d° / %d°", shownTemp(wx.hi), shownTemp(wx.lo)); snprintf(b[1], 24, "%d%%", wx.humidity); snprintf(b[2], 24, "%d km/h", wx.wind);
     for (int i = 0; i < 3; i++) {
       int x0 = r.x + r.w * i / 3, x1 = r.x + r.w * (i + 1) / 3, cx = (x0 + x1) / 2;
-      text(r.w < 400 ? F24S : F26S, cx, r.y + r.h / 2 - 13, b[i], CENTER);   // the narrower landscape strip takes a size down text(F20M, cx, r.y + r.h / 2 + 17, L[i], CENTER);
+      text(r.w < 400 ? F24S : F26S, cx, r.y + r.h / 2 - 13, b[i], CENTER); text(F20M, cx, r.y + r.h / 2 + 17, L[i], CENTER);
       if (i < 2) fill(x1, r.y + 14, 1, r.h - 28);
     }
   }

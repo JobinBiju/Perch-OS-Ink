@@ -39,7 +39,7 @@ PAGE = r"""<!doctype html><meta charset="utf-8"><title>Perch simulator</title>
   @media (prefers-color-scheme: dark) { :root { --bg: #1b1b1d; --fg: #ddd; --case: #2a2a2d; --line: #444; } }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 14px system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px; }
   #case { background: var(--case); border: 1px solid var(--line); border-radius: 20px; padding: 20px; display: inline-flex; flex-direction: column; gap: 12px; align-items: center; }
-  #screen { display: block; max-width: calc(100vw - 80px); max-height: calc(100vh - 220px); cursor: pointer; user-select: none; -webkit-user-drag: none; border: 1px solid var(--line); }
+  #screen { display: block; width: auto; height: auto; max-width: calc(100vw - 80px); max-height: calc(100vh - 220px); cursor: pointer; user-select: none; -webkit-user-drag: none; border: 1px solid var(--line); }
   #screen.flash { filter: invert(1); }
   .row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; align-items: center; }
   button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--case); color: inherit; cursor: pointer; }
@@ -63,7 +63,7 @@ const NAMES = {none: "no refresh (nothing changed)", fast: "fast partial refresh
 function show(r, cmd) {
   if (r.error) { errorEl.textContent = r.error; return; }
   errorEl.textContent = ""; size = {w: r.w, h: r.h}; rot = r.rot;
-  img.width = r.w; img.height = r.h; img.src = "/screen.png?" + (++n);
+  img.src = "/screen.png?" + (++n);
   statusEl.textContent = (cmd ? cmd + "  →  " : "") + (NAMES[r.refresh] || r.refresh);
   if (r.refresh === "full" || r.refresh === "grey") { img.classList.add("flash"); setTimeout(() => img.classList.remove("flash"), 160); }
 }
