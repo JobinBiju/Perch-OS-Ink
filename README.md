@@ -6,15 +6,13 @@ four-grey panel). The M5Stack PaperMono uses the same panel and is planned next.
 
 The colour-LCD original is [Perch OS](https://github.com/JobinBiju/Perch-OS).
 
-| Home | Settings |
+| Landscape | Portrait |
 |---|---|
-| ![Home, landscape](docs/home-landscape.png) | ![Settings, landscape](docs/settings-landscape-1.png) |
-| ![Home, portrait](docs/home-portrait.png) | ![Settings, portrait](docs/settings-portrait-1.png) |
-
-| Reader | |
-|---|---|
-| ![A page, landscape](docs/page-landscape.png) | ![Library](docs/library-landscape.png) |
-| ![A page, portrait](docs/page-portrait.png) | ![Reading menu](docs/menu-portrait.png) |
+| ![Home](docs/home-landscape.png) | ![Home](docs/home-portrait.png) |
+| ![Settings](docs/settings-landscape.png) | ![Settings](docs/settings-portrait.png) |
+| ![Library](docs/library-landscape.png) | ![Library](docs/library-portrait.png) |
+| ![Reading menu](docs/reading-landscape.png) | ![Reading menu](docs/reading-portrait.png) |
+| ![A page](docs/page-landscape.png) | ![A page](docs/page-portrait.png) |
 
 These pictures come from the desktop simulator.
 
@@ -22,30 +20,32 @@ These pictures come from the desktop simulator.
 
 Nothing here has run on a device yet. What exists:
 
-- the canvas, fonts and icons
+- the canvas, fonts and icons, all 1-bit and drawn at the sizes the design boards use
 - the hardware interfaces
 - events and the gesture recogniser (tap, long press, swipe, short and long button presses)
 - navigation and the refresh manager
 - a desktop simulator: clickable in a browser, and scriptable for tests
-- Home and Settings in both orientations, responding to touch and buttons
-- the reader: Library, justified and hyphenated pages, reading menu, chapter list, saved places
+- Home, Settings, Library, the Reading menu, the reader page and the chapter list, built to the design boards in
+  both orientations and responding to touch and buttons
+- justified, hyphenated book pages in three text sizes and three line spacings, with saved places
 - settings and reading places saved to a file on the internal volume
 
 Still to come, in order: Sticky bring-up (panel driver, touch, buttons), power and auto-rotation from the IMU, then
-weather, WiFi, the web portal for uploading books, and Spotify. Book covers are not shown yet, and the Settings rows
-that open their own screen (WiFi, Location, Battery, Storage, About) do nothing.
+Weather, Spotify, Wi-Fi and the web portal for uploading books. Covers are initials on grey until real ones are
+drawn, and the Settings rows that open their own screen (Wi-Fi, Location, Battery, Storage, About) do nothing yet.
 
 ## Layout
 
 ```
 src/
-  gfx/      canvas (800 x 480, 2 bits per pixel, rotation built in), fonts, icons
+  gfx/      canvas (800 x 480, 2 bits per pixel, rotation built in), generated fonts and icons
   hal/      what the OS needs from a board: Panel, Touch, Keys, Power, Clock, Motion, Storage, Buzzer, Env, Light
-  ui/       layout in points, widgets, events and gestures, navigation, the refresh manager
+  ui/       widgets, paged screens with button focus, events and gestures, navigation, the refresh manager
   sys/      settings and status shared by the screens, the key-value store
   apps/     home, settings, reader (book.h is the format and layout engine)
   boards/   one folder per board; sim is the desktop simulator
-tools/      fontgen.py, book_convert.py (EPUB to the book format), sample_book.py
+tools/      fontgen.py and svgicon.py (fonts and icons), book_convert.py (EPUB to the book format), simview.py
+icons/      the Lucide icons the screens use, as SVG
 sim-data/   the simulator's internal volume, with the sample book
 fonts/      Plus Jakarta Sans, Literata (OFL), Lucide icons (ISC)
 ```
@@ -55,28 +55,32 @@ lacks is a null pointer, and the UI leaves its controls out (Brightness appears 
 
 ## Design rules
 
-- **Points, not pixels.** Layout is in points at 2 px each: 400 x 240 landscape, 240 x 400 portrait, in multiples of 4.
-- **Mono by default.** Screens draw in black and white so they can use fast partial refresh; grey inks become dither
-  patterns. A screen that needs the four grey levels says so and always gets a full refresh.
-- **Pages, not scrolling.** Lists are paged and turn with the Prev and Next buttons.
-- **No animation.** A frame is drawn whole, shown, and left.
+The screens follow the e-paper boards of the Perch design file.
+
+- **Ink or paper.** Every glyph, line and control is black or white, so screens update with a fast partial refresh.
+  The two greys appear only in covers, album art and bar tracks; on a mono screen they are drawn as dither.
+- **Pixels on an 8 px grid.** 24 px margins, 2 px card outlines with 20 px corners, 1 px hairlines, touch targets of
+  at least 64 px, and no text under 20 px.
+- **Pages, not scrolling.** Lists are pages of 80 px rows, four in landscape and eight in portrait, with dots.
+- **No sliders or drags, no animation.** Values step or cycle; a frame is drawn whole, shown, and left.
 - **Screens never touch the panel.** A screen redraws its frame; the refresh manager compares it with what the glass
   shows and sends nothing, a small fast update, a large partial update or a full refresh. After a set number of
   partial updates (Settings > Full refresh) the next one is full, to clear ghosting. Turning the device and switching
-  dark mode are always full.
+  dark mode are always full. Dark mode is the same frame inverted.
 - **Books live on the internal flash**, with a microSD card as a second, optional library.
 
 ## Input
 
 | | Touch | Buttons |
 |---|---|---|
-| Open | tap | |
-| Back | tap the header chevron, or swipe right | Select |
-| Next / previous page | swipe up / down | Next / Prev |
+| Open | tap | hold Prev or Next for a focus outline, move it with Prev / Next, Select |
+| Back | tap the header chevron, or swipe right | Select (when no outline is showing) |
+| Next / previous page of a list | swipe up / down, or tap the dots | Next / Prev |
 | Reader: next / previous page | tap the right / left third, or swipe left / right | Next / Prev |
-| Reader: menu | tap the middle | |
+| Reader: back to the Reading menu | tap the middle or the chapter name | Select |
 
-On the Sticky, Prev and Next are the Up and Down buttons and Select is the AI button.
+On the Sticky, Prev and Next are the Up and Down buttons and Select is the AI button. The focus outline goes away on
+any touch, or when moved off the top of the list.
 
 ## Simulator
 
@@ -127,14 +131,15 @@ each book is saved when you leave it, open the menu, change chapter, and every t
 
 ## Fonts
 
-`src/gfx/fonts_data.h` is generated. After changing sizes, glyphs or icons in `tools/fontgen.py`, regenerate it
-(needs Python with Pillow):
+`src/gfx/fonts_data.h` is generated: Plus Jakarta Sans and Literata at each pixel size and weight the design uses,
+and the icons in `icons/` drawn at each size with the design's stroke width. After changing `tools/fontgen.py` or
+an icon, regenerate it (needs Python with Pillow):
 
 ```bash
 python tools/fontgen.py
 ```
 
-Each glyph is stored as a 1-bit bitmap for mono screens and a 2-bit bitmap for grey ones.
+Everything is rasterised to 1 bit, without antialiasing.
 
 ## Licence
 

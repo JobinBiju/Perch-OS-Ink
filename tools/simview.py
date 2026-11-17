@@ -73,7 +73,7 @@ function send(cmd, path = "/cmd") {
     try { const r = await fetch(path, {method: "POST", body: cmd}); show(await r.json(), cmd); } catch (e) { errorEl.textContent = "The simulator server is not reachable."; }
   });
 }
-function point(e) { const b = img.getBoundingClientRect(); return [Math.round((e.clientX - b.left) / b.width * size.w / 2), Math.round((e.clientY - b.top) / b.height * size.h / 2)]; }
+function point(e) { const b = img.getBoundingClientRect(); return [Math.round((e.clientX - b.left) / b.width * size.w), Math.round((e.clientY - b.top) / b.height * size.h)]; }
 let down = null;
 img.addEventListener("pointerdown", e => { down = {p: point(e), t: performance.now()}; img.setPointerCapture(e.pointerId); e.preventDefault(); });
 img.addEventListener("pointerup", e => {

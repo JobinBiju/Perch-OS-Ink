@@ -13,11 +13,11 @@ sim: $(SIM)
 
 shots: $(SIM)
 	@mkdir -p sim-out
-	$(SIM) shot:sim-out/home-landscape.png open:settings shot:sim-out/settings-landscape-1.png key:next shot:sim-out/settings-landscape-2.png
-	$(SIM) rot:1 shot:sim-out/home-portrait.png open:settings shot:sim-out/settings-portrait-1.png key:next shot:sim-out/settings-portrait-2.png
-	$(SIM) open:settings key:next tap:380,108 shot:sim-out/settings-dark.png
-	$(SIM) open:books shot:sim-out/library-landscape.png tap:200,70 shot:sim-out/page-landscape.png tap:200,120 shot:sim-out/menu-landscape.png tap:200,132 shot:sim-out/chapters-landscape.png
-	$(SIM) rot:1 open:books tap:120,70 shot:sim-out/page-portrait.png key:next shot:sim-out/page-portrait-2.png tap:120,200 shot:sim-out/menu-portrait.png
+	$(SIM) shot:sim-out/home-landscape.png open:settings shot:sim-out/settings-landscape.png key:next tap:700,232 shot:sim-out/settings-dark.png
+	$(SIM) rot:1 shot:sim-out/home-portrait.png open:settings shot:sim-out/settings-portrait.png key:next shot:sim-out/settings-portrait-2.png
+	$(SIM) open:books shot:sim-out/library-landscape.png tap:200,200 shot:sim-out/reading-landscape.png tap:580,430 key:next shot:sim-out/page-landscape.png tap:400,240 tap:580,360 shot:sim-out/chapters-landscape.png
+	$(SIM) rot:1 open:books shot:sim-out/library-portrait.png tap:200,200 shot:sim-out/reading-portrait.png tap:240,730 shot:sim-out/page-portrait.png tap:240,400 tap:240,620 shot:sim-out/chapters-portrait.png
+	$(SIM) keylong:next key:next key:next shot:sim-out/home-focus.png
 
 test: $(SIM)
 	sh tests/refresh.sh $(SIM)

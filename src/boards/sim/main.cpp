@@ -1,6 +1,6 @@
 // Desktop simulator: the same UI code as the device, driven by a script of commands and a "panel" that keeps the
 // image the glass would hold. It starts on Home; each argument is one command, run in order:
-//   tap:x,y  long:x,y        touch, in points
+//   tap:x,y  long:x,y        touch, in pixels of the screen as it is held
 //   touch:x0,y0,x1,y1,ms     a finger down at x0,y0 for ms milliseconds, moved to x1,y1 and lifted
 //   swipe:left|right|up|down
 //   key:prev|next|select     keylong:...
@@ -10,7 +10,7 @@
 //   shot:file.png            save what the glass shows, as the device is held
 //   expect:fast|text|full|grey|none   fail unless the previous command caused exactly that refresh
 //   log                      print every refresh
-//   book                     print the open book's place: chapter, page, offset, percent, and the library size
+//   book                     print the open book's place: chapter, page, text size, offset, percent, and the library size
 // Options, before any command:
 //   -root <dir>   the internal volume (default sim-data/flash); books are read from <dir>/books
 //   -card <dir>   a microSD card is inserted, with this content
@@ -107,10 +107,10 @@ static settings::Settings settingsScreen;
 static ui::Input input;
 
 static void fail(const char *why, const char *cmd) { throw std::runtime_error(std::string(why) + ": " + cmd); }
-// a finger at a point (in points) for `ms`, then moved by dx,dy and lifted
+// a finger at a point (in pixels) for `ms`, then moved by dx,dy and lifted
 static void touch(int x, int y, int ms, int dx = 0, int dy = 0) {
   ui::Event e; int px, py;
-  auto sample = [&](int sx, int sy) { cv.toPanel(sx * 2 + 1, sy * 2 + 1, px, py); if (input.touch(cv, true, px, py, fakeMs, e)) ui::dispatch(e); };
+  auto sample = [&](int sx, int sy) { cv.toPanel(sx, sy, px, py); if (input.touch(cv, true, px, py, fakeMs, e)) ui::dispatch(e); };
   sample(x, y); fakeMs += ms; sample(x, y);
   if (dx || dy) { fakeMs += 40; sample(x + dx, y + dy); }
   fakeMs += 20; if (input.touch(cv, false, 0, 0, fakeMs, e)) ui::dispatch(e);
@@ -130,7 +130,7 @@ static void run(const char *c, const char *prev) {
   if (is("expect")) { if (strcmp(v, panel.last)) { fail((std::string("expected a ") + v + " refresh, got " + panel.last + ", after").c_str(), prev); } return; }
   if (is("log")) { panel.log = true; return; }
   if (is("book")) {
-    if (book::bk.isOpen()) printf("ch=%d page=%d/%d off=%d pct=%d lib=%d\n", book::bk.ch, book::bk.page + 1, book::bk.npages(), (int)(book::bk.pageStart(book::bk.page) - book::bk.data.data()), book::bk.percent(), (int)book::lib.size());
+    if (book::bk.isOpen()) printf("ch=%d page=%d/%d size=%d off=%d pct=%d lib=%d\n", book::bk.ch, book::bk.page + 1, book::bk.npages(), book::bk.size, (int)(book::bk.pageStart(book::bk.page) - book::bk.data.data()), book::bk.percent(), (int)book::lib.size());
     else printf("closed lib=%d\n", (int)book::lib.size());
     return;
   }
@@ -140,7 +140,7 @@ static void run(const char *c, const char *prev) {
   else if (is("touch") && sscanf(v, "%d,%d,%d,%d,%d", &x, &y, &x1, &y1, &ms) == 5) touch(x, y, ms < 1 ? 1 : ms, x1 - x, y1 - y);
   else if (is("long") && sscanf(v, "%d,%d", &x, &y) == 2) touch(x, y, 700);
   else if (is("swipe")) {
-    int d = 60, dx = !strcmp(v, "left") ? -d : !strcmp(v, "right") ? d : 0, dy = !strcmp(v, "up") ? -d : !strcmp(v, "down") ? d : 0;
+    int d = 120, dx = !strcmp(v, "left") ? -d : !strcmp(v, "right") ? d : 0, dy = !strcmp(v, "up") ? -d : !strcmp(v, "down") ? d : 0;
     if (!dx && !dy) fail("unknown direction", c);
     touch(ui::W() / 2, ui::H() / 2, 40, dx, dy);
   }
@@ -164,8 +164,8 @@ int main(int argc, char **argv) {
     else { fprintf(stderr, "sim: unknown option %s\n", argv[first]); return 2; }
   }
   fakeState(); panel.begin();
-  if (keep) { store::begin(flash.dir); store::loadSettings(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
-  home::target[0] = &reader::libraryScreen; home::target[3] = &settingsScreen;
+  if (keep) { store::begin(flash.dir); store::loadSettings(); book::loadLast(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
+  home::target[0] = &reader::libraryScreen; home::target[3] = &settingsScreen; home::openLastBook = reader::openLast;
   ui::push(&homeScreen); ui::flush();
   try { for (int i = first; i < argc; i++) run(argv[i], i > first ? argv[i - 1] : ""); }
   catch (const std::exception &e) { fprintf(stderr, "sim: %s\n", e.what()); return 1; }
