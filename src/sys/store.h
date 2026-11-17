@@ -15,7 +15,7 @@ std::map<std::string, std::string> kv; std::string path;
 inline void save() {
   if (path.empty()) return;
   std::string tmp = path + ".tmp"; FILE *f = fopen(tmp.c_str(), "w"); if (!f) return;
-  for (auto &e : kv) fprintf(f, "%s %s\n", e.first.c_str(), e.second.c_str());
+  for (auto &e : kv) if (!e.second.empty()) fprintf(f, "%s %s\n", e.first.c_str(), e.second.c_str());
   if (fclose(f) == 0) { remove(path.c_str()); rename(tmp.c_str(), path.c_str()); }
 }
 inline void begin(const char *root) {
@@ -41,12 +41,16 @@ inline void loadSettings() {
   cfg.bright = getInt("bright", cfg.bright); cfg.fahrenheit = getInt("fahrenheit", cfg.fahrenheit);
   cfg.bookFont = getInt("bookfont", cfg.bookFont); cfg.bookSpacing = getInt("booksp", cfg.bookSpacing);
   std::string c = get("city", cfg.city); snprintf(cfg.city, sizeof cfg.city, "%s", c.c_str());
+  cfg.autoLocation = getInt("autoloc", cfg.autoLocation); places.clear();
+  for (int i = 0; i < 4; i++) { std::string p = get("place" + std::to_string(i)); if (!p.empty()) places.push_back(p); }
+  if (places.empty() && cfg.city[0]) places.push_back(cfg.city);   // the current city is always one of the choices
 }
 inline void saveSettings() {
   setInt("h24", cfg.h24); setInt("dark", cfg.dark); setInt("autorot", cfg.autoRotate); setInt("rotlock", cfg.rotLock);
   setInt("touchwake", cfg.touchWake); setInt("buzzer", cfg.buzzer); setInt("rot", cfg.rot); setInt("sleep", cfg.sleepMin);
   setInt("full", cfg.fullEvery); setInt("bright", cfg.bright); setInt("fahrenheit", cfg.fahrenheit);
   setInt("bookfont", cfg.bookFont); setInt("booksp", cfg.bookSpacing); set("city", cfg.city);
+  setInt("autoloc", cfg.autoLocation); for (int i = 0; i < 4; i++) set("place" + std::to_string(i), i < (int)places.size() ? places[i] : "");
   save();
 }
 

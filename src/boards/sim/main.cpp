@@ -29,6 +29,7 @@
 #include "../../apps/settings.h"
 #include "../../apps/reader.h"
 #include "../../apps/info.h"
+#include "../../apps/network.h"
 
 // ---- minimal PNG writer: 8-bit greyscale, stored (uncompressed) deflate blocks ----
 static uint32_t crcTable[256];
@@ -103,7 +104,8 @@ static void fakeState() {
   st.batMv = 4020; st.trendMv = -3; st.bootPct = 88; st.upMin = 41; strcpy(st.ip, "192.168.0.88"); st.rssi = -48;
   flash.used = 16 * 1024; flash.total = 24ull << 20; card.used = 544 * 1024; card.total = 14800ull << 20;
   st.envValid = true; st.inTemp = 24.6f; st.inHum = 58;
-  strcpy(cfg.city, "Kochi");
+  strcpy(cfg.city, "Kochi"); places = {"Kochi"};
+  networks = {{"Studio", -52, true, true}, {"Cafe Guest", -66, false, false}, {"Neighbour 5G", -71, true, false}, {"Printer-Setup", -80, false, false}, {"Upstairs", -84, true, false}, {"Mobile hotspot", -88, true, false}};
   wx.valid = true; wx.code = 2; wx.temp = 29; wx.hi = 31; wx.lo = 24; strcpy(wx.cond, "Partly cloudy");
 }
 
@@ -171,6 +173,9 @@ int main(int argc, char **argv) {
   fakeState(); panel.begin();
   if (keep) { store::begin(flash.dir); store::loadSettings(); book::loadLast(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
   home::target[0] = &reader::libraryScreen; home::target[3] = &settingsScreen; home::openLastBook = reader::openLast;
+  settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
+  network::connect = [](const std::string &ssid, const std::string &) { st.wifi = true; snprintf(st.ssid, sizeof st.ssid, "%s", ssid.c_str()); };
+  network::forget = [] { st.wifi = false; st.ssid[0] = 0; };
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen;
   ui::push(&homeScreen); ui::flush();
   try { for (int i = first; i < argc; i++) run(argv[i], i > first ? argv[i - 1] : ""); }

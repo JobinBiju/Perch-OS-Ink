@@ -3,6 +3,7 @@
 // with the hardware; until then the simulator fills them with fixed values.
 #include <stdint.h>
 #include <string>
+#include <vector>
 
 struct Settings {
   bool h24 = true, dark = false, autoRotate = true, rotLock = false, touchWake = false, buzzer = true;
@@ -13,6 +14,7 @@ struct Settings {
   bool fahrenheit = false;
   int bookFont = 1, bookSpacing = 1;   // reader text size and line spacing, 0..2
   char city[24] = "";
+  bool autoLocation = false;   // place from the IP address rather than a chosen city
 };
 struct Weather { bool valid = false; int code = 0, temp = 0, hi = 0, lo = 0; char cond[24] = ""; };
 struct Status {
@@ -23,6 +25,11 @@ struct Status {
   char ip[16] = ""; int rssi = 0;
   bool envValid = false; float inTemp = 0, inHum = 0;
 };
+
+// what the last Wi-Fi scan found
+struct Network { std::string ssid; int rssi = 0; bool secured = true, saved = false; };
+std::vector<Network> networks;
+std::vector<std::string> places;   // cities chosen before, most recent first
 
 // the book the Home card offers to continue
 struct LastBook { bool valid = false; std::string title, path; int chapter = 0, pct = 0; };

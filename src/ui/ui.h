@@ -172,6 +172,7 @@ struct Paged : Screen {
   virtual Rect slot(int k) = 0;          // where the k-th item of a page is
   virtual void activate(int i) = 0;
   virtual int dotsY() { return H() - 21; }
+  virtual int dotsX() { return W() / 2; }
   virtual Rect focusRect(int k) { return slot(k); }
 
   int pages() { int n = count(), per = perPage(); return n ? (n + per - 1) / per : 1; }
@@ -179,7 +180,7 @@ struct Paged : Screen {
   void turn(int d) { int p = page + d; if (p >= 0 && p < pages()) { page = p; invalidate(); } }
   // dots and the focus outline: call at the end of draw()
   void drawPaging() {
-    int n = pages(), cy = dotsY(), x = W() / 2 - (n * 14 + (n - 1) * 10) / 2;
+    int n = pages(), cy = dotsY(), x = dotsX() - (n * 14 + (n - 1) * 10) / 2;
     if (n > 1) for (int i = 0; i < n; i++, x += 24) { if (i == page) cv.fillCircle(x + 7, cy, 7, BLACK); else outline(x, cy - 7, 14, 14, 7); }
     if (focus >= 0 && focus / perPage() == page) { Rect r = focusRect(focus % perPage()); outline(r.x, r.y, r.w, r.h, 16, 4); }
   }
@@ -203,7 +204,7 @@ struct Paged : Screen {
     if (e.type == Ev::Swipe && e.arg == DIR_UP) { turn(1); return true; }
     if (e.type == Ev::Swipe && e.arg == DIR_DOWN) { turn(-1); return true; }
     if (e.type == Ev::Tap) {
-      if (pages() > 1 && e.y >= dotsY() - 24 && e.y < dotsY() + 24 && e.x >= W() / 2 - 80 && e.x < W() / 2 + 80) { page = (page + 1) % pages(); invalidate(); return true; }
+      if (pages() > 1 && e.y >= dotsY() - 24 && e.y < dotsY() + 24 && e.x >= dotsX() - 80 && e.x < dotsX() + 80) { page = (page + 1) % pages(); invalidate(); return true; }
       for (int k = 0; k < perPage() && page * perPage() + k < count(); k++) if (inside(slot(k), e.x, e.y)) { activate(page * perPage() + k); return true; }
     }
     return false;
