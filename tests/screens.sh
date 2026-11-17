@@ -11,8 +11,11 @@ is() { [ "$1" = "$2" ] || { echo "screens test: $3: expected \"$2\", got \"$1\""
 
 # every row with its own screen opens it, and Select comes back
 for y in 152 232; do $SIM tap:700,360 tap:400,$y expect:text key:select expect:text; done
-$SIM tap:700,360 key:next key:next tap:400,392 expect:text key:select expect:text
-$SIM tap:700,360 key:next key:next key:next tap:400,152 expect:text key:select tap:400,232 expect:text
+for y in 232 312 392; do $SIM tap:700,360 key:next key:next tap:400,$y expect:text key:select expect:text; done   # Battery, Storage, Portal
+$SIM tap:700,360 key:next key:next key:next tap:400,152 expect:text key:select expect:text   # About
+
+# the Portal shows a pairing code, and a minute later a new one: a small partial refresh
+$SIM tap:700,360 key:next key:next tap:400,392 tick expect:fast
 
 # Wi-Fi: an open network connects at a tap (the card changes); a secured one asks for its password first
 $SIM tap:700,360 tap:400,152 tap:600,284 expect:fast

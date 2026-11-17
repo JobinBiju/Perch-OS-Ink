@@ -36,7 +36,7 @@ inline void setInt(const std::string &k, int v) { kv[k] = std::to_string(v); }
 // ---- the settings ----
 inline void loadSettings() {
   cfg.h24 = getInt("h24", cfg.h24); cfg.dark = getInt("dark", cfg.dark); cfg.autoRotate = getInt("autorot", cfg.autoRotate);
-  cfg.rotLock = getInt("rotlock", cfg.rotLock); cfg.touchWake = getInt("touchwake", cfg.touchWake); cfg.buzzer = getInt("buzzer", cfg.buzzer);
+  cfg.touchWake = getInt("touchwake", cfg.touchWake); cfg.buzzer = getInt("buzzer", cfg.buzzer);
   cfg.rot = getInt("rot", cfg.rot) & 3; cfg.sleepMin = getInt("sleep", cfg.sleepMin); cfg.fullEvery = getInt("full", cfg.fullEvery);
   cfg.bright = getInt("bright", cfg.bright); cfg.fahrenheit = getInt("fahrenheit", cfg.fahrenheit);
   cfg.wifiOn = getInt("wifion", cfg.wifiOn); cfg.bluetooth = getInt("bt", cfg.bluetooth); cfg.airplane = getInt("airplane", cfg.airplane);
@@ -47,7 +47,7 @@ inline void loadSettings() {
   if (places.empty() && cfg.city[0]) places.push_back(cfg.city);   // the current city is always one of the choices
 }
 inline void saveSettings() {
-  setInt("h24", cfg.h24); setInt("dark", cfg.dark); setInt("autorot", cfg.autoRotate); setInt("rotlock", cfg.rotLock);
+  setInt("h24", cfg.h24); setInt("dark", cfg.dark); setInt("autorot", cfg.autoRotate);
   setInt("touchwake", cfg.touchWake); setInt("buzzer", cfg.buzzer); setInt("rot", cfg.rot); setInt("sleep", cfg.sleepMin);
   setInt("full", cfg.fullEvery); setInt("bright", cfg.bright); setInt("fahrenheit", cfg.fahrenheit);
   setInt("wifion", cfg.wifiOn); setInt("bt", cfg.bluetooth); setInt("airplane", cfg.airplane);

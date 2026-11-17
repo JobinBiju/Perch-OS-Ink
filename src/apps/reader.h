@@ -87,7 +87,7 @@ struct Menu : Screen {
     static const char *const SIZES[] = {"Small", "Medium", "Large"}, *const SPACE[] = {"Tight", "Normal", "Loose"};
     Geo g = geo(); bool p = portrait(); char b[16]; std::string lines[3];
     cv.clear(); statusBar(); navHeader("Reading");
-    cover(g.cover, bk.title, F28B); snprintf(b, sizeof b, "%d%%", bk.percent());
+    cover(g.cover, bk.title, F28B, bk.path); snprintf(b, sizeof b, "%d%%", bk.percent());
     if (p) {   // title, author and progress beside the cover, centred on it
       int x = 160, w = W() - x - 24, n = wrap(F30B, bk.title, w, 3, lines), h = n * 38 + 6 + 30 + 12 + 28, y = g.cover.y + g.cover.h / 2 - h / 2;
       for (int i = 0; i < n; i++, y += 38) text(F30B, x, y + 19, lines[i]);
@@ -136,7 +136,7 @@ struct Library : Paged {
       const book::Entry &b = book::lib[page * per + k]; Rect r = slot(k); int cy = r.y + r.h / 2;
       int cw = p ? 80 : 72, ch = p ? 120 : 108, x = r.x + (p ? 24 : 18), tx = x + cw + 20, tw = r.x + r.w - (p ? 24 : 18) - tx;
       if (!p) card(r); else if (k < per - 1 && page * per + k < n - 1) rule(0, r.y + r.h - 1, W());
-      cover({x, cy - ch / 2, cw, ch}, b.title, F24B);
+      cover({x, cy - ch / 2, cw, ch}, b.title, F24B, b.path);
       std::string lines[2]; int nl = wrap(F26S, b.title, tw, 2, lines), h = nl * 32 + 4 + 28 + 4 + 28, y = cy - h / 2;
       for (int i = 0; i < nl; i++, y += 32) text(F26S, tx, y + 16, lines[i]);
       y += 4; text(F22, tx, y + 14, fit(F22, b.author, tw)); y += 28 + 4;

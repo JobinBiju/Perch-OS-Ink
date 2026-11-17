@@ -2,6 +2,7 @@
 // Read-only screens under Settings: Battery, Storage and About.
 #include "../ui/ui.h"
 #include "book.h"
+#include "../sys/pairing.h"
 
 namespace info {
 using namespace ui;
@@ -73,5 +74,37 @@ struct About : Screen {
     }
   }
 } aboutScreen;
+
+// Portal: where to browse to, and the code a new browser must type to pair. Codes are only accepted while this is open.
+struct Portal : Screen {
+  void enter() override { pairing::showing = true; pairing::tick(); }
+  // portrait: address card, the code in the middle, paired browsers at the foot. Landscape: address and paired browsers
+  // on the left, the code on the right. The code changes once a minute, which is one small partial refresh.
+  Rect unpair() { return portrait() ? Rect{W() - 24 - 184, H() - 104, 184, 64} : Rect{24, 352, 184, 64}; }
+  void draw() override {
+    bool p = portrait(); char c[8], b[32];
+    cv.clear(); statusBar(); navHeader("Portal");
+    Rect u = {24, 132, p ? W() - 48 : 368, 96}; card(u);
+    if (!st.wifi) text(F24S, u.x + 24, u.y + 48, "Connect Wi-Fi first");
+    else { text(F28S, u.x + 24, u.y + 34, "http://perch.local"); text(F22, u.x + 24, u.y + 66, std::string("or http://") + st.ip); }
+    int cx = p ? W() / 2 : 600, cy = p ? 412 : 272;
+    snprintf(c, sizeof c, "%03lu %03lu", (unsigned long)(pairing::code / 1000), (unsigned long)(pairing::code % 1000));
+    caption(cx, cy - 76, "PAIRING CODE", CENTER);
+    text(p ? F84X : F72X, cx, cy, c, CENTER, BLACK, 2);
+    text(F22, cx, cy + 68, "Type it on the portal page", CENTER); text(F22, cx, cy + 98, "A new code every minute", CENTER);
+    int n = pairing::count(); snprintf(b, sizeof b, n == 1 ? "%d browser paired" : "%d browsers paired", n);
+    if (p) { rule(24, H() - 128, W() - 48); text(F24, 24, H() - 72, b); }
+    else text(F24, 24, 280, b);
+    if (n) button(unpair(), "Unpair all", false, F22S);
+  }
+  bool onEvent(const Event &e) override {
+    if (e.type == Ev::Tick) { pairing::tick(); return false; }
+    if (e.type == Ev::Tap && pairing::count() && inside(unpair(), e.x, e.y)) { pairing::forgetAll(); invalidate(); return true; }
+    if (e.type == Ev::Tap && backHit(e.x, e.y)) pairing::showing = false;
+    if (e.type == Ev::Key && e.arg == hal::ACT_SELECT) pairing::showing = false;
+    if (e.type == Ev::Swipe && e.arg == DIR_RIGHT) pairing::showing = false;
+    return false;
+  }
+} portalScreen;
 
 }  // namespace info

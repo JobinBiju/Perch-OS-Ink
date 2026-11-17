@@ -71,7 +71,7 @@ struct Home : Paged {
       icon(IC44, x + cw / 2, cy, IC_BOOK_OPEN);
       text(tf, tx, cy - 14, "Nothing open yet"); text(F22, tx, cy + 16, "Pick a book from Books"); return;
     }
-    cover({x, cy - ch / 2, cw, ch}, last.title, F20B);
+    cover({x, cy - ch / 2, cw, ch}, last.title, F20B, last.path);
     int n = wrap(tf, last.title, tw, 2, lines), h = (p ? 24 + 4 : 0) + n * lh + 4 + 28, y = cy - h / 2;
     if (p) { caption(tx, y + 12, "CONTINUE READING"); y += 28; }
     for (int i = 0; i < n; i++, y += lh) text(tf, tx, y + lh / 2, lines[i]);

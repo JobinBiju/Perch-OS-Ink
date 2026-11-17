@@ -1,6 +1,8 @@
 #pragma once
 // Shared UI, measured in pixels as the design boards are: 8 px grid, 24 px margins, 2 px card outlines at r20,
 // 1 px hairlines, targets at least 64 px. Everything is ink or paper. Screens draw a whole frame; nothing animates.
+#include <vector>
+#include <algorithm>
 #include <stdio.h>
 #include <string>
 #include "../gfx/canvas.h"
@@ -69,7 +71,6 @@ inline void statusBar(bool showTime = true) {
   icon(IC28, x - 14, cy, batteryIcon()); x -= 28 + 10;
   snprintf(b, sizeof b, "%d%%", st.batPct); x -= text(F22M, x, cy, b, RIGHT) + 10;
   icon(IC24, x - 12, cy, cfg.airplane ? IC_PLANE : st.wifi && cfg.wifiOn ? IC_WIFI : IC_WIFI_OFF); x -= 24 + 10;
-  if (cfg.rotLock) icon(IC24, x - 12, cy, IC_LOCK);
 }
 // ---- navigation header: back chevron and title over a hairline ----
 inline void navHeader(const std::string &title) {
@@ -103,8 +104,34 @@ inline void button(const Rect &r, const char *label, bool primary, const Font &f
   if (primary) fillRound(r.x, r.y, r.w, r.h, r.h > 64 ? 20 : 16); else outline(r.x, r.y, r.w, r.h, r.h > 64 ? 20 : 16);
   text(f, r.x + r.w / 2, r.y + r.h / 2, label, CENTER, primary ? WHITE : BLACK);
 }
-// a book cover stand-in until real covers are drawn: the title's initials on light grey
-inline void cover(const Rect &r, const std::string &title, const Font &f) {
+// A book's cover from its sidecar ("name.cov" beside "name.txt": "PC", width, height, then RGB565 little-endian, as the
+// portal makes it, 160x240 today). Scaled by averaging the pixels under each target pixel, then ordered-dithered to ink;
+// corners outside the radius are left as paper. False when the book has no cover.
+inline bool coverImage(const Rect &r, const std::string &book) {
+  if (book.size() < 5) return false;
+  FILE *f = fopen((book.substr(0, book.size() - 4) + ".cov").c_str(), "rb"); if (!f) return false;
+  uint8_t h[4]; std::vector<uint16_t> px; bool ok = fread(h, 1, 4, f) == 4 && h[0] == 'P' && h[1] == 'C' && h[2] >= 16 && h[3] >= 16;
+  int sw = h[2], sh = h[3]; if (ok) { px.resize(sw * sh); ok = fread(px.data(), 2, px.size(), f) == px.size(); }
+  fclose(f); if (!ok) return false;
+  static const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+  const int rad = 6;
+  for (int y = 0; y < r.h; y++) for (int x = 0; x < r.w; x++) {
+    float ex = x < rad ? rad - 0.5f - x : x >= r.w - rad ? x - (r.w - rad - 0.5f) : 0, ey = y < rad ? rad - 0.5f - y : y >= r.h - rad ? y - (r.h - rad - 0.5f) : 0;
+    if (ex * ex + ey * ey > rad * rad) continue;
+    int x0 = x * sw / r.w, x1 = std::max(x0 + 1, (x + 1) * sw / r.w), y0 = y * sh / r.h, y1 = std::max(y0 + 1, (y + 1) * sh / r.h), sum = 0, n = 0;
+    for (int v = y0; v < y1; v++) for (int u = x0; u < x1; u++) {
+      uint16_t c = px[v * sw + u]; if (c == 0xF81F) continue;   // the old keyed corners
+      sum += ((c >> 11) * 527 * 77 + ((c >> 5) & 63) * 259 * 150 + (c & 31) * 527 * 29) >> 14; n++;   // 0..255 luminance
+    }
+    int lum = n ? sum / n : 255;
+    cv.set(r.x + x, r.y + y, lum * 16 / 256 > BAYER[(r.y + y) & 3][(r.x + x) & 3] ? WHITE : BLACK);
+  }
+  outline(r.x, r.y, r.w, r.h, rad);
+  return true;
+}
+// the cover, or a stand-in: the title's initials on light grey
+inline void cover(const Rect &r, const std::string &title, const Font &f, const std::string &book = "") {
+  if (!book.empty() && coverImage(r, book)) return;
   std::string in; bool start = true;
   for (char c : title) { if (c == ' ') start = true; else if (start) { if (c >= 'a' && c <= 'z') c -= 32; if (c >= 'A' && c <= 'Z' && in.size() < 2) in += c; start = false; } }
   fillRound(r.x, r.y, r.w, r.h, 6, LIGHT); outline(r.x, r.y, r.w, r.h, 6);
@@ -151,7 +178,7 @@ inline void setRotation(int r) { cfg.rot = r & 3; cv.setRotation(cfg.rot); refre
 
 // One event in. The top screen sees it first; what it leaves alone gets the system's meaning.
 inline void dispatch(const Event &e) {
-  if (e.type == Ev::Rotate) { if (cfg.autoRotate && !cfg.rotLock && e.arg != cfg.rot && !(top() && top()->holdsRotation())) setRotation(e.arg); return; }
+  if (e.type == Ev::Rotate) { if (cfg.autoRotate && e.arg != cfg.rot && !(top() && top()->holdsRotation())) setRotation(e.arg); return; }
   if (e.type == Ev::Tick) invalid = true;   // the minute changed; only the pixels that differ reach the panel
   if (overlay) { overlay->onEvent(e); return; }
   if (statusSheet && ((e.type == Ev::Swipe && e.arg == DIR_DOWN && e.y < SB_H) || (e.type == Ev::KeyLong && e.arg == hal::ACT_SELECT))) { overlay = statusSheet; overlay->enter(); invalid = true; return; }

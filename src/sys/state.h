@@ -6,8 +6,8 @@
 #include <vector>
 
 struct Settings {
-  bool h24 = true, dark = false, autoRotate = true, rotLock = false, touchWake = false, buzzer = true;
-  int rot = 0;              // quarter turns clockwise; followed by the IMU unless rotLock
+  bool h24 = true, dark = false, autoRotate = true, touchWake = false, buzzer = true;
+  int rot = 0;              // quarter turns clockwise; followed by the IMU while autoRotate
   int sleepMin = 5;         // minutes idle before deep sleep
   int fullEvery = 10;       // partial refreshes between full ones
   int bright = 128;         // frontlight, on boards that have one

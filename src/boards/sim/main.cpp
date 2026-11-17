@@ -101,6 +101,8 @@ static hal::Board simBoard = {"reTerminal Sticky", 20, &panel, nullptr, nullptr,
 static uint32_t fakeMs = 0;
 hal::Board &hal::board() { return simBoard; }
 uint32_t hal::ms() { return fakeMs; }
+static uint32_t seed = 0x5EED1234;   // fixed, so pairing codes repeat from run to run
+uint32_t hal::entropy() { seed = seed * 1664525u + 1013904223u; return seed ^ (seed >> 15); }
 
 static void fakeState() {
   st.hour = 10; st.min = 24; st.wday = 2; st.day = 17; st.month = 11;
@@ -178,7 +180,7 @@ int main(int argc, char **argv) {
     else { fprintf(stderr, "sim: unknown option %s\n", argv[first]); return 2; }
   }
   fakeState(); panel.begin();
-  if (keep) { store::begin(flash.dir); store::loadSettings(); book::loadLast(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
+  if (keep) { store::begin(flash.dir); store::loadSettings(); pairing::load(); book::loadLast(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen;
   radiosChanged = [] { st.wifi = cfg.wifiOn; if (st.wifi) strcpy(st.ssid, "Home"); };
   home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen;
@@ -189,7 +191,7 @@ int main(int argc, char **argv) {
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   network::connect = [](const std::string &ssid, const std::string &) { st.wifi = true; snprintf(st.ssid, sizeof st.ssid, "%s", ssid.c_str()); };
   network::forget = [] { st.wifi = false; st.ssid[0] = 0; };
-  settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen;
+  settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
   ui::push(&homeScreen); ui::flush();
   try { for (int i = first; i < argc; i++) run(argv[i], i > first ? argv[i - 1] : ""); }
   catch (const std::exception &e) { fprintf(stderr, "sim: %s\n", e.what()); return 1; }

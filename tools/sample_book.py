@@ -31,3 +31,21 @@ for title, paras in CHAPTERS: out += "\x01" + title + "\n" + "".join(hyphenate(p
 dst = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sim-data", "flash", "books", "welcome.txt")
 with open(dst, "w", encoding="utf-8") as f: f.write(out)
 print("wrote", dst)
+
+# A cover sidecar in the portal's format ("PC", width, height, RGB565 little-endian), so the simulator shows one:
+# a dark field with a pale band and a sun, drawn without any image library.
+import struct
+CW, CH = 160, 240
+def rgb(r, g, b): return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+px = []
+for y in range(CH):
+    for x in range(CW):
+        t = y / CH
+        c = (int(40 + 60 * t), int(60 + 50 * t), int(90 + 30 * t))   # dusk, lightening downwards
+        if (x - 80) ** 2 + (y - 92) ** 2 < 34 ** 2: c = (250, 220, 150)   # the sun
+        if 150 <= y < 196: c = (235, 230, 220)                             # a band for the title
+        if y >= 214: c = (20, 30, 45)
+        px.append(rgb(*c))
+cov = dst[:-4] + ".cov"
+with open(cov, "wb") as f: f.write(b"PC" + bytes([CW, CH]) + struct.pack("<%dH" % len(px), *px))
+print("wrote", cov)

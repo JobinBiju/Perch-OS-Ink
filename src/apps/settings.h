@@ -7,7 +7,7 @@
 namespace settings {
 using namespace ui;
 
-enum Id { R_WIFI, R_LOCATION, R_AUTOROT, R_ROTLOCK, R_ROTATION, R_DARK, R_H24, R_SLEEP, R_UNITS, R_FULL, R_SOUNDS, R_BRIGHT, R_BATTERY, R_STORAGE, R_ABOUT, R_N };
+enum Id { R_WIFI, R_LOCATION, R_ROTATION, R_DARK, R_H24, R_SLEEP, R_UNITS, R_FULL, R_SOUNDS, R_BRIGHT, R_BATTERY, R_STORAGE, R_PORTAL, R_ABOUT, R_N };
 Screen *sub[R_N];   // the screen a row opens; null until it exists
 
 struct Settings : Paged {
@@ -24,9 +24,7 @@ struct Settings : Paged {
     switch (id) {
       case R_WIFI: rowValue(y, IC_WIFI, "Wi-Fi", st.wifi ? st.ssid : "Off", last); break;
       case R_LOCATION: rowValue(y, IC_MAP_PIN, "Location", cfg.city, last); break;
-      case R_AUTOROT: rowSwitch(y, IC_REFRESH_CCW, "Auto-rotate", cfg.autoRotate, last); break;
-      case R_ROTLOCK: rowSwitch(y, IC_LOCK, "Rotation lock", cfg.rotLock, last); break;
-      case R_ROTATION: snprintf(b, sizeof b, "%d°", cfg.rot * 90); rowValue(y, IC_ROTATE_CW, "Rotation", b, last); break;
+      case R_ROTATION: snprintf(b, sizeof b, "%d°", cfg.rot * 90); rowValue(y, IC_ROTATE_CW, "Rotation", cfg.autoRotate ? "Auto" : b, last); break;
       case R_DARK: rowSwitch(y, IC_MOON, "Dark mode", cfg.dark, last); break;
       case R_H24: rowSwitch(y, IC_CLOCK, "24-hour clock", cfg.h24, last); break;
       case R_SLEEP: snprintf(b, sizeof b, "%d min", cfg.sleepMin); rowValue(y, IC_TIMER, "Sleep after", b, last); break;
@@ -36,6 +34,7 @@ struct Settings : Paged {
       case R_BRIGHT: snprintf(b, sizeof b, "%d%%", cfg.bright * 100 / 255); rowValue(y, IC_SUN, "Brightness", b, last); break;
       case R_BATTERY: snprintf(b, sizeof b, "%d%%", st.batPct); rowValue(y, batteryIcon(), "Battery", b, last); break;
       case R_STORAGE: rowValue(y, IC_HARD_DRIVE, "Storage", hal::board().card ? "SD card" : "Internal", last); break;
+      case R_PORTAL: rowValue(y, IC_LOCK, "Portal", st.wifi ? "perch.local" : "Offline", last); break;
       case R_ABOUT: rowValue(y, IC_INFO, "About", "", last); break;
     }
   }
@@ -51,9 +50,8 @@ struct Settings : Paged {
     static const int SLEEP[] = {1, 2, 5, 10, 30}, FULL[] = {5, 10, 20};
     int id = rows[i];
     switch (id) {
-      case R_AUTOROT: cfg.autoRotate = !cfg.autoRotate; break;
-      case R_ROTLOCK: cfg.rotLock = !cfg.rotLock; break;
-      case R_ROTATION: setRotation(cfg.rot + 1); break;   // a quarter turn by hand; the IMU takes over again unless locked
+      // Auto follows the IMU; then the four fixed quarter turns, which hold whichever way the device is turned
+      case R_ROTATION: if (cfg.autoRotate) { cfg.autoRotate = false; setRotation(0); } else if (cfg.rot == 3) cfg.autoRotate = true; else setRotation(cfg.rot + 1); break;
       case R_DARK: cfg.dark = !cfg.dark; refresher.forceFull = true; break;
       case R_H24: cfg.h24 = !cfg.h24; break;
       case R_SLEEP: cfg.sleepMin = cycle(cfg.sleepMin, SLEEP, 5); break;

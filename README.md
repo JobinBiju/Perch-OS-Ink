@@ -17,6 +17,7 @@ The colour-LCD original is [Perch OS](https://github.com/JobinBiju/Perch-OS).
 | ![Spotify](docs/spotify-landscape.png) | ![Spotify](docs/spotify-portrait.png) |
 | ![Wi-Fi](docs/wifi-landscape.png) | ![Battery](docs/battery-portrait.png) |
 | ![Keyboard](docs/keyboard-landscape.png) | ![Storage](docs/storage-portrait.png) |
+| ![Portal](docs/portal-portrait.png) | |
 | ![Control centre](docs/control-landscape.png) | ![Control centre](docs/control-portrait.png) |
 
 These pictures come from the desktop simulator.
@@ -32,16 +33,22 @@ Nothing here has run on a device yet. What exists:
 - a desktop simulator: clickable in a browser, and scriptable for tests
 - every screen on the design boards, in both orientations and responding to touch and buttons: Home, Settings,
   Library, the Reading menu, the reader page, Chapters, Weather, Spotify, Wi-Fi, Location, the keyboard, Battery,
-  Storage, About and the control centre
+  Storage, Portal, About and the control centre
 - justified, hyphenated book pages in three text sizes and three line spacings, with saved places
 - settings and reading places saved to a file on the internal volume
+- book covers from the portal's sidecar files (`name.cov`: `PC`, width, height, RGB565, 160x240), dithered to ink;
+  books without one show their initials
+- pairing for the portal, the same scheme as Perch on the LCD board: Settings > Portal shows a 6-digit code that
+  changes every minute, a browser that sends it gets a token (kept 30 days on request), Unpair all revokes them
 
 The screens are ahead of the services behind them. In the simulator the weather, the Wi-Fi scan, the Spotify track
 and the battery figures are fixed sample values; connecting, forgetting a network and the Spotify controls change
-only what is shown. Covers and album art are placeholders on grey.
+only what is shown. Album art is a placeholder on grey. Pairing works in code but nothing calls it yet: the web
+server comes with Wi-Fi.
 
 Still to come, in order: Sticky bring-up (panel driver, touch, buttons), power and auto-rotation from the IMU, then
-the services: Wi-Fi, time, weather, Spotify and the web portal for uploading books.
+the services: Wi-Fi, time, weather, Spotify and the web portal for uploading books (the same API as the LCD
+Perch, so one portal page lists and fills both).
 
 ## Layout
 

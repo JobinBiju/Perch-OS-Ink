@@ -75,5 +75,6 @@ struct Board {
 };
 Board &board();             // defined once by the board being built
 uint32_t ms();              // milliseconds since boot, likewise
+uint32_t entropy();         // 32 random bits, from the hardware generator where there is one
 
 }  // namespace hal
