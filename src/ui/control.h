@@ -28,7 +28,7 @@ struct Control : Paged {
   }
   void draw() override {
     bool p = portrait(); int h = panelH();
-    static const char *const IC[N] = {IC_WIFI, IC_BLUETOOTH, IC_PLANE, IC_MOON, IC_REFRESH_CCW, IC_VOLUME_2, IC_LOCK, IC_POWER, IC_SETTINGS};
+    static const char *const IC[N] = {IC_WIFI, IC_BLUETOOTH, IC_PLANE, IC_MOON, IC_REFRESH_CCW, IC_VOLUME_2, IC_GLOBE, IC_POWER, IC_SETTINGS};
     static const char *const TALL[N] = {"Wi-Fi", "Bluetooth", "Airplane", "Dark mode", "Auto-rotate", "Sounds", "Portal", "Sleep", "Settings"};
     static const char *const WIDE[N] = {"Wi-Fi", "Bluetooth", "Airplane", "Dark", "Rotate", "Sounds", "Portal", "Sleep", "Settings"};
     fill(0, 0, W(), h, WHITE); fill(0, h - 2, W(), 2); statusBar();
