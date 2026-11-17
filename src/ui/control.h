@@ -8,16 +8,16 @@
 namespace ui {
 
 struct Control : Paged {
-  enum { WIFI, BLUETOOTH, AIRPLANE, DARK, AUTOROT, SOUNDS, REFRESH, SLEEP, SETTINGS, N };
-  Screen *settings = nullptr;   // where the Settings pill goes
+  enum { WIFI, BLUETOOTH, AIRPLANE, DARK, AUTOROT, SOUNDS, PORTAL, SLEEP, SETTINGS, N };
+  Screen *settings = nullptr, *portal = nullptr;   // where the Settings and Portal pills go
 
   int panelH() { return portrait() ? 392 : 264; }
   int count() override { return N; }
   int perPage() override { return N; }
   Rect slot(int k) override {
     bool p = portrait();
-    if (k < REFRESH) return p ? Rect{24 + (k % 3) * 148, 60 + (k / 3) * 108, 136, 96} : Rect{24 + k * 127, 60, 115, 96};
-    int i = k - REFRESH; return p ? Rect{24 + i * 148, 280, 136, 64} : Rect{24 + i * 254, 172, 242, 56};
+    if (k < PORTAL) return p ? Rect{24 + (k % 3) * 148, 60 + (k / 3) * 108, 136, 96} : Rect{24 + k * 127, 60, 115, 96};
+    int i = k - PORTAL; return p ? Rect{24 + i * 148, 280, 136, 64} : Rect{24 + i * 254, 172, 242, 56};
   }
   Rect focusRect(int k) override { Rect r = slot(k); return {r.x - 5, r.y - 5, r.w + 10, r.h + 10}; }
   void enter() override { focus = -1; }
@@ -28,13 +28,13 @@ struct Control : Paged {
   }
   void draw() override {
     bool p = portrait(); int h = panelH();
-    static const char *const IC[N] = {IC_WIFI, IC_BLUETOOTH, IC_PLANE, IC_MOON, IC_REFRESH_CCW, IC_VOLUME_2, IC_SPARKLES, IC_POWER, IC_SETTINGS};
-    static const char *const TALL[N] = {"Wi-Fi", "Bluetooth", "Airplane", "Dark mode", "Auto-rotate", "Sounds", "Refresh", "Sleep", "Settings"};
-    static const char *const WIDE[N] = {"Wi-Fi", "Bluetooth", "Airplane", "Dark", "Rotate", "Sounds", "Refresh", "Sleep", "Settings"};
+    static const char *const IC[N] = {IC_WIFI, IC_BLUETOOTH, IC_PLANE, IC_MOON, IC_REFRESH_CCW, IC_VOLUME_2, IC_LOCK, IC_POWER, IC_SETTINGS};
+    static const char *const TALL[N] = {"Wi-Fi", "Bluetooth", "Airplane", "Dark mode", "Auto-rotate", "Sounds", "Portal", "Sleep", "Settings"};
+    static const char *const WIDE[N] = {"Wi-Fi", "Bluetooth", "Airplane", "Dark", "Rotate", "Sounds", "Portal", "Sleep", "Settings"};
     fill(0, 0, W(), h, WHITE); fill(0, h - 2, W(), 2); statusBar();
     for (int k = 0; k < N; k++) {
       Rect r = slot(k); const char *label = p ? TALL[k] : WIDE[k];
-      if (k < REFRESH) {
+      if (k < PORTAL) {
         bool lit = on(k); Ink ink = lit ? WHITE : BLACK;
         if (lit) fillRound(r.x, r.y, r.w, r.h, 20); else outline(r.x, r.y, r.w, r.h, 20);
         icon(IC36, r.x + r.w / 2, r.y + 32, IC[k], ink); text(F20S, r.x + r.w / 2, r.y + 70, label, CENTER, ink);
@@ -54,7 +54,7 @@ struct Control : Paged {
       case DARK: cfg.dark = !cfg.dark; refresher.forceFull = true; break;
       case AUTOROT: cfg.autoRotate = !cfg.autoRotate; break;
       case SOUNDS: cfg.buzzer = !cfg.buzzer; break;
-      case REFRESH: refresher.forceFull = true; close(); return;   // one full refresh clears the ghosting
+      case PORTAL: close(); if (portal && top() != portal) push(portal); return;   // the pairing code, without going through Settings
       case SLEEP: close(); if (sleepNow) sleepNow(); return;
       case SETTINGS: close(); if (settings && top() != settings) push(settings); return;
     }

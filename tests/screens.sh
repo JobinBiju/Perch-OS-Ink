@@ -50,10 +50,10 @@ $SIM pull expect:text swipe:up expect:text
 $SIM open:settings pull expect:text tap:400,400 expect:text
 # the tap that closes it does not reach the tile underneath: still on Home, where Select does nothing
 $SIM pull tap:700,400 key:select expect:none
-# a toggle is a small update, Dark is a full refresh, and so is the Refresh action, which also closes the panel
+# a toggle is a small update, Dark is a full refresh; the Portal pill opens the Portal, and Select comes back
 $SIM pull tap:716,108 expect:fast
 $SIM pull tap:462,108 expect:full
-$SIM pull tap:145,200 expect:full key:select expect:none
+$SIM pull tap:145,200 expect:text key:select expect:text
 # the Settings pill opens Settings
 $SIM pull tap:655,200 expect:text key:select expect:text
 # toggles are saved; airplane mode switches both radios off, and switching Wi-Fi back on ends it

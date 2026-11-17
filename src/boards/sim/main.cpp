@@ -181,7 +181,7 @@ int main(int argc, char **argv) {
   }
   fakeState(); panel.begin();
   if (keep) { store::begin(flash.dir); store::loadSettings(); pairing::load(); book::loadLast(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
-  ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen;
+  ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
   radiosChanged = [] { st.wifi = cfg.wifiOn; if (st.wifi) strcpy(st.ssid, "Home"); };
   home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen;
   spotify::command = [](int c) {
