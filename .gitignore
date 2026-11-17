@@ -14,3 +14,6 @@ sim-data/**/perch.cfg*
 sim-data/card/
 sim-data/flash/books/*
 !sim-data/flash/books/welcome.txt
+
+# Local tooling
+.claude/

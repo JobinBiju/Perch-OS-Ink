@@ -1,6 +1,7 @@
 // Desktop simulator: the same UI code as the device, driven by a script of commands and a "panel" that keeps the
 // image the glass would hold. It starts on Home; each argument is one command, run in order:
 //   tap:x,y  long:x,y        touch, in points
+//   touch:x0,y0,x1,y1,ms     a finger down at x0,y0 for ms milliseconds, moved to x1,y1 and lifted
 //   swipe:left|right|up|down
 //   key:prev|next|select     keylong:...
 //   tick[:n]                 n minutes pass
@@ -14,10 +15,14 @@
 //   -root <dir>   the internal volume (default sim-data/flash); books are read from <dir>/books
 //   -card <dir>   a microSD card is inserted, with this content
 //   -keep         settings and reading places are saved to <root>/perch.cfg and loaded from it
+//   -serve <png>  after the arguments, read one command per line from standard input; after each, save the glass
+//                 to <png> and print "ok <refresh> <width> <height> <rotation>" or "err <why>". tools/simview.py drives this.
 // Touches and keys go through the real gesture recogniser, and partial refreshes update only their area.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdexcept>
+#include <string>
 #include <vector>
 #include "../../ui/ui.h"
 #include "../../apps/home.h"
@@ -101,7 +106,7 @@ static home::Home homeScreen;
 static settings::Settings settingsScreen;
 static ui::Input input;
 
-static void fail(const char *why, const char *cmd) { fprintf(stderr, "sim: %s: %s\n", why, cmd); exit(1); }
+static void fail(const char *why, const char *cmd) { throw std::runtime_error(std::string(why) + ": " + cmd); }
 // a finger at a point (in points) for `ms`, then moved by dx,dy and lifted
 static void touch(int x, int y, int ms, int dx = 0, int dy = 0) {
   ui::Event e; int px, py;
@@ -118,45 +123,60 @@ static void key(const char *name, int ms) {
   fakeMs += 20; if (input.keys(0, fakeMs, e)) ui::dispatch(e);
 }
 
+// one command; throws on anything it cannot do
+static void run(const char *c, const char *prev) {
+  const char *v = strchr(c, ':'); v = v ? v + 1 : ""; int x = 0, y = 0, x1 = 0, y1 = 0, ms = 0;
+  auto is = [&](const char *name) { size_t n = strlen(name); return !strncmp(c, name, n) && (c[n] == ':' || !c[n]); };
+  if (is("expect")) { if (strcmp(v, panel.last)) { fail((std::string("expected a ") + v + " refresh, got " + panel.last + ", after").c_str(), prev); } return; }
+  if (is("log")) { panel.log = true; return; }
+  if (is("book")) {
+    if (book::bk.isOpen()) printf("ch=%d page=%d/%d off=%d pct=%d lib=%d\n", book::bk.ch, book::bk.page + 1, book::bk.npages(), (int)(book::bk.pageStart(book::bk.page) - book::bk.data.data()), book::bk.percent(), (int)book::lib.size());
+    else printf("closed lib=%d\n", (int)book::lib.size());
+    return;
+  }
+  if (is("shot")) { if (!panel.shot(v)) fail("cannot write", v); return; }
+  panel.last = "none"; fakeMs += 1000;
+  if (is("tap") && sscanf(v, "%d,%d", &x, &y) == 2) touch(x, y, 80);
+  else if (is("touch") && sscanf(v, "%d,%d,%d,%d,%d", &x, &y, &x1, &y1, &ms) == 5) touch(x, y, ms < 1 ? 1 : ms, x1 - x, y1 - y);
+  else if (is("long") && sscanf(v, "%d,%d", &x, &y) == 2) touch(x, y, 700);
+  else if (is("swipe")) {
+    int d = 60, dx = !strcmp(v, "left") ? -d : !strcmp(v, "right") ? d : 0, dy = !strcmp(v, "up") ? -d : !strcmp(v, "down") ? d : 0;
+    if (!dx && !dy) fail("unknown direction", c);
+    touch(ui::W() / 2, ui::H() / 2, 40, dx, dy);
+  }
+  else if (is("key")) key(v, 100);
+  else if (is("keylong")) key(v, 900);
+  else if (is("tick")) { int n = *v ? atoi(v) : 1; st.min += n; st.hour = (st.hour + st.min / 60) % 24; st.min %= 60; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
+  else if (is("rot")) { panel.held = atoi(v) & 3; ui::dispatch({ui::Ev::Rotate, 0, 0, (uint8_t)panel.held}); }
+  else if (is("open") && !strcmp(v, "settings")) ui::push(&settingsScreen);
+  else if (is("open") && !strcmp(v, "books")) ui::push(&reader::libraryScreen);
+  else fail("unknown command", c);
+  ui::flush();
+}
+
 int main(int argc, char **argv) {
-  int first = 1; bool keep = false; flash.dir = "sim-data/flash";
+  int first = 1; bool keep = false; const char *serve = nullptr; flash.dir = "sim-data/flash";
   for (; first < argc && argv[first][0] == '-'; first++) {
     if (!strcmp(argv[first], "-keep")) keep = true;
+    else if (!strcmp(argv[first], "-serve") && first + 1 < argc) serve = argv[++first];
     else if (!strcmp(argv[first], "-root") && first + 1 < argc) flash.dir = argv[++first];
     else if (!strcmp(argv[first], "-card") && first + 1 < argc) { card.dir = argv[++first]; simBoard.card = &card; }
-    else fail("unknown option", argv[first]);
+    else { fprintf(stderr, "sim: unknown option %s\n", argv[first]); return 2; }
   }
   fakeState(); panel.begin();
   if (keep) { store::begin(flash.dir); store::loadSettings(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
   home::target[0] = &reader::libraryScreen; home::target[3] = &settingsScreen;
   ui::push(&homeScreen); ui::flush();
-  for (int i = first; i < argc; i++) {
-    const char *c = argv[i], *v = strchr(c, ':'); v = v ? v + 1 : ""; int x = 0, y = 0;
-    auto is = [&](const char *name) { size_t n = strlen(name); return !strncmp(c, name, n) && (c[n] == ':' || !c[n]); };
-    if (is("expect")) { if (strcmp(v, panel.last)) { fprintf(stderr, "sim: expected a %s refresh after \"%s\", got %s\n", v, argv[i - 1], panel.last); return 1; } continue; }
-    if (is("log")) { panel.log = true; continue; }
-    if (is("book")) {
-      if (book::bk.isOpen()) printf("ch=%d page=%d/%d off=%d pct=%d lib=%d\n", book::bk.ch, book::bk.page + 1, book::bk.npages(), (int)(book::bk.pageStart(book::bk.page) - book::bk.data.data()), book::bk.percent(), (int)book::lib.size());
-      else printf("closed lib=%d\n", (int)book::lib.size());
-      continue;
+  try { for (int i = first; i < argc; i++) run(argv[i], i > first ? argv[i - 1] : ""); }
+  catch (const std::exception &e) { fprintf(stderr, "sim: %s\n", e.what()); return 1; }
+  if (serve) {
+    char line[256]; panel.shot(serve); printf("ok none %d %d %d\n", cv.W, cv.H, panel.held); fflush(stdout);
+    while (fgets(line, sizeof line, stdin)) {
+      line[strcspn(line, "\r\n")] = 0; if (!*line) continue;
+      try { run(line, ""); panel.shot(serve); Canvas held; held.setRotation(panel.held); printf("ok %s %d %d %d\n", panel.last, held.W, held.H, panel.held); }
+      catch (const std::exception &e) { printf("err %s\n", e.what()); }
+      fflush(stdout);
     }
-    if (is("shot")) { if (!panel.shot(v)) fail("cannot write", v); continue; }
-    panel.last = "none"; fakeMs += 1000;
-    if (is("tap") && sscanf(v, "%d,%d", &x, &y) == 2) touch(x, y, 80);
-    else if (is("long") && sscanf(v, "%d,%d", &x, &y) == 2) touch(x, y, 700);
-    else if (is("swipe")) {
-      int d = 60, dx = !strcmp(v, "left") ? -d : !strcmp(v, "right") ? d : 0, dy = !strcmp(v, "up") ? -d : !strcmp(v, "down") ? d : 0;
-      if (!dx && !dy) fail("unknown direction", c);
-      touch(ui::W() / 2, ui::H() / 2, 40, dx, dy);
-    }
-    else if (is("key")) key(v, 100);
-    else if (is("keylong")) key(v, 900);
-    else if (is("tick")) { int n = *v ? atoi(v) : 1; st.min += n; st.hour = (st.hour + st.min / 60) % 24; st.min %= 60; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
-    else if (is("rot")) { panel.held = atoi(v) & 3; ui::dispatch({ui::Ev::Rotate, 0, 0, (uint8_t)panel.held}); }
-    else if (is("open") && !strcmp(v, "settings")) ui::push(&settingsScreen);
-    else if (is("open") && !strcmp(v, "books")) ui::push(&reader::libraryScreen);
-    else fail("unknown command", c);
-    ui::flush();
   }
   return 0;
 }

@@ -1,4 +1,4 @@
-# Desktop simulator. `make shots` renders every screen to sim-out/*.png, `make test` checks the refresh policy,
+# Desktop simulator. `make sim` opens the clickable simulator at http://127.0.0.1:8765, `make shots` renders every screen to sim-out/*.png, `make test` checks the refresh policy,
 # `make fonts` regenerates the font data and `make book` the sample book.
 CXX ?= c++
 SIM := build/sim
@@ -7,6 +7,9 @@ SRC := $(shell find src -name '*.h' -o -name '*.cpp')
 $(SIM): $(SRC)
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -o $@ src/boards/sim/main.cpp
+
+sim: $(SIM)
+	python3 tools/simview.py
 
 shots: $(SIM)
 	@mkdir -p sim-out
@@ -29,4 +32,4 @@ book:
 clean:
 	rm -rf build sim-out
 
-.PHONY: shots test fonts book clean
+.PHONY: sim shots test fonts book clean

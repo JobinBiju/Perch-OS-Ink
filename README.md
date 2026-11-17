@@ -26,7 +26,7 @@ Nothing here has run on a device yet. What exists:
 - the hardware interfaces
 - events and the gesture recogniser (tap, long press, swipe, short and long button presses)
 - navigation and the refresh manager
-- a desktop simulator driven by scripted input
+- a desktop simulator: clickable in a browser, and scriptable for tests
 - Home and Settings in both orientations, responding to touch and buttons
 - the reader: Library, justified and hyphenated pages, reading menu, chapter list, saved places
 - settings and reading places saved to a file on the internal volume
@@ -80,7 +80,17 @@ On the Sticky, Prev and Next are the Up and Down buttons and Select is the AI bu
 
 ## Simulator
 
-Needs a C++17 compiler and make.
+Needs a C++17 compiler, make and Python 3.
+
+```bash
+make sim
+```
+
+starts the clickable simulator at http://127.0.0.1:8765. Click to tap, hold to long-press, drag to swipe; the three
+buttons are above the screen, and Turn left / Turn right hold the device another way up. Under the screen it says
+which refresh each action caused, and a full refresh flashes as the glass would. Settings and reading places are
+kept between runs in `sim-data/flash/perch.cfg`; delete that file for a fresh device. After changing code, press
+Rebuild and restart.
 
 ```bash
 make shots
