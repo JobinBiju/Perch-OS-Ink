@@ -6,6 +6,8 @@
 SIM=${1:-build/sim}
 set -e
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# only the sample book, whatever else is in sim-data; a later -root in a command takes over
+mkdir -p "$T/base/books"; cp sim-data/flash/books/welcome.* "$T/base/books/"; SIM="$SIM -root $T/base"
 cfg() { grep "^$1 " "$T/perch.cfg" | cut -d' ' -f2-; }
 is() { [ "$1" = "$2" ] || { echo "screens test: $3: expected \"$2\", got \"$1\""; exit 1; }; }
 

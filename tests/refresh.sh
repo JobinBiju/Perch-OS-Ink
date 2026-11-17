@@ -6,6 +6,8 @@
 SIM=${1:-build/sim}
 set -e
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# only the sample book, whatever else is in sim-data; a later -root in a command takes over
+mkdir -p "$T/base/books"; cp sim-data/flash/books/welcome.* "$T/base/books/"; SIM="$SIM -root $T/base"
 SET="tap:700,360"
 
 # a minute passing changes one digit: a small partial update; a minute with nothing to show sends nothing

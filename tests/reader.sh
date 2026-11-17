@@ -6,6 +6,8 @@
 SIM=${1:-build/sim}
 set -e
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# only the sample book, whatever else is in sim-data; a later -root in a command takes over
+mkdir -p "$T/base/books"; cp sim-data/flash/books/welcome.* "$T/base/books/"; SIM="$SIM -root $T/base"
 mkdir -p "$T/flash/books" "$T/card/books" "$T/empty"
 cp sim-data/flash/books/welcome.txt "$T/flash/books/"
 printf '\002Card Book\nSomeone\n\001Only chapter\nA single short paragraph.\n' > "$T/card/books/card.txt"
