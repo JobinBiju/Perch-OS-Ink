@@ -9,6 +9,7 @@ using namespace ui;
 struct App { const char *name, *icon; };
 static const App APPS[] = {{"Books", IC_BOOK_OPEN}, {"Weather", IC_CLOUD_SUN}, {"Spotify", IC_PLAY}, {"Settings", IC_SETTINGS}};
 static constexpr int NAPPS = 4;
+Screen *target[NAPPS];   // the screen each tile opens; null until that app exists
 static const char *const WDAYS[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
 static const char *const MONTHS[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
 
@@ -62,6 +63,11 @@ struct Home : Screen {
       if (portrait()) { icon(IC32, r.x + 26, r.y + r.h / 2, APPS[i].icon); text(F12B, r.x + 48, r.y + r.h / 2, APPS[i].name); }
       else { icon(IC32, r.x + r.w / 2, r.y + 36, APPS[i].icon); text(F12B, r.x + r.w / 2, r.y + 72, APPS[i].name, CENTER); }
     }
+  }
+  bool onEvent(const Event &e) override {
+    if (e.type != Ev::Tap) return false;
+    for (int i = 0; i < NAPPS; i++) { Rect r = tile(i); if (e.x >= r.x && e.x < r.x + r.w && e.y >= r.y && e.y < r.y + r.h && target[i]) { push(target[i]); return true; } }
+    return false;
   }
 };
 
