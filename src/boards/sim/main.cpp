@@ -28,6 +28,7 @@
 #include "../../apps/home.h"
 #include "../../apps/settings.h"
 #include "../../apps/reader.h"
+#include "../../apps/info.h"
 
 // ---- minimal PNG writer: 8-bit greyscale, stored (uncompressed) deflate blocks ----
 static uint32_t crcTable[256];
@@ -86,10 +87,12 @@ struct SimStorage : hal::Storage {
   bool mount() override { return true; }
   void unmount() override {}
   const char *root() override { return dir; }
+  uint64_t used = 0, total = 0;
+  bool usage(uint64_t &u, uint64_t &t) override { u = used; t = total; return true; }
 };
 static SimPanel panel;
 static SimStorage flash, card;
-static hal::Board simBoard = {"reTerminal Sticky (simulated)", 20, &panel, nullptr, nullptr, nullptr, nullptr, nullptr, &flash, nullptr, nullptr, nullptr, nullptr};
+static hal::Board simBoard = {"reTerminal Sticky", 20, &panel, nullptr, nullptr, nullptr, nullptr, nullptr, &flash, nullptr, nullptr, nullptr, nullptr};
 static uint32_t fakeMs = 0;
 hal::Board &hal::board() { return simBoard; }
 uint32_t hal::ms() { return fakeMs; }
@@ -97,6 +100,8 @@ uint32_t hal::ms() { return fakeMs; }
 static void fakeState() {
   st.hour = 10; st.min = 24; st.wday = 2; st.day = 17; st.month = 11;
   st.wifi = true; strcpy(st.ssid, "Home"); st.batPct = 86; st.external = false;
+  st.batMv = 4020; st.trendMv = -3; st.bootPct = 88; st.upMin = 41; strcpy(st.ip, "192.168.0.88"); st.rssi = -48;
+  flash.used = 16 * 1024; flash.total = 24ull << 20; card.used = 544 * 1024; card.total = 14800ull << 20;
   st.envValid = true; st.inTemp = 24.6f; st.inHum = 58;
   strcpy(cfg.city, "Kochi");
   wx.valid = true; wx.code = 2; wx.temp = 29; wx.hi = 31; wx.lo = 24; strcpy(wx.cond, "Partly cloudy");
@@ -166,6 +171,7 @@ int main(int argc, char **argv) {
   fakeState(); panel.begin();
   if (keep) { store::begin(flash.dir); store::loadSettings(); book::loadLast(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
   home::target[0] = &reader::libraryScreen; home::target[3] = &settingsScreen; home::openLastBook = reader::openLast;
+  settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen;
   ui::push(&homeScreen); ui::flush();
   try { for (int i = first; i < argc; i++) run(argv[i], i > first ? argv[i - 1] : ""); }
   catch (const std::exception &e) { fprintf(stderr, "sim: %s\n", e.what()); return 1; }

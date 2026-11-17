@@ -19,6 +19,8 @@ struct Status {
   int hour = 0, min = 0, wday = 0, day = 1, month = 1;   // wday 0 = Sunday, month 1..12
   bool wifi = false; char ssid[33] = "";
   int batPct = 0; bool external = false;
+  int batMv = 0, trendMv = 0, bootPct = 0, upMin = 0;   // cell voltage, change over the last 5 minutes, level at boot, minutes since boot
+  char ip[16] = ""; int rssi = 0;
   bool envValid = false; float inTemp = 0, inHum = 0;
 };
 

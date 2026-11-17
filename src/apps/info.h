@@ -1,0 +1,77 @@
+#pragma once
+// Read-only screens under Settings: Battery, Storage and About.
+#include "../ui/ui.h"
+#include "book.h"
+
+namespace info {
+using namespace ui;
+
+inline std::string bytes(uint64_t b) {
+  char s[24];
+  if (b >= (1ull << 30)) snprintf(s, sizeof s, "%.1f GB", b / 1073741824.0); else if (b >= (1ull << 20)) snprintf(s, sizeof s, "%.0f MB", b / 1048576.0); else snprintf(s, sizeof s, "%u KB", (unsigned)(b / 1024));
+  return s;
+}
+// label left, value right in semibold, 24 px, with a hairline under all but the last
+inline void kv(int x, int y, int w, int h, const char *k, const std::string &v, bool last) {
+  int kw = text(F24, x, y + h / 2, k); text(F24S, x + w, y + h / 2, fit(F24S, v, w - kw - 16), RIGHT);
+  if (!last) rule(x, y + h - 1, w);
+}
+inline void paragraph(int x, int y, int w, const char *s) { std::string l[4]; int n = wrap(F22, s, w, 4, l); for (int i = 0; i < n; i++) text(F22, x, y + 15 + i * 30, l[i]); }
+
+struct Battery : Screen {
+  void draw() override {
+    bool p = portrait(); int w = p ? 432 : 352, top = p ? 136 : 140; char b[40];
+    cv.clear(); statusBar(); navHeader("Battery");
+    snprintf(b, sizeof b, "%d%%", st.batPct); text(p ? F104X : F84X, 24, top + 52, b, LEFT, BLACK, -3);
+    const char *state = !st.external ? "On battery" : st.batPct >= 100 ? "Full" : "Charging";
+    int tw = width(F22S, state), pw = (st.external ? 12 + 22 + 6 : 16) + tw + 16, px = 24 + w - pw;
+    outline(px, top + 30, pw, 44, 22); if (st.external) icon(IC22, px + 23, top + 52, IC_ZAP);
+    text(F22S, px + pw - 16, top + 52, state, RIGHT);
+    int by = p ? 260 : 264, lit = (st.batPct + 5) / 10;   // ten level blocks
+    for (int i = 0; i < 10; i++) { int x0 = 24 + (w + 6) * i / 10, x1 = 24 + (w + 6) * (i + 1) / 10 - 6; if (i < lit) fillRound(x0, by, x1 - x0, 36, 6); else outline(x0, by, x1 - x0, 36, 6); }
+    int rx = p ? 24 : 408, ry = p ? 320 : 128, rw = p ? 432 : 368, rh = p ? 72 : 76;
+    snprintf(b, sizeof b, "%d.%02d V", st.batMv / 1000, st.batMv % 1000 / 10); kv(rx, ry, rw, rh, "Voltage", b, false);
+    snprintf(b, sizeof b, "%+d mV in 5 min", st.trendMv); kv(rx, ry + rh, rw, rh, "Trend", b, false);
+    snprintf(b, sizeof b, "%d to %d%% in %d:%02d", st.bootPct, st.batPct, st.upMin / 60, st.upMin % 60); kv(rx, ry + 2 * rh, rw, rh, "Since boot", b, false);
+    kv(rx, ry + 3 * rh, rw, rh, "Power", st.external ? "USB" : "Battery", true);
+    paragraph(24, p ? 632 : 328, w, "The level comes from the battery's fuel gauge, so it stays true while charging.");
+  }
+} batteryScreen;
+
+struct Storage : Screen {
+  void volume(const Rect &r, const char *name, hal::Storage *v, bool active, bool internal) {
+    uint64_t used = 0, total = 0; bool ok = v && v->mount() && v->usage(used, total); card(r);
+    int cy = r.y + 40; icon(IC36, r.x + 40, cy, IC_HARD_DRIVE); text(F28S, r.x + 72, cy, name);
+    if (active) { int tw = width(F20S, "ACTIVE", 1), pw = tw + 24; fillRound(r.x + r.w - 22 - pw, cy - 16, pw, 32, 16); text(F20S, r.x + r.w - 22 - pw / 2, cy, "ACTIVE", CENTER, WHITE, 1); }
+    bar(r.x + 22, r.y + r.h / 2, r.w - 44, total ? (int)(used * 100 / total) : 0, 12);
+    std::string u = !ok ? "Not available" : internal ? bytes(used) + " used · " + bytes(total) + " for books" : bytes(used) + " used of " + bytes(total);
+    text(F22, r.x + 22, r.y + r.h - 36, fit(F22, u, r.w - 44));
+  }
+  void draw() override {
+    bool p = portrait(); hal::Board &b = hal::board(); int h = p ? 164 : 200;
+    cv.clear(); statusBar(); navHeader("Storage");
+    Rect a = {24, 132, p ? 432 : 368, h}, c = p ? Rect{24, 312, 432, h} : Rect{408, 132, 368, h};
+    if (b.card) { volume(a, "SD card", b.card, true, false); volume(c, "Internal flash", b.storage, false, true); }
+    else volume(a, "Internal flash", b.storage, true, true);
+    paragraph(24, p ? (b.card ? 500 : 320) : 356, W() - 48, "Books and portal uploads are saved to the active volume.");
+  }
+} storageScreen;
+
+struct About : Screen {
+  void draw() override {
+    bool p = portrait(); hal::Board &b = hal::board(); char s[48]; uint64_t used = 0, total = 0;
+    cv.clear(); statusBar(); navHeader("About");
+    std::string v[10]; static const char *const K[10] = {"Board", "Display", "Wi-Fi", "IP", "Signal", "Portal", "Location", "Battery", "Sensor", "Books"};
+    v[0] = b.name; v[1] = "800 × 480 · 4 greys"; v[2] = st.wifi ? st.ssid : "Off"; v[3] = st.wifi ? st.ip : "-";
+    snprintf(s, sizeof s, "%d dBm", st.rssi); v[4] = st.wifi ? s : "-"; v[5] = "perch.local"; v[6] = cfg.city;
+    snprintf(s, sizeof s, "%d.%02d V · %d%%", st.batMv / 1000, st.batMv % 1000 / 10, st.batPct); v[7] = s;
+    if (st.envValid) { snprintf(s, sizeof s, "%.1f° · %d%%", st.inTemp, (int)(st.inHum + 0.5f)); v[8] = s; } else v[8] = "None";
+    hal::Storage *vol = b.card ? b.card : b.storage; if (vol && vol->usage(used, total)) v[9] = std::string(b.card ? "SD · " : "Flash · ") + bytes(total - used) + " free";
+    for (int i = 0; i < 10; i++) {
+      if (p) kv(24, 116 + i * 64, 432, 64, K[i], v[i], i == 9);
+      else kv(i < 5 ? 24 : 416, 124 + (i % 5) * 64, 360, 64, K[i], v[i], i % 5 == 4);
+    }
+  }
+} aboutScreen;
+
+}  // namespace info

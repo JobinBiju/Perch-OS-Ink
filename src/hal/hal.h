@@ -59,6 +59,7 @@ struct Storage {
   virtual bool mount() = 0;                       // files appear under root(); false when there is no card
   virtual void unmount() = 0;
   virtual const char *root() = 0;
+  virtual bool usage(uint64_t &used, uint64_t &total) = 0;   // bytes
   virtual ~Storage() {}
 };
 
