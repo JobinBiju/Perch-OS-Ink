@@ -32,6 +32,19 @@ SPECS = [
     ("F16B", "PlusJakartaSans.ttf", 16, 700, 14),          # screen titles
     ("F24B", "PlusJakartaSans.ttf", 24, 700, 24, ASCII + ["°"]),   # temperature
     ("F72B", "PlusJakartaSans.ttf", 72, 700, 32, DIGITS),  # home clock
+    ("RD10",  "Literata.ttf", 10, 400, 12),                 # reader text: regular, italic, bold, bold italic
+    ("RD10I", "Literata-Italic.ttf", 10, 400, 12),
+    ("RD10B", "Literata.ttf", 10, 700, 12),
+    ("RD10Z", "Literata-Italic.ttf", 10, 700, 12),
+    ("RD12",  "Literata.ttf", 12, 400, 12),                 # reader text: regular, italic, bold, bold italic
+    ("RD12I", "Literata-Italic.ttf", 12, 400, 12),
+    ("RD12B", "Literata.ttf", 12, 700, 12),
+    ("RD12Z", "Literata-Italic.ttf", 12, 700, 12),
+    ("RD14",  "Literata.ttf", 14, 400, 12),                 # reader text: regular, italic, bold, bold italic
+    ("RD14I", "Literata-Italic.ttf", 14, 400, 12),
+    ("RD14B", "Literata.ttf", 14, 700, 12),
+    ("RD14Z", "Literata-Italic.ttf", 14, 700, 12),
+    ("RD20B", "Literata.ttf", 20, 700, 12),                # chapter titles
     ("IC16", "Lucide.ttf", 16, 400, 0, ICON_CHARS),        # status bar, list rows
     ("IC20", "Lucide.ttf", 20, 400, 0, ICON_CHARS),        # navigation
     ("IC32", "Lucide.ttf", 32, 400, 0, ICON_CHARS),        # app tiles, weather

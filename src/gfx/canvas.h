@@ -88,6 +88,10 @@ public:
     while (*s) { const Glyph *g = f.find(utf8Next(s)); if (!g) continue; glyph(f, *g, x + g->dx, y - g->dy, c); x += g->adv; }
     return w;
   }
+  // one codepoint with its pen at x on baseline y; returns the advance. For text laid out glyph by glyph.
+  int put(const Font &f, uint32_t code, int x, int y, Ink c = BLACK) {
+    const Glyph *g = f.find(code); if (!g) return 0; glyph(f, *g, x + g->dx, y - g->dy, c); return g->adv;
+  }
   // text centred vertically on cy by the font's capital height
   int textMid(const Font &f, int x, int cy, const char *s, Ink c = BLACK, Align a = LEFT) { return text(f, x, cy + (f.cap + 1) / 2, s, c, a); }
   // one glyph (an icon) centred on a point by its ink box

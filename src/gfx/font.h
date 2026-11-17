@@ -19,6 +19,16 @@ struct Font {
   }
 };
 
+// next codepoint of a UTF-8 range [p, e); a sequence cut short by e comes out as U+FFFD
+inline uint32_t utf8Next(const char *&p, const char *e) {
+  uint8_t c = (uint8_t)*p++;
+  if (c < 0x80) return c;
+  int n = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : -1;
+  if (n < 0) return 0xFFFD;
+  uint32_t u = c & (0x3F >> n);
+  while (n--) { if (p >= e || ((uint8_t)*p & 0xC0) != 0x80) return 0xFFFD; u = (u << 6) | ((uint8_t)*p++ & 0x3F); }
+  return u;
+}
 // next codepoint of a UTF-8 string; malformed bytes come out as U+FFFD
 inline uint32_t utf8Next(const char *&s) {
   uint8_t c = (uint8_t)*s++;

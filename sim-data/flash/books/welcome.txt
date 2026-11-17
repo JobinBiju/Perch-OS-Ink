@@ -1,0 +1,18 @@
+Welcome to Perch
+Perch OS
+1 Turning pages
+This short guide is the sam­ple book that ships with Perch OS. It is here so that the Li­brary is never empty, and so that there is some­thing to read while you load your own books.
+To turn a page, tap the right third of the screen, swipe left, or press the Next but­ton. To go back, tap the left third, swipe right, or press Prev. The but­tons are the quick­est way to read with one hand, and they work even when the touch panel is switched off to save power.
+Tap the mid­dle of the page to open the read­ing menu. From there you can change the text size and the line spac­ing, jump to an­other chap­ter, and lock the page so that it keeps its ori­en­ta­tion when you lie down with the de­vice.
+Press Se­lect to close the book. Your place is saved when you leave, when you open the menu, and when­ever you cross into a new chap­ter, so there is no need to re­mem­ber the page num­ber.
+Pages are laid out one chap­ter at a time. Each para­graph is bro­ken into lines as a whole rather than word by word, which keeps the spac­ing be­tween words even and avoids the rivers of white that sim­ple wrap­ping leaves in jus­ti­fied text.
+2 How paper behaves
+An e-pa­per screen is not a small mon­i­tor. It holds an im­age with­out us­ing any power, and it only works when some­thing on it changes. That one fact shapes every­thing about how this sys­tem is built: draw once, then rest.
+Most page turns use a quick, par­tial up­date that changes only the pix­els that dif­fer. It is fast and quiet, but every par­tial up­date leaves a faint trace of the page be­fore. Af­ter a num­ber of them the screen is cleared with a full re­fresh, which blinks once and re­moves the traces. You can choose how of­ten that hap­pens in Set­tings.
+Be­cause the im­age stays with­out power, the de­vice can sleep be­tween page turns. A press of a but­ton wakes it, the page changes, and it goes back to sleep. Read for an hour and the proces­sor has been awake for a few min­utes of it.
+Noth­ing on the screen moves by it­self. There are no slid­ing menus and no blink­ing cur­sors. Lists turn like pages in­stead of scrolling, and a switch sim­ply changes from off to on. It can feel abrupt for a day, and then it starts to feel calm.
+3 Your own books
+Books are kept on the in­ter­nal stor­age, which has room for a small li­brary of its own. If a mem­ory card is in­serted, the books on it ap­pear in the same list, and you can carry far more than you will read.
+A book is a plain text file with a few mark­ers: one for the ti­tle and au­thor, one at the start of each chap­ter, and two that switch italic and bold on and off. The Perch OS con­verter turns an EPUB into this for­mat and marks the places where long words may be bro­ken at the end of a line.
+The Li­brary lists the book you opened most re­cently first, with how far you have read. Books you have not opened yet are marked as new.
+That is all there is to know. Close this guide, find some­thing long, and en­joy it.
