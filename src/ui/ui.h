@@ -6,6 +6,8 @@
 #include "../gfx/fonts_data.h"
 #include "../hal/hal.h"
 #include "../sys/state.h"
+#include "input.h"
+#include "refresh.h"
 
 Canvas cv;
 namespace ui {
@@ -73,11 +75,37 @@ inline void pageFooter(int page, int pages) {
   for (int i = 0; i < pages; i++) { if (i == page) fillRound(x + i * 12, cy - 4, 8, 8, 4); else cv.strokeRoundRect((x + i * 12) * S, (cy - 4) * S, 8 * S, 8 * S, 4 * S, S, BLACK); }
 }
 
-// A screen draws one whole frame into `cv`. Input and refresh policy join this interface with the event loop.
+// A screen draws one whole frame into `cv` and reacts to events. It never touches the panel: it asks for a redraw
+// with invalidate(), and the refresh manager decides what the glass does.
 struct Screen {
   virtual void draw() = 0;
-  virtual bool grey() const { return false; }   // true: needs the four grey levels, so it always full-refreshes
+  virtual bool onEvent(const Event &) { return false; }   // true: handled
+  virtual void enter() {}                                  // called each time the screen is opened
+  virtual bool grey() const { return false; }              // true: needs the four grey levels, so it always full-refreshes
   virtual ~Screen() {}
 };
+
+// ---- navigation: a stack of screens, the bottom one is Home ----
+Refresher refresher;
+Screen *stack[8]; int depth = 0; bool invalid = false;
+inline Screen *top() { return depth ? stack[depth - 1] : nullptr; }
+inline void invalidate() { invalid = true; }
+inline void push(Screen *s) { if (depth < 8) { stack[depth++] = s; s->enter(); invalid = true; } }
+inline void pop() { if (depth > 1) { depth--; invalid = true; } }
+inline void setRotation(int r) { cfg.rot = r & 3; cv.setRotation(cfg.rot); refresher.forceFull = true; invalid = true; }
+
+// One event in. The top screen sees it first; what it leaves alone gets the system's meaning.
+inline void dispatch(const Event &e) {
+  if (e.type == Ev::Rotate) { if (cfg.autoRotate && !cfg.rotLock && e.arg != cfg.rot) setRotation(e.arg); return; }
+  if (e.type == Ev::Tick) invalid = true;   // the minute changed; only the pixels that differ reach the panel
+  Screen *s = top(); if (!s || s->onEvent(e) || depth < 2) return;
+  bool back = (e.type == Ev::Tap && e.y >= SB_H && e.y < CONTENT_Y && e.x < 96) || (e.type == Ev::Swipe && e.arg == DIR_RIGHT) || (e.type == Ev::Key && e.arg == hal::ACT_SELECT);
+  if (back) pop();
+}
+// Draw the top screen if anything asked for it and hand the frame to the refresh manager.
+inline void flush() {
+  Screen *s = top(); if (!s || !invalid) return;
+  invalid = false; cv.mono = !s->grey(); s->draw(); refresher.flush(cv, s->grey());
+}
 
 }  // namespace ui
