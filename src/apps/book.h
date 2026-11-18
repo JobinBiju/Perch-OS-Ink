@@ -374,20 +374,26 @@ inline int layLine(const Line &L, int x0, int y, std::vector<Piece> &out) {   //
   return y + (bk.lineH + base.ascent - base.descent + 1) / 2;
 }
 inline bool covers(const Range &r, const Piece &pc) { return pc.p == pc.q ? pc.p > r.a && pc.p <= r.b : pc.p < r.b && pc.q > r.a; }
-std::vector<Range> shown;   // highlights to underline, as ranges of the open chapter's text
+std::vector<Range> shown;   // highlights to shade, as ranges of the open chapter's text
+// A range's block on one line, behind the words and the spaces between: 4 px inside the line top and bottom, round
+// caps 6 px out from the first and last words, square where the range carries on to the next or previous line.
+inline void rangeBlock(Canvas &cv, const std::vector<Piece> &ps, const Range &r, int y, Ink ink) {
+  int n = (int)ps.size(), h = bk.lineH - 8, rad = h / 2;
+  for (int i = 0; i < n; i++) {
+    if (!covers(r, ps[i])) continue;
+    int j = i; while (j + 1 < n && covers(r, ps[j + 1])) j++;
+    bool start = r.a >= ps[i].p, end = r.b <= std::max(ps[j].p, ps[j].q);
+    int x0 = ps[i].x - (start ? 6 : 0), x1 = ps[j].x + ps[j].w + (end ? 6 : 0);
+    cv.fillRoundRect(x0, y + 4, x1 - x0, h, rad, ink);
+    if (!start) cv.fillRect(x0, y + 4, rad, h, ink);
+    if (!end) cv.fillRect(x1 - rad, y + 4, rad, h, ink);
+    i = j;
+  }
+}
 inline void drawLine(Canvas &cv, const Line &L, int x0, int y, const Range &sel) {
-  static std::vector<Piece> ps; int by = layLine(L, x0, y, ps), n = (int)ps.size();
-  for (int i = 0; i < n; i++) {   // the selection: one rounded block of ink per line, behind the words and the spaces between
-    if (sel.empty() || !covers(sel, ps[i])) continue;
-    int j = i; while (j + 1 < n && covers(sel, ps[j + 1])) j++;
-    int x0 = ps[i].x - 6, x1 = ps[j].x + ps[j].w + 6;
-    cv.fillRoundRect(x0, y + 3, x1 - x0, bk.lineH - 6, 8, BLACK); i = j;
-  }
-  for (auto &h : shown) for (int i = 0; i < n; i++) {   // highlights: a 3 px rule under the words
-    if (!covers(h, ps[i])) continue;
-    int x1 = i + 1 < n && covers(h, ps[i + 1]) ? ps[i + 1].x : ps[i].x + ps[i].w;
-    cv.fillRect(ps[i].x, by + 5, x1 - ps[i].x, 3, BLACK);
-  }
+  static std::vector<Piece> ps; int by = layLine(L, x0, y, ps);
+  for (auto &h : shown) rangeBlock(cv, ps, h, y, LIGHT);   // highlights: light grey under black words
+  if (!sel.empty()) rangeBlock(cv, ps, sel, y, BLACK);     // the selection: ink, the words in paper
   for (auto &pc : ps) {
     Ink ink = !sel.empty() && covers(sel, pc) ? WHITE : BLACK; const Font &f = face(bk.size, pc.st); int x = pc.x;
     if (pc.p == pc.q) { cv.put(f, '-', x, by, ink); continue; }

@@ -49,11 +49,13 @@ Nothing here has run on a device yet. What exists:
 - justified, hyphenated book pages in three text sizes and three line spacings, with saved places
 - settings and reading places saved to a file on the internal volume
 - bookmarks (tap a page's top right corner) and highlights (hold a word, tap another to stretch the selection,
-  Highlight); both are listed under Notes in the Reading menu, with a bin on each. Every highlight is also added to
+  Highlight; highlights are shaded light grey); both are listed under Notes in the Reading menu, filtered All,
+  Highlights or Bookmarks, with a bin on each. Every highlight is also added to
   `clippings.txt` on the internal volume, in the Kindle's "My Clippings" layout
 - dictionary lookup: hold a word, then Define. It reads StarDict dictionaries from a `dict` folder on the card or
   the internal volume, and finds words in their base forms ("turning" under "turn", "books." under "book")
-- Go to a percentage (tap the progress line in the Reading menu)
+- Go to a percentage (tap the progress line in the Reading menu): steppers of 1 and 10, or tap the chapter track to
+  jump to the start of a chapter
 - book covers from the portal's sidecar files (`name.cov`: `PC`, width, height, RGB565, 160x240), dithered to ink;
   books without one show their initials. A larger `name.cvl` (`PL`, 16-bit width and height, 8-bit grey, 480x720)
   is used for the sleep screen when it is there

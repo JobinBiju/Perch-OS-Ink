@@ -13,15 +13,72 @@ using book::bk;
 
 inline std::string chapterLabel(int i) { std::string t; int n = book::chapterNum(bk.chapters[i], t); return n ? "Chapter " + std::to_string(n) : t; }
 
-// ---- a definition: the headword, then the dictionary's text wrapped into pages (swipe up or Next for more) ----
+// ---- a definition: the headword, then its meanings. A dictionary laid out as tools/wordnet_dict.py writes it (part of
+// speech, "1. meaning", "e.g. ...", "also: ...") is shown as numbered meanings, each with an example and synonyms as
+// chips, one part of speech to a page (two columns in landscape); any other dictionary as wrapped text. The pages are
+// turned with a swipe up or down, or Next and Prev, as dots at the bottom show. ----
 struct Define : Screen {
   struct Ln { std::string t; char kind; };   // 'p' part of speech, 'a' examples or synonyms (set in), 'n' the rest
+  struct Sense { int pos = 0, num = 0; std::string def, ex; std::vector<std::string> syn; };
+  struct Pg { int pos, first, n[2]; };       // a page: its part of speech, first sense, how many in each column
   std::string word; dict::Result res; std::vector<Ln> lines; int page = 0, laidW = 0;
-  void look(const std::string &w) { word = w; res = dict::lookup(w); laidW = 0; page = 0; }
+  std::vector<std::string> posNames; std::vector<int> posCount; std::vector<Sense> senses; std::vector<Pg> pgs;
+  void look(const std::string &w) { word = w; res = dict::lookup(w); laidW = 0; page = 0; parse(); }
+  void parse() {
+    senses.clear(); posNames.clear(); posCount.clear(); size_t i = 0; const std::string &t = res.text;
+    while (i < t.size()) {
+      size_t nl = t.find('\n', i); std::string l = t.substr(i, nl == std::string::npos ? std::string::npos : nl - i); i = nl == std::string::npos ? t.size() : nl + 1;
+      if (l == "noun" || l == "verb" || l == "adjective" || l == "adverb") { for (auto &c : l) c = toupper(c); posNames.push_back(l); posCount.push_back(0); continue; }
+      if (posNames.empty()) continue;   // "see go" before an irregular form's senses
+      size_t dot = l.find(". ");
+      if (dot != std::string::npos && dot > 0 && dot < 4 && isdigit((unsigned char)l[0])) {
+        Sense s; s.pos = (int)posNames.size() - 1; s.num = atoi(l.c_str()); s.def = l.substr(dot + 2);
+        if (!s.def.empty()) s.def[0] = toupper((unsigned char)s.def[0]);
+        senses.push_back(s); posCount.back()++;
+      } else if (!senses.empty() && !l.compare(0, 5, "e.g. ")) {
+        std::string e = l.substr(5); size_t q = e.find("\"", 1); if (e[0] == '"' && q != std::string::npos) e = e.substr(1, q - 1);
+        senses.back().ex = "\xe2\x80\x9c" + e + "\xe2\x80\x9d";
+      } else if (!senses.empty() && !l.compare(0, 6, "also: ")) {
+        std::string s = l.substr(6); size_t k = 0;
+        while (k < s.size()) { size_t c = s.find(", ", k); senses.back().syn.push_back(s.substr(k, c == std::string::npos ? std::string::npos : c - k)); if (c == std::string::npos) break; k = c + 2; }
+      }
+    }
+  }
+  bool structured() const { return !senses.empty(); }
+  int cols() const { return portrait() ? 1 : 2; }
+  int colW() const { return portrait() ? W() - 48 : 360; }
+  int colX(int c) const { return c ? 416 : 24; }
+  int senseTop() const { return portrait() ? 164 : 156; }
+  int senseBottom() const { return H() - 56; }
+  // one meaning's height at column width w, and drawing it: number in an ink circle, meaning, example, synonyms
+  int chipsFit(const Sense &s, int w, int &n) const { int x = 0; n = 0; for (auto &c : s.syn) { int cw = width(F20S, c) + 32; if (n == 3 || x + cw > w) break; x += cw + 8; n++; } return n; }
+  int senseH(const Sense &s, int w) const {
+    std::string ls[3]; int tw = w - 52, h = 20 + 32 * wrap(F26S, s.def, tw, 3, ls);
+    if (!s.ex.empty()) h += 10 + 30 * wrap(RD22I, s.ex, tw, 2, ls);
+    int n; if (chipsFit(s, tw, n)) h += 10 + 36;
+    return h + 20;
+  }
+  void drawSense(const Sense &s, int x, int y, int w) {
+    char nb[8]; snprintf(nb, sizeof nb, "%d", s.num); cv.fillCircle(x + 18, y + 38, 18, BLACK); text(F20B, x + 18, y + 38, nb, CENTER, WHITE);
+    int tx = x + 52, tw = w - 52; std::string ls[3]; y += 20;
+    for (int i = 0, n = wrap(F26S, s.def, tw, 3, ls); i < n; i++, y += 32) text(F26S, tx, y + 16, ls[i]);
+    if (!s.ex.empty()) { y += 10; for (int i = 0, n = wrap(RD22I, s.ex, tw, 2, ls); i < n; i++, y += 30) text(RD22I, tx, y + 15, ls[i]); }
+    int n; if (chipsFit(s, tw, n)) { y += 10; int cx = tx; for (int i = 0; i < n; i++) { int cw = width(F20S, s.syn[i]) + 32; outline(cx, y, cw, 36, 18); text(F20S, cx + cw / 2, y + 18, s.syn[i], CENTER); cx += cw + 8; } }
+  }
+  // pages: meanings packed into the columns, a new page for each part of speech
+  void paginate() {
+    pgs.clear(); int avail = senseBottom() - senseTop(), w = colW();
+    for (int i = 0; i < (int)senses.size();) {
+      Pg p{senses[i].pos, i, {0, 0}};
+      for (int c = 0; c < cols() && i < (int)senses.size() && senses[i].pos == p.pos; c++)
+        for (int used = 0; i < (int)senses.size() && senses[i].pos == p.pos; ) { int h = senseH(senses[i], w); if (p.n[c] && used + h > avail) break; used += h; p.n[c]++; i++; }
+      pgs.push_back(p);
+    }
+  }
   int top() { return CONTENT_Y + (res.found ? 16 : 0); }
   int perPage() { return (H() - top() - 64) / 36; }
   void layout() {
-    lines.clear(); laidW = W();
+    lines.clear(); laidW = W(); if (structured()) { paginate(); return; }
     std::string t = res.text; size_t i = 0;
     while (i <= t.size()) {   // each line of the text, greedily wrapped at spaces
       size_t nl = t.find('\n', i); std::string para = t.substr(i, nl == std::string::npos ? std::string::npos : nl - i);
@@ -39,7 +96,13 @@ struct Define : Screen {
       if (nl == std::string::npos) break; i = nl + 1;
     }
   }
-  int pages() { int n = (int)lines.size(), per = perPage(); return n ? (n + per - 1) / per : 1; }
+  int pages() { if (structured()) return std::max(1, (int)pgs.size()); int n = (int)lines.size(), per = perPage(); return n ? (n + per - 1) / per : 1; }
+  void dots(int n, int cur) {   // the page dots, or "3 / 14" when there are too many to count at a glance
+    int cy = H() - 21;
+    if (n > 8) { char b[16]; snprintf(b, sizeof b, "%d / %d", cur + 1, n); text(F20M, W() / 2, cy, b, CENTER); return; }
+    int x = W() / 2 - (n * 14 + (n - 1) * 10) / 2;
+    for (int i = 0; i < n; i++, x += 24) { if (i == cur) cv.fillCircle(x + 7, cy, 7, BLACK); else { cv.fillCircle(x + 7, cy, 7, BLACK); cv.fillCircle(x + 7, cy, 5, WHITE); } }
+  }
   void draw() override {
     if (laidW != W()) layout();
     cv.clear(); statusBar(); navHeader(res.found ? res.head : word);
@@ -48,8 +111,23 @@ struct Define : Screen {
       text(F22, W() / 2, H() / 2 + 20, res.haveDict ? fit(F22, "\xe2\x80\x9c" + word + "\xe2\x80\x9d", W() - 48) : "Put a StarDict dictionary in the dict folder", CENTER);
       return;
     }
-    int per = perPage(), y = top();
     if (page >= pages()) page = pages() - 1;
+    if (structured()) {
+      const Pg &p = pgs[page]; char cnt[24]; snprintf(cnt, sizeof cnt, posCount[p.pos] == 1 ? "\xc2\xb7 1 meaning" : "\xc2\xb7 %d meanings", posCount[p.pos]);
+      int cw = caption(24, 140, posNames[p.pos].c_str()); text(F20M, 24 + cw + 12, 140, cnt);
+      for (int c = 0, i = p.first; c < cols(); c++) {
+        int y = senseTop();
+        for (int k = 0; k < p.n[c]; k++, i++) {
+          drawSense(senses[i], colX(c), y, colW()); y += senseH(senses[i], colW());
+          if (k + 1 < p.n[c]) rule(colX(c), y - 1, colW());
+        }
+      }
+      if (cols() == 2 && p.n[1]) fill(400, senseTop() + 16, 1, senseBottom() - senseTop() - 40);
+      text(F20M, 24, H() - 28, fit(F20M, dict::d.name, W() / 2 - 24 - 70));
+      if (pages() > 1) dots(pages(), page);
+      return;
+    }
+    int per = perPage(), y = top();
     for (int i = page * per; i < (int)lines.size() && i < (page + 1) * per; i++, y += 36) {
       const Ln &l = lines[i];
       if (l.kind == 'p') caption(24, y + 18, l.t.c_str()); else if (l.kind == 'a') text(F22, 48, y + 18, l.t); else text(F24, 24, y + 18, l.t);
@@ -75,7 +153,7 @@ struct Page : Screen {
     icon(IC24, 28, 28, IC_CHEVRON_LEFT); icon(IC26, W() - 24 - 13, 28, batteryIcon());
     int tw = text(F20M, W() - 24 - 26 - 10, 28, timeText(), RIGHT);
     int rx = W() - 24 - 26 - 10 - tw - 24 - 20;   // a bookmarked page shows a ribbon left of the clock
-    if (book::markHere() >= 0) { fill(rx, 0, 20, 48); for (int i = 0; i < 8; i++) fill(rx + 9 - i, 40 + i, 2 + 2 * i, 1, WHITE); }   // hangs from the top edge, notched
+    if (book::markHere() >= 0) { fill(rx, 0, 20, 36); for (int i = 0; i < 9; i++) fill(rx + 10 - i - 1, 27 + i, 2 + 2 * i, 1, WHITE); }   // 20 x 36, hangs from the top edge, notched 9 deep
     text(F20M, 46, 28, fit(F20M, chapterLabel(bk.ch), rx - 24 - 46));
     book::showNotes(); book::drawPage(cv, sel);
     if (selecting()) { drawBar(); return; }
@@ -96,16 +174,30 @@ struct Page : Screen {
   bool selecting() const { return !sel.empty(); }
   bool barTop() { return book::rangeY(sel) > H() / 2; }
   Rect barRect() { return barTop() ? Rect{0, 0, W(), 96} : Rect{0, H() - 96, W(), 96}; }
-  // three buttons for a single word (Cancel, Define, Highlight), two otherwise
+  // the bar: a round close button, then Define and Highlight side by side for one word; for more, how many words and
+  // a Highlight button; for a highlight already made, Remove
   bool oneWord() const { return existing < 0 && sel.a == anchor.a && sel.b == anchor.b; }
-  Rect btn(int i) { Rect b = barRect(); int n = oneWord() ? 3 : 2, w = (W() - 48 - 16 * (n - 1)) / n; return {24 + i * (w + 16), b.y + 16, w, 64}; }
-  Rect cancelBtn() { return btn(0); }
-  Rect defineBtn() { return oneWord() ? btn(1) : Rect{0, 0, 0, 0}; }
-  Rect actBtn() { return btn(oneWord() ? 2 : 1); }
+  Rect cancelBtn() { Rect b = barRect(); return {24, b.y + 16, 64, 64}; }
+  Rect defineBtn() { if (!oneWord()) return {0, 0, 0, 0}; Rect b = barRect(); int w = (W() - 104 - 24 - 16) / 2; return {104, b.y + 16, w, 64}; }
+  Rect actBtn() {
+    Rect b = barRect(); if (!oneWord()) return {W() - 24 - 220, b.y + 16, 220, 64};
+    int w = (W() - 104 - 24 - 16) / 2; return {104 + w + 16, b.y + 16, w, 64};
+  }
+  static void pill(const Rect &r, const char *ic, const char *label, bool primary) {
+    if (primary) fillRound(r.x, r.y, r.w, r.h, r.h / 2); else outline(r.x, r.y, r.w, r.h, r.h / 2);
+    Ink ink = primary ? WHITE : BLACK; int tw = width(F24B, label), x = r.x + (r.w - 26 - 10 - tw) / 2, cy = r.y + r.h / 2;
+    icon(IC26, x + 13, cy, ic, ink); text(F24B, x + 36, cy, label, LEFT, ink);
+  }
   void drawBar() {
-    Rect b = barRect(); fill(b.x, b.y, b.w, b.h, WHITE); fill(0, barTop() ? b.y + b.h - 1 : b.y, W(), 1);
-    button(cancelBtn(), "Cancel", false, F24B); if (oneWord()) button(defineBtn(), "Define", false, F24B);
-    button(actBtn(), existing >= 0 ? "Remove" : "Highlight", true, F24B);
+    Rect b = barRect(); fill(b.x, b.y, b.w, b.h, WHITE); fill(0, barTop() ? b.y + b.h - 2 : b.y, W(), 2);
+    Rect c = cancelBtn(); outline(c.x, c.y, c.w, c.h, 32); icon(IC28, c.x + 32, c.y + 32, IC_X);
+    if (oneWord()) pill(defineBtn(), IC_BOOK_A, "Define", false);
+    else if (existing < 0) {   // how many words; a highlight already made needs no label beside Remove
+      int n = 0; bool in = false; for (char ch : book::plain(sel.a, sel.b, 100000)) { bool sp = ch == ' '; if (!sp && !in) n++; in = !sp; }
+      char t[24]; snprintf(t, sizeof t, n == 1 ? "1 word" : "%d words", n);
+      Rect a = actBtn(); text(F22S, 104, b.y + 48, fit(F22S, t, a.x - 16 - 104));
+    }
+    pill(actBtn(), existing >= 0 ? IC_TRASH_2 : IC_HIGHLIGHTER, existing >= 0 ? "Remove" : "Highlight", true);
   }
   void clearSel() { sel = anchor = book::Range(); existing = -1; invalidate(); }
   bool selectEvent(const Event &e) {
@@ -178,52 +270,65 @@ struct Chapters : Paged {
   void activate(int i) override { book::openChapter(cv, i); book::touched(); book::savePlace(); pop(); pop(); }   // chapters and the menu close onto the page
 } chaptersScreen;
 
-// ---- notes: bookmarks and highlights in reading order, 96 px rows (what and where, then the words), a bin on each ----
+// ---- notes: bookmarks and highlights in reading order, filtered All / Highlights / Bookmarks. Each row: the kind,
+// chapter and percent with a bin, then two lines of the words; a highlight's set in italics behind an ink rule.
+// Four rows to a portrait page, one in each of two columns in landscape ----
 struct Notes : Paged {
-  static constexpr int ROW = 96;
+  static constexpr int ROW = 134;
   struct Item { bool hl; int i; };   // a highlight (book::notes[i]) or a bookmark (book::marks[i])
-  std::vector<Item> items;
+  std::vector<Item> items; int filter = 0;   // 0 all, 1 highlights, 2 bookmarks
   void collect() {
     items.clear(); size_t m = 0, n = 0;
     auto markPos = [](int i) { return std::make_pair(book::marks[i].ch, book::markAt(book::marks[i])); };
     auto notePos = [](int i) { return std::make_pair(book::notes[i].ch, book::rangeOf(book::notes[i]).a); };
     while (m < book::marks.size() || n < book::notes.size()) {
       bool takeNote = m == book::marks.size() || (n < book::notes.size() && notePos(n) < markPos(m));
-      items.push_back(takeNote ? Item{true, (int)n++} : Item{false, (int)m++});
+      Item it = takeNote ? Item{true, (int)n++} : Item{false, (int)m++};
+      if (filter == 0 || (filter == 1) == it.hl) items.push_back(it);
     }
   }
+  Rect filterRect() const { return portrait() ? Rect{24, 128, 432, 56} : Rect{24, 124, 480, 48}; }
   int count() override { return (int)items.size(); }
-  int perPage() override { return (H() - CONTENT_Y - 48) / ROW; }
+  int perPage() override { return portrait() ? 4 : 2; }
   int dotsY() override { return H() - 21; }
-  Rect slot(int k) override { return {0, CONTENT_Y + k * ROW, W() - 88, ROW}; }
-  Rect del(int k) { return {W() - 88, CONTENT_Y + k * ROW, 88, ROW}; }
-  Rect focusRect(int k) override { Rect r = slot(k); return {8, r.y + 4, W() - 16, r.h - 8}; }
-  void enter() override { collect(); page = 0; focus = -1; }
+  Rect slot(int k) override { return portrait() ? Rect{24, 196 + k * ROW, W() - 48, ROW} : Rect{k ? 416 : 24, 176, 360, ROW}; }
+  Rect del(int k) { Rect r = slot(k); return {r.x + r.w - 38, r.y + 8, 48, 48}; }
+  Rect focusRect(int k) override { Rect r = slot(k); return {r.x - 12, r.y + 4, r.w + 24, r.h - 8}; }
+  void enter() override { filter = 0; collect(); page = 0; focus = -1; }
   void draw() override {
+    static const char *const F[] = {"All", "Highlights", "Bookmarks"};
     clamp(); cv.clear(); statusBar(); navHeader("Notes");
-    int per = perPage(), n = count();
+    bool p = portrait(); int per = perPage(), n = count();
+    segmented(filterRect(), F, 3, filter, p ? F22 : F20M, p ? F22S : F20S);
     if (!n) {
-      text(F28B, W() / 2, H() / 2 - 40, "No notes yet", CENTER);
-      text(F22, W() / 2, H() / 2 + 4, "Tap a page's top right corner to bookmark it", CENTER);
-      text(F22, W() / 2, H() / 2 + 36, "Hold a word to highlight", CENTER);
+      static const char *const E[] = {"No notes yet", "No highlights yet", "No bookmarks yet"};
+      int cy = (filterRect().y + filterRect().h + H()) / 2;
+      text(F28B, W() / 2, cy - 40, E[filter], CENTER);
+      if (filter != 1) text(F22, W() / 2, cy + 4, "Tap a page's top right corner to bookmark it", CENTER);
+      if (filter != 2) text(F22, W() / 2, cy + (filter ? 4 : 36), "Hold a word to highlight", CENTER);
       return;
     }
     for (int k = 0; k < per && page * per + k < n; k++) {
       const Item &it = items[page * per + k]; Rect r = slot(k); int ch, pct; std::string words;
-      if (it.hl) { const book::Note &h = book::notes[it.i]; book::Range g = book::rangeOf(h); ch = h.ch; pct = h.pct; words = "\xe2\x80\x9c" + book::plain(g.a, g.b, 120) + "\xe2\x80\x9d"; }
-      else { const book::Mark &m = book::marks[it.i]; ch = m.ch; pct = m.pct; words = book::markText(m); }
-      char pc[8]; snprintf(pc, sizeof pc, "%d%%", pct);
-      int pw = text(F22S, r.x + r.w - 8, r.y + 30, pc, RIGHT);
-      icon(IC24, 36, r.y + 30, it.hl ? IC_HIGHLIGHTER : IC_BOOKMARK);
-      text(F24S, 60, r.y + 30, fit(F24S, chapterLabel(ch), r.w - 60 - 8 - pw - 16));
-      text(it.hl ? RD22I : F22, 24, r.y + 64, fit(it.hl ? RD22I : F22, words, r.w - 24 - 8));
-      icon(IC28, W() - 44, r.y + ROW / 2, IC_TRASH_2);
-      if (k + 1 < per && page * per + k + 1 < n) rule(24, r.y + ROW - 1, W() - 48);
+      if (it.hl) { const book::Note &h = book::notes[it.i]; book::Range g = book::rangeOf(h); ch = h.ch; pct = h.pct; words = "\xe2\x80\x9c" + book::plain(g.a, g.b, 240) + "\xe2\x80\x9d"; }
+      else { const book::Mark &m = book::marks[it.i]; ch = m.ch; pct = m.pct; words = book::markText(m, 160); }
+      std::string title; int num = book::chapterNum(bk.chapters[ch], title); char where[64];
+      if (num) snprintf(where, sizeof where, "Ch %d \xc2\xb7 %d%%", num, pct); else snprintf(where, sizeof where, "%d%%", pct);
+      std::string head = num ? std::string(where) : fit(F20S, title, r.w - 140) + " \xc2\xb7 " + where;
+      icon(IC28, r.x + 14, r.y + 32, it.hl ? IC_HIGHLIGHTER : IC_BOOKMARK);
+      text(F20S, r.x + 40, r.y + 32, fit(F20S, head, r.w - 40 - 48));
+      icon(IC26, r.x + r.w - 14, r.y + 32, IC_TRASH_2);
+      std::string ls[2]; int tx = it.hl ? r.x + 16 : r.x, nl = wrap(it.hl ? RD22I : F22, words, r.x + r.w - tx, 2, ls);
+      if (it.hl) fill(r.x, r.y + 56, 4, nl * 30);
+      for (int i = 0; i < nl; i++) text(it.hl ? RD22I : F22, tx, r.y + 56 + i * 30 + 15, ls[i]);
+      if (p && k + 1 < per && page * per + k + 1 < n) rule(r.x, r.y + ROW - 1, r.w);
     }
+    if (!p && n - page * per > 1) fill(400, 192, 1, 200);
     drawPaging();
   }
   void activate(int i) override { const Item &it = items[i]; if (it.hl) book::goNote(cv, it.i); else book::goMark(cv, it.i); pop(); pop(); }   // closes onto the page
   bool onEvent(const Event &e) override {
+    int s; if (e.type == Ev::Tap && (s = segmentAt(filterRect(), 3, e.x, e.y)) >= 0) { if (s != filter) { filter = s; collect(); page = 0; focus = -1; invalidate(); } return true; }
     if (e.type == Ev::Tap) for (int k = 0; k < perPage() && page * perPage() + k < count(); k++)
       if (inside(del(k), e.x, e.y)) {
         const Item &it = items[page * perPage() + k];
@@ -234,43 +339,64 @@ struct Notes : Paged {
   }
 } notesScreen;
 
-// ---- go to a percentage: the number, the chapter it falls in, steppers of 1 and 10, Go ----
+// ---- go to a position: the percent, the chapter it falls in, a track of the book with a notch at each chapter (tap
+// it to jump to the start of the chapter under the finger), steppers of 1 and 10, Go ----
 struct GoTo : Screen {
-  int pct = 0;
-  struct Geo { int numY, chY; Rect step[4], go; };
+  int pct = 0, jump = -1;   // jump: a chapter picked on the track, gone to at its start
+  static constexpr int D[4] = {-10, -1, 1, 10};
+  struct Geo { Rect track, step[4], go; int numX, numY, chY; Align al; };
   Geo geo() const {
-    int w = 96, gap = 16, x = (W() - 4 * w - 3 * gap) / 2; bool p = portrait(); int sy = p ? 520 : 296;
-    Geo g{p ? 300 : 176, p ? 392 : 236, {}, p ? Rect{24, 696, 432, 80} : Rect{x, 384, 4 * w + 3 * gap, 64}};
-    for (int i = 0; i < 4; i++) g.step[i] = {x + i * (w + gap), sy, w, 64};
+    Geo g;
+    if (portrait()) {
+      g = {{40, 400, 400, 16}, {}, {24, 696, 432, 80}, W() / 2, 210, 290, CENTER};
+      int w = (432 - 36) / 4; for (int i = 0; i < 4; i++) g.step[i] = {24 + i * (w + 12), 520, w, 72};
+    } else {   // the number and the track on the left, the steppers in a 2 x 2 grid and Go on the right
+      g = {{32, 372, 344, 16}, {}, {416, 372, 360, 80}, 24, 190, 268, LEFT};
+      static const int order[4] = {0, 3, 1, 2};   // -10 +10 / -1 +1
+      for (int i = 0; i < 4; i++) g.step[order[i]] = {416 + (i % 2) * 186, 136 + (i / 2) * 84, 174, 72};
+    }
     return g;
   }
-  void enter() override { pct = bk.percent(); }
+  static int startPct(int ch) { return bk.data.empty() ? 0 : (int)((bk.chapters[ch].text - bk.data.data()) * 100 / (long long)bk.data.size()); }
+  void enter() override { pct = bk.percent(); jump = -1; }
   void draw() override {
     static const char *const L[] = {"-10", "-1", "+1", "+10"};
     Geo g = geo(); char b[8]; snprintf(b, sizeof b, "%d%%", pct);
     cv.clear(); statusBar(); navHeader("Go to");
-    text(portrait() ? F84X : F72X, W() / 2, g.numY, b, CENTER);
-    text(F24, W() / 2, g.chY, fit(F24, chapterLabel(book::chapterAtPercent(pct)), W() - 48), CENTER);
-    for (int i = 0; i < 4; i++) button(g.step[i], L[i], false, F24S);
+    text(F112X, g.numX, g.numY, b, g.al);
+    int ch = jump >= 0 ? jump : book::chapterAtPercent(pct); std::string title; int num = book::chapterNum(bk.chapters[ch], title);
+    std::string line = num ? "Ch " + std::to_string(num) + (title.empty() ? "" : " \xc2\xb7 " + title) : title;
+    text(F26S, g.numX, g.chY, fit(F26S, line, portrait() ? W() - 48 : 360), g.al);
+    Rect t = g.track; outline(t.x, t.y, t.w, t.h, 8);
+    int fx = t.w * pct / 100; if (fx > 4) fill(t.x + 2, t.y + 2, fx - 2, t.h - 4);
+    for (int c = 1; c < (int)bk.chapters.size(); c++) fill(t.x + t.w * startPct(c) / 100 - 1, t.y - 6, 3, 28);
+    int kx = t.x + fx, ky = t.y + t.h / 2; cv.fillCircle(kx, ky, 14, BLACK); cv.fillCircle(kx, ky, 10, WHITE);
+    text(F20S, t.x, t.y + t.h + 28, "Start"); text(F20S, t.x + t.w, t.y + t.h + 28, "End", RIGHT);
+    for (int i = 0; i < 4; i++) button(g.step[i], L[i], false, F28B);
     button(g.go, "Go", true, F28B);
   }
   bool onEvent(const Event &e) override {
-    static const int D[] = {-10, -1, 1, 10};
     if (e.type == Ev::Key && (e.arg == hal::ACT_NEXT || e.arg == hal::ACT_PREV)) { step(e.arg == hal::ACT_NEXT ? 1 : -1); return true; }
     if (e.type != Ev::Tap) return false;
-    Geo g = geo();
+    Geo g = geo(); Rect t = g.track;
     for (int i = 0; i < 4; i++) if (inside(g.step[i], e.x, e.y)) { step(D[i]); return true; }
-    if (inside(g.go, e.x, e.y)) { book::goPercent(cv, pct); pop(); pop(); return true; }
+    if (e.x >= t.x - 16 && e.x < t.x + t.w + 16 && e.y >= t.y - 24 && e.y < t.y + t.h + 24) {   // the track: the chapter under the finger, from its start
+      int at = std::max(0, std::min(100, (e.x - t.x) * 100 / t.w)); jump = book::chapterAtPercent(at); pct = startPct(jump); invalidate(); return true;
+    }
+    if (inside(g.go, e.x, e.y)) {
+      if (jump >= 0) { book::goTo(cv, jump, bk.chapters[jump].text); } else book::goPercent(cv, pct);
+      pop(); pop(); return true;
+    }
     return false;
   }
-  void step(int d) { pct = std::max(0, std::min(100, pct + d)); invalidate(); }
+  void step(int d) { pct = std::max(0, std::min(100, pct + d)); jump = -1; invalidate(); }
 } goToScreen;
 
 // ---- Reading menu: the book, text size, line spacing, chapters, continue ----
 struct Menu : Screen {
   struct Geo { Rect cover, size, spacing, chapters, marks, go, progress; int cap1, cap2; };
   Geo geo() const {
-    if (portrait()) return {{24, 140, 112, 168}, {24, 376, 432, 64}, {24, 492, 432, 64}, {24, 584, 208, 80}, {248, 584, 208, 80}, {24, 696, 432, 80}, {152, 224, 312, 96}, 356, 472};
+    if (portrait()) return {{24, 140, 112, 168}, {24, 376, 432, 64}, {24, 492, 432, 64}, {24, 584, 210, 80}, {246, 584, 210, 80}, {24, 696, 432, 80}, {152, 224, 312, 96}, 356, 472};
     return {{24, 136, 104, 156}, {392, 160, 384, 56}, {392, 260, 384, 56}, {392, 332, 184, 60}, {592, 332, 184, 60}, {392, 404, 384, 60}, {16, 392, 352, 72}, 140, 240};
   }
   void draw() override {
@@ -291,9 +417,14 @@ struct Menu : Screen {
     }
     caption(g.size.x, g.cap1, "TEXT SIZE"); segmented(g.size, SIZES, 3, cfg.bookFont, p ? F24 : F22, p ? F24S : F22S);
     caption(g.spacing.x, g.cap2, "LINE SPACING"); segmented(g.spacing, SPACE, 3, cfg.bookSpacing, p ? F24 : F22, p ? F24S : F22S);
-    card(g.chapters); int cy = g.chapters.y + g.chapters.h / 2;   // two cards, icon and label centred together
-    auto half = [&](const Rect &r, const char *ic, const char *label) { int tw = width(F24, label), x = r.x + (r.w - 28 - 12 - tw) / 2; icon(IC28, x + 14, cy, ic); text(F24, x + 40, cy, label); };
-    half(g.chapters, IC_LIST, "Chapters"); card(g.marks); half(g.marks, IC_BOOKMARK, "Notes");
+    // two cards: Chapters with the current chapter's number, Notes with how many there are
+    auto half = [&](const Rect &r, const char *label, int n) {
+      card(r); int cy = r.y + r.h / 2; char nb[8]; snprintf(nb, sizeof nb, "%d", n);
+      int bw = std::max(32, width(F20B, nb) + 16); fillRound(r.x + r.w - 14 - bw, cy - 16, bw, 32, 16);
+      text(F20B, r.x + r.w - 14 - bw / 2, cy, nb, CENTER, WHITE); text(p ? F24 : F22, r.x + 16, cy, label);
+    };
+    std::string ct; int cn = book::chapterNum(bk.chapters[bk.ch], ct);
+    half(g.chapters, "Chapters", cn ? cn : bk.ch + 1); half(g.marks, "Notes", (int)(book::marks.size() + book::notes.size()));
     button(g.go, "Continue reading", true, F28B);
   }
   bool onEvent(const Event &e) override {
