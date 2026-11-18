@@ -1,7 +1,8 @@
 # Build an English dictionary for Perch from WordNet (Princeton University, free to use and share), as StarDict files.
 # Usage:
-#   curl -LO https://wordnetcode.princeton.edu/3.0/WNdb-3.0.tar.gz
-#   python tools/wordnet_dict.py WNdb-3.0.tar.gz sim-data/flash/dict
+#   curl -LO https://wordnetcode.princeton.edu/3.0/WordNet-3.0.tar.gz
+#   python tools/wordnet_dict.py WordNet-3.0.tar.gz sim-data/flash/dict
+# (the full package, not WNdb-3.0.tar.gz: only the full one has the lists of irregular forms)
 # then copy the dict folder to the device's card or internal volume. The input may also be a folder holding WordNet's
 # database files (index.noun, data.noun, ... and the .exc lists). Each word gets its senses by part of speech, most
 # common first, with synonyms; irregular forms ("went", "mice") point to their base word and carry its senses.
@@ -40,7 +41,10 @@ def main(src, out):
         out, last = [], None; n = 0
         for label, gloss, syn in senses[word]:
             if label != last: out.append(label); last = label; n = 0
-            n += 1; out.append(f"{n}. {gloss}" + (f" (also: {', '.join(syn[:4])})" if syn else ""))
+            n += 1; m = re.match(r'(.*?)(?:;\s*("[^"]*".*))?$', gloss)   # the definition, then "examples"
+            out.append(f"{n}. {m.group(1).strip()}")
+            if m.group(2): out.append("e.g. " + "; ".join(e.strip() for e in re.findall(r'"[^"]*"', m.group(2))))
+            if syn: out.append("also: " + ", ".join(syn[:4]))
         return "\n".join(out)
     entries = {w: text(w) for w in senses}
     for pos, _ in POS:   # irregular forms: "mice mouse"

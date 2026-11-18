@@ -15,23 +15,27 @@ inline std::string chapterLabel(int i) { std::string t; int n = book::chapterNum
 
 // ---- a definition: the headword, then the dictionary's text wrapped into pages (swipe up or Next for more) ----
 struct Define : Screen {
-  std::string word; dict::Result res; std::vector<std::string> lines; int page = 0, laidW = 0;
+  struct Ln { std::string t; char kind; };   // 'p' part of speech, 'a' examples or synonyms (set in), 'n' the rest
+  std::string word; dict::Result res; std::vector<Ln> lines; int page = 0, laidW = 0;
   void look(const std::string &w) { word = w; res = dict::lookup(w); laidW = 0; page = 0; }
   int top() { return CONTENT_Y + (res.found ? 16 : 0); }
   int perPage() { return (H() - top() - 64) / 36; }
   void layout() {
-    lines.clear(); laidW = W(); int w = W() - 48;
+    lines.clear(); laidW = W();
     std::string t = res.text; size_t i = 0;
     while (i <= t.size()) {   // each line of the text, greedily wrapped at spaces
       size_t nl = t.find('\n', i); std::string para = t.substr(i, nl == std::string::npos ? std::string::npos : nl - i);
+      char kind = para == "noun" || para == "verb" || para == "adjective" || para == "adverb" ? 'p' : !para.compare(0, 5, "e.g. ") || !para.compare(0, 6, "also: ") ? 'a' : 'n';
+      if (kind == 'p') for (auto &c : para) c = toupper(c);
+      const Font &f = kind == 'a' ? F22 : F24; int w = W() - 48 - (kind == 'a' ? 24 : 0);
       std::string line; size_t k = 0;
       while (k < para.size()) {
         size_t sp = para.find(' ', k); std::string wd = para.substr(k, sp == std::string::npos ? std::string::npos : sp - k);
         std::string trial = line.empty() ? wd : line + " " + wd;
-        if (!line.empty() && width(F24, trial) > w) { lines.push_back(line); line = wd; } else line = trial;
+        if (!line.empty() && width(f, trial) > w) { lines.push_back({line, kind}); line = wd; } else line = trial;
         if (sp == std::string::npos) break; k = sp + 1;
       }
-      lines.push_back(fit(F24, line, w));
+      lines.push_back({fit(f, line, w), kind});
       if (nl == std::string::npos) break; i = nl + 1;
     }
   }
@@ -47,8 +51,8 @@ struct Define : Screen {
     int per = perPage(), y = top();
     if (page >= pages()) page = pages() - 1;
     for (int i = page * per; i < (int)lines.size() && i < (page + 1) * per; i++, y += 36) {
-      const std::string &l = lines[i]; bool pos = l == "noun" || l == "verb" || l == "adjective" || l == "adverb";
-      if (pos) { std::string u = l; for (auto &c : u) c = toupper(c); caption(24, y + 18, u.c_str()); } else text(F24, 24, y + 18, l);
+      const Ln &l = lines[i];
+      if (l.kind == 'p') caption(24, y + 18, l.t.c_str()); else if (l.kind == 'a') text(F22, 48, y + 18, l.t); else text(F24, 24, y + 18, l.t);
     }
     caption(24, H() - 28, fit(F20S, dict::d.name, W() / 2).c_str());
     if (pages() > 1) { char b[16]; snprintf(b, sizeof b, "%d / %d", page + 1, pages()); text(F20M, W() - 24, H() - 28, b, RIGHT); }

@@ -186,11 +186,11 @@ each book is saved when you leave it, open the menu, change chapter, and every t
 
 Any StarDict dictionary works (`name.ifo`, `name.idx` and `name.dict`; unpack a `name.dict.dz` with
 `mv name.dict.dz name.dict.gz && gunzip name.dict.gz`). To make an English one from WordNet (Princeton University,
-free to use and share; about 150,000 words, 30 MB):
+free to use and share; 151,000 words and forms, 26 MB):
 
 ```bash
-curl -LO https://wordnetcode.princeton.edu/3.0/WNdb-3.0.tar.gz
-python tools/wordnet_dict.py WNdb-3.0.tar.gz sim-data/flash/dict
+curl -LO https://wordnetcode.princeton.edu/3.0/WordNet-3.0.tar.gz
+python tools/wordnet_dict.py WordNet-3.0.tar.gz sim-data/flash/dict
 ```
 
 On the device, copy the `dict` folder to the microSD card (or the internal volume, if it has room).
