@@ -74,7 +74,9 @@ the HTTPS transport come with Wi-Fi; in the simulator `-cloud <dir>` stands in f
 
 Still to come, in order: Sticky bring-up (panel driver, touch, buttons), power and auto-rotation from the IMU, then
 the services: Wi-Fi, time, weather, Spotify and the web portal for uploading books (the same API as the LCD
-Perch, so one portal page lists and fills both).
+Perch, so one portal page lists and fills both). The board's server must report `"type":"epaper"` in `/api/info`,
+since the portal page sends the large `name.cvl` cover only to such devices, accept `.cvl` uploads, and delete
+`name.cvl` with its book.
 
 ## Layout
 
