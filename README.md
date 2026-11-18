@@ -6,12 +6,25 @@ four-grey panel). The M5Stack PaperMono uses the same panel and is planned next.
 
 The colour-LCD original is [Perch OS](https://github.com/JobinBiju/Perch-OS).
 
-| | | |
-|---|---|---|
-| ![Home](docs/home-portrait.png) | ![Library](docs/library-portrait.png) | ![A page](docs/page-portrait.png) |
-| ![Reading menu](docs/reading-portrait.png) | ![Settings](docs/settings-portrait.png) | ![Control centre](docs/control-portrait.png) |
-| ![Weather](docs/weather-portrait.png) | ![Spotify](docs/spotify-portrait.png) | ![Portal](docs/portal-portrait.png) |
-| ![Battery](docs/battery-portrait.png) | ![Storage](docs/storage-portrait.png) |  |
+<p>
+  <img src="docs/home-portrait.png" alt="Home" width="32%">
+  <img src="docs/library-portrait.png" alt="Library" width="32%">
+  <img src="docs/page-portrait.png" alt="A page" width="32%">
+</p>
+<p>
+  <img src="docs/reading-portrait.png" alt="Reading menu" width="32%">
+  <img src="docs/settings-portrait.png" alt="Settings" width="32%">
+  <img src="docs/control-portrait.png" alt="Control centre" width="32%">
+</p>
+<p>
+  <img src="docs/weather-portrait.png" alt="Weather" width="32%">
+  <img src="docs/spotify-portrait.png" alt="Spotify" width="32%">
+  <img src="docs/portal-portrait.png" alt="Portal" width="32%">
+</p>
+<p>
+  <img src="docs/battery-portrait.png" alt="Battery" width="32%">
+  <img src="docs/storage-portrait.png" alt="Storage" width="32%">
+</p>
 
 These pictures come from the desktop simulator.
 
