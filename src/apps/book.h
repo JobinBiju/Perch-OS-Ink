@@ -168,7 +168,7 @@ inline int indentPx() { static const int IND[3] = {24, 28, 34}; return IND[bk.si
 inline int headingLines(const Canvas &cv, int w) { std::string t; chapterNum(bk.chapters[bk.ch], t); return (int)wrapTitle(t, RD40B, w, cv).size(); }
 // lay the current chapter out for the canvas as it is now; keeps the reading position when `at` is given
 inline void paginate(const Canvas &cv, int size, int spacing, const char *at = nullptr) {
-  static const int LINE[3][3] = {{30, 34, 38}, {36, 40, 46}, {44, 50, 56}};   // [text size][line spacing]
+  static const int LINE[3][3] = {{34, 38, 42}, {40, 46, 52}, {50, 56, 62}};   // [text size][line spacing]
   bk.size = size < 0 ? 0 : size > 2 ? 2 : size; bk.spacing = spacing < 0 ? 0 : spacing > 2 ? 2 : spacing; bk.laidW = cv.W; bk.laidH = cv.H;
   const Font &f = face(bk.size); bool tall = cv.H > cv.W; int room = tall ? 672 : 360;
   bk.lineH = LINE[bk.size][bk.spacing]; bk.cols = tall ? 1 : 2; bk.textX = 32;
