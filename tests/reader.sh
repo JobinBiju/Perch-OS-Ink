@@ -108,6 +108,14 @@ notes() { grep -E "^[mh][0-9a-f]+ " "$T/$1/perch.cfg" | tr ',' '\n' | grep -c . 
 NA tap:700,28; NB key:next tap:700,28   # each bookmarks a different page while apart
 NA; is "$(notes na)" 2 "both bookmarks reach the first device"; is "$(notes nb)" 2 "and the second"
 NA long:60,220 tap:600,428; NB; is "$(notes nb)" 3 "a highlight reaches the other device"
+# each item carries its words ("q") for the portal; a note written there ("n"), quotes and braces and all, is read
+# past without harm and kept when the device posts again without it
+NF="$T/ncloud/welcome.txt.notes.json"
+grep -q '"k":"h"[^}]*"q":"[A-Za-z]' "$NF" || { echo "reader test: a highlight is sent with its words"; exit 1; }
+grep -q '"k":"m"[^}]*"q":"[A-Za-z]' "$NF" || { echo "reader test: a bookmark is sent with its first words"; exit 1; }
+sed -i.bak 's/"k":"h"/"n":"She said \\"yes\\" {twice}, \\"t\\":9","k":"h"/' "$NF" && rm -f "$NF.bak"
+NA; is "$(notes na)" 3 "a portal note with quotes and braces does not upset the reader"
+grep -q '{twice}' "$NF" || { echo "reader test: the portal note is kept"; exit 1; }
 NB tap:700,28; NA; is "$(notes na)" 2 "a removed bookmark is removed on the other device"
 grep -q '^x' "$T/na/perch.cfg" || { echo "reader test: the removal is kept as a tombstone"; exit 1; }
 

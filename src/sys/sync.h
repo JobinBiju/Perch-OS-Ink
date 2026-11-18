@@ -56,16 +56,40 @@ inline void notes(const std::string &path, const std::string &body, uint32_t gen
 }
 
 // a small reader for the flat JSON object the Worker returns
+// Keys are matched only outside strings, so free text in a value (a note's "q", say) can't pass for a key.
+// where a key's value starts (just after its colon), or npos
+inline size_t valueAt(const std::string &j, const char *name) {
+  size_t nl = strlen(name);
+  for (size_t k = 0; k < j.size(); k++) {
+    if (j[k] != '"') continue;
+    size_t s = k + 1, e = s; while (e < j.size() && j[e] != '"') e += j[e] == '\\' ? 2 : 1;   // the string's end
+    if (e >= j.size()) return std::string::npos;
+    size_t c = e + 1; while (c < j.size() && j[c] == ' ') c++;
+    if (e - s == nl && !j.compare(s, nl, name) && c < j.size() && j[c] == ':') return c + 1;
+    k = e;
+  }
+  return std::string::npos;
+}
 inline bool num(const std::string &j, const char *name, long &v) {
-  std::string n = std::string("\"") + name + "\""; size_t i = j.find(n); if (i == std::string::npos) return false;
-  i = j.find(':', i + n.size()); if (i == std::string::npos) return false;
-  char *e; const char *s = j.c_str() + i + 1; v = strtol(s, &e, 10); return e != s;
+  size_t i = valueAt(j, name); if (i == std::string::npos) return false;
+  char *e; const char *s = j.c_str() + i; v = strtol(s, &e, 10); return e != s;
 }
 inline std::string str(const std::string &j, const char *name) {
-  std::string n = std::string("\"") + name + "\""; size_t i = j.find(n); if (i == std::string::npos) return "";
-  i = j.find('"', j.find(':', i + n.size())); if (i == std::string::npos) return "";
+  size_t i = valueAt(j, name); if (i == std::string::npos) return "";
+  i = j.find('"', i); if (i == std::string::npos) return "";
   std::string o; for (size_t k = i + 1; k < j.size() && j[k] != '"'; k++) { if (j[k] == '\\' && k + 1 < j.size()) k++; o += j[k]; }
   return o;
+}
+// the next object at or after i in an array of flat objects, braces and quotes inside strings skipped; false at the end
+inline bool nextItem(const std::string &j, size_t &i, std::string &it) {
+  i = j.find('{', i); if (i == std::string::npos) return false;
+  bool in = false;
+  for (size_t k = i + 1; k < j.size(); k++) {
+    if (in) { if (j[k] == '\\') k++; else if (j[k] == '"') in = false; }
+    else if (j[k] == '"') in = true;
+    else if (j[k] == '}') { it = j.substr(i, k - i + 1); i = k + 1; return true; }
+  }
+  return false;
 }
 inline std::string jsonStr(const std::string &s) {
   std::string o = "\""; for (char c : s) { if (c == '"' || c == '\\') o += '\\'; if ((uint8_t)c >= 0x20) o += c; } return o + "\"";

@@ -152,7 +152,8 @@ bool SimClock::now(uint32_t &e) { e = 1795400000u + fakeMs / 1000; return true; 
 static std::string cloudDir, syncUrl, syncKey;
 static int curlHttp(const char *method, const std::string &url, const std::string &key, const std::string &body, std::string &out) {
   std::string cmd = std::string("curl -s -m 10 -w '\\n%{http_code}' -X ") + method + " -H 'Authorization: Bearer " + key + "'";
-  if (!body.empty()) cmd += " -H 'Content-Type: application/json' --data-raw '" + body + "'";
+  std::string q; for (char c : body) { if (c == '\'') q += "'\\''"; else q += c; }   // the body in single quotes, its own quotes kept
+  if (!body.empty()) cmd += " -H 'Content-Type: application/json' --data-raw '" + q + "'";
   FILE *p = popen((cmd + " '" + url + "'").c_str(), "r"); if (!p) return -1;
   std::string all; char b[512]; size_t n; while ((n = fread(b, 1, sizeof b, p)) > 0) all.append(b, n); pclose(p);
   size_t nl = all.find_last_of('\n'); if (nl == std::string::npos) return -1;
@@ -162,17 +163,25 @@ static int simHttp(const char *method, const std::string &url, const std::string
   std::string f = cloudDir + "/" + url.substr(url.find_last_of('/') + 1) + ".json", cur;
   if (url.find("/v1/notes/") != std::string::npos) f = cloudDir + "/" + url.substr(url.find_last_of('/') + 1) + ".notes.json";
   if (FILE *in = fopen(f.c_str(), "r")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) cur.append(b, n); fclose(in); }
-  if (url.find("/v1/notes/") != std::string::npos) {   // merge by id: the later t wins, a removal wins a tie
-    std::vector<std::string> items; std::map<long, size_t> at;
+  if (url.find("/v1/notes/") != std::string::npos) {   // merge by id: the later t wins, a removal wins a tie;
+    std::vector<std::string> items; std::map<long, size_t> at;   // an item without "q" or "n" keeps the stored one
+    auto raw = [](const std::string &it, const char *k) {   // "k":"..." as it stands in the item, or ""
+      size_t v = cloud::valueAt(it, k); if (v == std::string::npos) return std::string();
+      size_t s = it.find('"', v), e = s + 1; while (e < it.size() && it[e] != '"') e += it[e] == '\\' ? 2 : 1;
+      return std::string("\"") + k + "\":" + it.substr(s, e - s + 1);
+    };
     auto take = [&](const std::string &j) {
-      size_t i = j.find("\"items\""); if (i == std::string::npos) return;
-      while ((i = j.find('{', i)) != std::string::npos) {
-        size_t e = j.find('}', i); if (e == std::string::npos) break;
-        std::string it = j.substr(i, e - i + 1); i = e + 1; long id = 0, t = 0, d = 0; cloud::num(it, "id", id); cloud::num(it, "t", t);
+      size_t i = j.find("\"items\""); if (i == std::string::npos) return; std::string it;
+      while (cloud::nextItem(j, i, it)) {
+        long id = 0, t = 0, d = 0; cloud::num(it, "id", id); cloud::num(it, "t", t);
         auto f = at.find(id);
         if (f == at.end()) { at[id] = items.size(); items.push_back(it); continue; }
-        long t0 = 0, d0 = 0; cloud::num(items[f->second], "t", t0); cloud::num(items[f->second], "del", d0); cloud::num(it, "del", d);
-        if (t > t0 || (t == t0 && d && !d0)) items[f->second] = it;
+        std::string &old = items[f->second];
+        long t0 = 0, d0 = 0; cloud::num(old, "t", t0); cloud::num(old, "del", d0); cloud::num(it, "del", d);
+        if (t > t0 || (t == t0 && d && !d0)) {
+          if (!d) for (const char *k : {"q", "n"}) { std::string r = raw(old, k); if (!r.empty() && raw(it, k).empty()) it.insert(it.size() - 1, "," + r); }
+          old = it;
+        }
       }
     };
     take(cur); if (!strcmp(method, "POST")) take(body);

@@ -530,11 +530,21 @@ inline uint32_t newId() {
   }
 }
 inline void forget(uint32_t id) { tombs.push_back({id, epoch()}); if ((int)tombs.size() > MAX_TOMBS) tombs.erase(tombs.begin()); }
+// at most max bytes of s, cut before a character, not inside one
+inline std::string cutUtf8(std::string s, size_t max) {
+  if (s.size() <= max) return s;
+  size_t k = max; while (k > 0 && ((unsigned char)s[k] & 0xC0) == 0x80) k--;
+  s.resize(k); while (!s.empty() && s.back() == ' ') s.pop_back(); return s;
+}
+// Each item carries "q", the words it is about, for the portal's Notes: up to 500 bytes of a highlight, 200 of a
+// bookmarked page's first words, as the LCD Perch sends them. The reader's own note ("n") is the portal's: the device
+// leaves it out, which keeps what the service has.
 inline std::string notesBody() {
   std::string o = "{\"items\":["; char b[160]; bool first = true;
   auto add = [&](const char *s) { if (!first) o += ','; o += s; first = false; };
-  for (auto &m : marks) { snprintf(b, sizeof b, "{\"id\":%lu,\"k\":\"m\",\"ch\":%d,\"rel\":%d,\"len\":%d,\"pct\":%d,\"t\":%lu}", (unsigned long)m.id, m.ch, m.rel, m.len, m.pct, (unsigned long)m.t); add(b); }
-  for (auto &n : notes) { snprintf(b, sizeof b, "{\"id\":%lu,\"k\":\"h\",\"ch\":%d,\"rel\":%d,\"end\":%d,\"len\":%d,\"pct\":%d,\"t\":%lu}", (unsigned long)n.id, n.ch, n.rel, n.end, n.len, n.pct, (unsigned long)n.t); add(b); }
+  auto withQ = [&](std::string q) { b[strlen(b) - 1] = 0; return std::string(b) + ",\"q\":" + cloud::jsonStr(q) + "}"; };
+  for (auto &m : marks) { snprintf(b, sizeof b, "{\"id\":%lu,\"k\":\"m\",\"ch\":%d,\"rel\":%d,\"len\":%d,\"pct\":%d,\"t\":%lu}", (unsigned long)m.id, m.ch, m.rel, m.len, m.pct, (unsigned long)m.t); add(withQ(cutUtf8(markText(m, 240), 200)).c_str()); }
+  for (auto &n : notes) { snprintf(b, sizeof b, "{\"id\":%lu,\"k\":\"h\",\"ch\":%d,\"rel\":%d,\"end\":%d,\"len\":%d,\"pct\":%d,\"t\":%lu}", (unsigned long)n.id, n.ch, n.rel, n.end, n.len, n.pct, (unsigned long)n.t); Range r = rangeOf(n); add(withQ(cutUtf8(plain(r.a, r.b, 540), 500)).c_str()); }
   for (auto &x : tombs) { snprintf(b, sizeof b, "{\"id\":%lu,\"del\":1,\"t\":%lu}", (unsigned long)x.id, (unsigned long)x.t); add(b); }
   return o + "],\"dev\":" + cloud::jsonStr(store::get("name", "Perch E-Paper")) + "}";
 }
@@ -548,9 +558,9 @@ inline bool notesSynced() {
   if (cloud::notesSentGen != cloud::notesGen) { notesSync(); return false; }   // changed while it was out: send again
   std::vector<Mark> m2; std::vector<Note> n2; std::vector<Tomb> t2; const std::string &j = cloud::notesGot;
   size_t i = j.find("\"items\""); if (i == std::string::npos) return false;
-  while ((i = j.find('{', i)) != std::string::npos) {   // each item is a flat object
-    size_t e = j.find('}', i); if (e == std::string::npos) break;
-    std::string it = j.substr(i, e - i + 1); i = e + 1; long id = 0, t = 0, del = 0, ch = 0, rel = 0, end = 0, len = 0, pct = 0;
+  std::string it;
+  while (cloud::nextItem(j, i, it)) {   // each item is a flat object
+    long id = 0, t = 0, del = 0, ch = 0, rel = 0, end = 0, len = 0, pct = 0;
     if (!cloud::num(it, "id", id) || !id) continue; cloud::num(it, "t", t);
     if (cloud::num(it, "del", del) && del) { t2.push_back({(uint32_t)id, (uint32_t)t}); continue; }
     cloud::num(it, "ch", ch); cloud::num(it, "rel", rel); cloud::num(it, "len", len); cloud::num(it, "pct", pct);
