@@ -22,7 +22,9 @@ struct Page : Screen {
     // one quiet line of chrome: back and chapter on the left, clock and battery on the right
     icon(IC24, 28, 28, IC_CHEVRON_LEFT); icon(IC26, W() - 24 - 13, 28, batteryIcon());
     int tw = text(F20M, W() - 24 - 26 - 10, 28, timeText(), RIGHT);
-    text(F20M, 46, 28, fit(F20M, chapterLabel(bk.ch), W() - 46 - 24 - 26 - 10 - tw - 24));
+    int rx = W() - 24 - 26 - 10 - tw - 24 - 20;   // a bookmarked page shows a ribbon left of the clock
+    if (book::markHere() >= 0) { fill(rx, 0, 20, 48); for (int i = 0; i < 8; i++) fill(rx + 9 - i, 40 + i, 2 + 2 * i, 1, WHITE); }   // hangs from the top edge, notched
+    text(F20M, 46, 28, fit(F20M, chapterLabel(bk.ch), rx - 24 - 46));
     book::drawPage(cv);
     // footer: progress through the book as a hairline, page in chapter on the left, book percent on the right
     int y = H() - 52, w = W() - 64, pct = bk.percent(); char b[24];
@@ -38,6 +40,7 @@ struct Page : Screen {
     if (e.type == Ev::Key && e.arg == hal::ACT_NEXT) { turn(1); return true; }
     if (e.type == Ev::Key && e.arg == hal::ACT_PREV) { turn(-1); return true; }
     if (e.type == Ev::Swipe && (e.arg == DIR_LEFT || e.arg == DIR_RIGHT)) { turn(e.arg == DIR_LEFT ? 1 : -1); return true; }
+    if (e.type == Ev::LongPress) { book::toggleMark(); invalidate(); return true; }   // hold anywhere: bookmark this page, or take the mark away
     if (e.type == Ev::Tap) {
       if (e.y < 56 && e.x < W() / 2) { leave(); pop(); }
       else if (e.x < W() / 3) turn(-1); else if (e.x >= W() - W() / 3) turn(1); else { book::savePlace(); push(menu()); }   // the middle: the Reading menu, over the page
@@ -81,12 +84,80 @@ struct Chapters : Paged {
   void activate(int i) override { book::openChapter(cv, i); book::touched(); book::savePlace(); pop(); pop(); }   // chapters and the menu close onto the page
 } chaptersScreen;
 
+// ---- bookmarks: 96 px rows (chapter and percent, then the first words), a delete button on each ----
+struct Bookmarks : Paged {
+  static constexpr int ROW = 96;
+  int count() override { return (int)book::marks.size(); }
+  int perPage() override { return (H() - CONTENT_Y - 48) / ROW; }
+  int dotsY() override { return H() - 21; }
+  Rect slot(int k) override { return {0, CONTENT_Y + k * ROW, W() - 88, ROW}; }
+  Rect del(int k) { return {W() - 88, CONTENT_Y + k * ROW, 88, ROW}; }
+  Rect focusRect(int k) override { Rect r = slot(k); return {8, r.y + 4, W() - 16, r.h - 8}; }
+  void enter() override { page = 0; focus = -1; }
+  void draw() override {
+    clamp(); cv.clear(); statusBar(); navHeader("Bookmarks");
+    int per = perPage(), n = count();
+    if (!n) {
+      text(F28B, W() / 2, H() / 2 - 24, "No bookmarks yet", CENTER);
+      text(F22, W() / 2, H() / 2 + 20, "Hold anywhere on a page to add one", CENTER);
+      return;
+    }
+    for (int k = 0; k < per && page * per + k < n; k++) {
+      int i = page * per + k; const book::Mark &m = book::marks[i]; Rect r = slot(k); char pc[8]; snprintf(pc, sizeof pc, "%d%%", m.pct);
+      int pw = text(F22S, r.x + r.w - 8, r.y + 30, pc, RIGHT);
+      text(F24S, 24, r.y + 30, fit(F24S, chapterLabel(m.ch), r.w - 24 - 8 - pw - 16));
+      text(F22, 24, r.y + 64, fit(F22, book::markText(m), r.w - 24 - 8));
+      icon(IC28, W() - 44, r.y + ROW / 2, IC_TRASH_2);
+      if (k + 1 < per && i + 1 < n) rule(24, r.y + ROW - 1, W() - 48);
+    }
+    drawPaging();
+  }
+  void activate(int i) override { book::goMark(cv, i); pop(); pop(); }   // closes onto the page
+  bool onEvent(const Event &e) override {
+    if (e.type == Ev::Tap) for (int k = 0; k < perPage() && page * perPage() + k < count(); k++)
+      if (inside(del(k), e.x, e.y)) { book::marks.erase(book::marks.begin() + page * perPage() + k); book::saveMarks(); invalidate(); return true; }
+    return Paged::onEvent(e);
+  }
+} bookmarksScreen;
+
+// ---- go to a percentage: the number, the chapter it falls in, steppers of 1 and 10, Go ----
+struct GoTo : Screen {
+  int pct = 0;
+  struct Geo { int numY, chY; Rect step[4], go; };
+  Geo geo() const {
+    int w = 96, gap = 16, x = (W() - 4 * w - 3 * gap) / 2; bool p = portrait(); int sy = p ? 520 : 296;
+    Geo g{p ? 300 : 176, p ? 392 : 236, {}, p ? Rect{24, 696, 432, 80} : Rect{x, 384, 4 * w + 3 * gap, 64}};
+    for (int i = 0; i < 4; i++) g.step[i] = {x + i * (w + gap), sy, w, 64};
+    return g;
+  }
+  void enter() override { pct = bk.percent(); }
+  void draw() override {
+    static const char *const L[] = {"-10", "-1", "+1", "+10"};
+    Geo g = geo(); char b[8]; snprintf(b, sizeof b, "%d%%", pct);
+    cv.clear(); statusBar(); navHeader("Go to");
+    text(portrait() ? F84X : F72X, W() / 2, g.numY, b, CENTER);
+    text(F24, W() / 2, g.chY, fit(F24, chapterLabel(book::chapterAtPercent(pct)), W() - 48), CENTER);
+    for (int i = 0; i < 4; i++) button(g.step[i], L[i], false, F24S);
+    button(g.go, "Go", true, F28B);
+  }
+  bool onEvent(const Event &e) override {
+    static const int D[] = {-10, -1, 1, 10};
+    if (e.type == Ev::Key && (e.arg == hal::ACT_NEXT || e.arg == hal::ACT_PREV)) { step(e.arg == hal::ACT_NEXT ? 1 : -1); return true; }
+    if (e.type != Ev::Tap) return false;
+    Geo g = geo();
+    for (int i = 0; i < 4; i++) if (inside(g.step[i], e.x, e.y)) { step(D[i]); return true; }
+    if (inside(g.go, e.x, e.y)) { book::goPercent(cv, pct); pop(); pop(); return true; }
+    return false;
+  }
+  void step(int d) { pct = std::max(0, std::min(100, pct + d)); invalidate(); }
+} goToScreen;
+
 // ---- Reading menu: the book, text size, line spacing, chapters, continue ----
 struct Menu : Screen {
-  struct Geo { Rect cover, size, spacing, chapters, go; int cap1, cap2; };
+  struct Geo { Rect cover, size, spacing, chapters, marks, go, progress; int cap1, cap2; };
   Geo geo() const {
-    if (portrait()) return {{24, 140, 112, 168}, {24, 376, 432, 64}, {24, 492, 432, 64}, {24, 584, 432, 80}, {24, 696, 432, 80}, 356, 472};
-    return {{24, 136, 104, 156}, {392, 160, 384, 56}, {392, 260, 384, 56}, {392, 332, 384, 60}, {392, 404, 384, 60}, 140, 240};
+    if (portrait()) return {{24, 140, 112, 168}, {24, 376, 432, 64}, {24, 492, 432, 64}, {24, 584, 208, 80}, {248, 584, 208, 80}, {24, 696, 432, 80}, {152, 224, 312, 96}, 356, 472};
+    return {{24, 136, 104, 156}, {392, 160, 384, 56}, {392, 260, 384, 56}, {392, 332, 184, 60}, {592, 332, 184, 60}, {392, 404, 384, 60}, {16, 392, 352, 72}, 140, 240};
   }
   void draw() override {
     static const char *const SIZES[] = {"Small", "Medium", "Large"}, *const SPACE[] = {"Tight", "Normal", "Loose"};
@@ -97,18 +168,18 @@ struct Menu : Screen {
       int x = 160, w = W() - x - 24, n = wrap(F30B, bk.title, w, 3, lines), h = n * 38 + 6 + 30 + 12 + 28, y = g.cover.y + g.cover.h / 2 - h / 2;
       for (int i = 0; i < n; i++, y += 38) text(F30B, x, y + 19, lines[i]);
       y += 6; text(F24, x, y + 15, fit(F24, bk.author, w)); y += 30 + 12;
-      int pw = text(F22S, x + w, y + 14, b, RIGHT); bar(x, y + 14, w - pw - 12, bk.percent());
+      int pw = text(F22S, x + w - 22, y + 14, b, RIGHT); icon(IC24, x + w - 8, y + 14, IC_CHEVRON_RIGHT); bar(x, y + 14, w - pw - 12 - 22, bk.percent());   // tap: Go to
     } else {   // under the cover, in the left column
       int x = 24, w = 336, y = g.cover.y + g.cover.h + 16, n = wrap(F28B, bk.title, w, 2, lines);
       for (int i = 0; i < n; i++, y += 36) text(F28B, x, y + 18, lines[i]);
       y += 6; text(F22, x, y + 14, fit(F22, bk.author, w)); y += 28 + 16;
-      if (y + 28 <= H() - 8) { int pw = text(F22S, x + w, y + 14, b, RIGHT); bar(x, y + 14, w - pw - 12, bk.percent()); }
+      if (y + 28 <= H() - 8) { int pw = text(F22S, x + w - 22, y + 14, b, RIGHT); icon(IC24, x + w - 8, y + 14, IC_CHEVRON_RIGHT); bar(x, y + 14, w - pw - 12 - 22, bk.percent()); }
     }
     caption(g.size.x, g.cap1, "TEXT SIZE"); segmented(g.size, SIZES, 3, cfg.bookFont, p ? F24 : F22, p ? F24S : F22S);
     caption(g.spacing.x, g.cap2, "LINE SPACING"); segmented(g.spacing, SPACE, 3, cfg.bookSpacing, p ? F24 : F22, p ? F24S : F22S);
-    card(g.chapters); int cy = g.chapters.y + g.chapters.h / 2, rx = g.chapters.x + g.chapters.w - 18;
-    icon(IC28, g.chapters.x + 36, cy, IC_LIST); text(F28, g.chapters.x + 64, cy, "Chapters");
-    icon(IC28, rx - 14, cy, IC_CHEVRON_RIGHT); text(F22, rx - 28 - 14, cy, fit(F22, chapterLabel(bk.ch), g.chapters.w - 64 - 130 - 80), RIGHT);
+    card(g.chapters); int cy = g.chapters.y + g.chapters.h / 2;   // two cards, icon and label centred together
+    auto half = [&](const Rect &r, const char *ic, const char *label) { int tw = width(F24, label), x = r.x + (r.w - 28 - 12 - tw) / 2; icon(IC28, x + 14, cy, ic); text(F24, x + 40, cy, label); };
+    half(g.chapters, IC_LIST, "Chapters"); card(g.marks); half(g.marks, IC_BOOKMARK, "Bookmarks");
     button(g.go, "Continue reading", true, F28B);
   }
   bool onEvent(const Event &e) override {
@@ -118,6 +189,8 @@ struct Menu : Screen {
     if ((s = segmentAt(g.size, 3, e.x, e.y)) >= 0) cfg.bookFont = s;
     else if ((s = segmentAt(g.spacing, 3, e.x, e.y)) >= 0) cfg.bookSpacing = s;
     else if (inside(g.chapters, e.x, e.y)) { push(&chaptersScreen); return true; }
+    else if (inside(g.marks, e.x, e.y)) { push(&bookmarksScreen); return true; }
+    else if (inside(g.progress, e.x, e.y)) { push(&goToScreen); return true; }
     else if (inside(g.go, e.x, e.y) || inside(g.cover, e.x, e.y)) { pop(); return true; }
     else return true;
     book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page));   // the place and percent stay true to the new layout

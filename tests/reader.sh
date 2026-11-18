@@ -1,7 +1,7 @@
 #!/bin/sh
 # The reader, checked in the simulator with the sample book. Usage: sh tests/reader.sh build/sim
 # Coordinates are pixels, landscape: the Books tile is at 530,150; the first Library card at 200,200.
-# Reading menu: Large text 720,188; Chapters 580,360; Continue reading 580,430.
+# Reading menu: Large text 720,188; Chapters 480,360; Bookmarks 680,360; the progress line (Go to) 200,420; Continue reading 580,430.
 # Page: right third 700,240; left third 100,240; middle 400,240. Home's continue card is at 200,400.
 SIM=${1:-build/sim}
 set -e
@@ -39,8 +39,8 @@ is "$(field "$($SIM $OPEN $N book)" ch)" 2 "reading to the end lands in the last
 $SIM $OPEN $N key:next expect:none
 
 # the chapter list (third row of its first column) opens that chapter on the page
-is "$(field "$($SIM $OPEN tap:400,240 tap:580,360 tap:200,270 book)" ch)" 2 "chapter list opens chapter 3"
-is "$(field "$($SIM $OPEN tap:400,240 tap:580,360 tap:200,270 key:prev book)" ch)" 1 "prev from a chapter's first page"
+is "$(field "$($SIM $OPEN tap:400,240 tap:480,360 tap:200,270 book)" ch)" 2 "chapter list opens chapter 3"
+is "$(field "$($SIM $OPEN tap:400,240 tap:480,360 tap:200,270 key:prev book)" ch)" 1 "prev from a chapter's first page"
 
 # changing the text size or turning the device keeps the place: the same text is still on the page
 B=$(field "$($SIM $OPEN key:next key:next book)" off)
@@ -62,6 +62,20 @@ is "$(field "$($SIM -root "$T/flash" -keep $OPEN book)" size)" 2 "saved text siz
 # a card adds its books to the same list; an empty device says so and ignores taps
 is "$(field "$($SIM -root "$T/flash" -card "$T/card" $OPEN book)" lib)" 2 "card books are listed"
 is "$($SIM -root "$T/empty" tap:530,150 tap:200,200 expect:none book)" "closed lib=0" "empty library"
+
+# bookmarks: hold on a page to add one (a small update for the ribbon), hold again to take it away
+mkdir -p "$T/bm/books"; cp sim-data/flash/books/welcome.txt "$T/bm/books/"; BM="-root $T/bm -keep"
+$SIM $BM $OPEN long:400,240 expect:fast >/dev/null
+grep -q '^m[0-9a-f]* 0 ' "$T/bm/perch.cfg" || { echo "reader test: a held page is bookmarked"; exit 1; }
+# the Bookmarks list jumps to one and closes onto the page; the bin removes it
+P1=$($SIM $BM $OPEN book)
+is "$($SIM $BM $OPEN key:next key:next tap:400,240 tap:680,360 tap:200,160 book)" "$P1" "a bookmark opens its page"
+$SIM $BM $OPEN tap:400,240 tap:680,360 tap:756,160 >/dev/null
+! grep -q '^m' "$T/bm/perch.cfg" || { echo "reader test: the bin removes a bookmark"; exit 1; }
+$SIM $BM $OPEN long:400,240 long:400,240 >/dev/null; ! grep -q '^m' "$T/bm/perch.cfg" || { echo "reader test: holding again removes it"; exit 1; }
+# Go to: +10 five times from the start, then Go, lands within the page holding 50%
+G=$(field "$($SIM $OPEN tap:400,240 tap:200,420 tap:560,328 tap:560,328 tap:560,328 tap:560,328 tap:560,328 tap:400,416 book)" pct)
+[ "$G" -ge 30 ] && [ "$G" -le 50 ] || { echo "reader test: go to 50% landed at $G%"; exit 1; }
 
 # cloud sync (-cloud: a folder stands in for the Worker). Leaving the page pushes its place with the time it was read
 mkdir -p "$T/sync/books" "$T/cloud"; cp sim-data/flash/books/welcome.txt "$T/sync/books/"

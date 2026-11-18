@@ -211,6 +211,7 @@ inline void openChapter(const Canvas &cv, int ch, const char *at = nullptr) {
   bk.ch = ch < 0 ? 0 : ch >= (int)bk.chapters.size() ? (int)bk.chapters.size() - 1 : ch;
   paginate(cv, cfg.bookFont, cfg.bookSpacing, at);
 }
+inline void loadMarks();
 inline bool open(const Canvas &cv, const std::string &path) {
   FILE *f = fopen(path.c_str(), "rb"); if (!f) return false;
   fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
@@ -234,7 +235,7 @@ inline bool open(const Canvas &cv, const std::string &path) {
     const Chapter &c = bk.chapters[pl.ch]; long long len = c.end - c.text;
     openChapter(cv, pl.ch, c.text + (pl.len > 0 ? std::min(len, pl.rel * len / pl.len) : 0));
   } else openChapter(cv, 0);
-  savePlace(); return true;
+  loadMarks(); savePlace(); return true;
 }
 // ---- cloud sync (sys/sync.h) ----
 inline uint32_t epoch() { uint32_t e = 0; hal::Clock *c = hal::board().clock; return c && c->now(e) ? e : 0; }
@@ -255,6 +256,69 @@ inline std::string syncApply(const Canvas &cv) {
   bool same = g.ch == bk.ch && std::abs((int)(at - bk.pageStart(bk.page))) < 200;   // the same page, give or take
   bk.posT = g.t; bk.moved = false; if (!same) openChapter(cv, g.ch, at);
   savePlace(); return same ? "" : g.dev.empty() ? "another device" : g.dev;
+}
+// ---- bookmarks: places in the text like the saved place (chapter, bytes into it, its length), kept per book as
+// "ch rel len pct,ch rel len pct,..." under "m<hash>", in reading order ----
+struct Mark { int ch = 0, rel = 0, len = 0, pct = 0; };
+std::vector<Mark> marks;   // the open book's
+constexpr int MAX_MARKS = 32;
+inline std::string marksKey() { return "m" + keyFor(bk.path).substr(1); }
+inline void loadMarks() {
+  marks.clear(); std::string v = store::get(marksKey()); const char *q = v.c_str(); Mark m;
+  while (*q && (int)marks.size() < MAX_MARKS) {
+    if (sscanf(q, "%d %d %d %d", &m.ch, &m.rel, &m.len, &m.pct) == 4 && m.ch >= 0 && m.ch < (int)bk.chapters.size()) marks.push_back(m);
+    const char *c = strchr(q, ','); if (!c) break; q = c + 1;
+  }
+}
+inline void saveMarks() {
+  std::string v; char b[48];
+  for (auto &m : marks) { snprintf(b, sizeof b, "%s%d %d %d %d", v.empty() ? "" : ",", m.ch, m.rel, m.len, m.pct); v += b; }
+  store::set(marksKey(), v); store::save();
+}
+inline const char *markAt(const Mark &m) {   // where a mark points in this copy of the book
+  const Chapter &c = bk.chapters[m.ch]; long long now = c.end - c.text;
+  return c.text + (m.len > 0 ? std::min(now, (long long)m.rel * now / m.len) : 0);
+}
+// the mark on the page being read, or -1
+inline int markHere() {
+  const char *a = bk.pageStart(bk.page), *b = bk.page + 1 < bk.npages() ? bk.pageStart(bk.page + 1) : bk.chapters[bk.ch].end;
+  for (int i = 0; i < (int)marks.size(); i++) if (marks[i].ch == bk.ch) { const char *p = markAt(marks[i]); if (p >= a && p < b) return i; }
+  return -1;
+}
+// add a mark for this page, or take it away; false when the list is full
+inline bool toggleMark() {
+  int i = markHere(); if (i >= 0) { marks.erase(marks.begin() + i); saveMarks(); return true; }
+  if ((int)marks.size() >= MAX_MARKS) return false;
+  const Chapter &c = bk.chapters[bk.ch]; Mark m{bk.ch, (int)(bk.pageStart(bk.page) - c.text), (int)(c.end - c.text), bk.percent()};
+  auto at = std::find_if(marks.begin(), marks.end(), [&](const Mark &o) { return o.ch > m.ch || (o.ch == m.ch && markAt(o) > c.text + m.rel); });
+  marks.insert(at, m); saveMarks(); return true;
+}
+// the first words at a mark, for the list: markers and soft hyphens dropped
+inline std::string markText(const Mark &m, size_t max = 80) {
+  std::string o; const char *p = markAt(m), *e = bk.chapters[m.ch].end;
+  while (p < e && o.size() < max) {
+    unsigned char c = *p++;
+    if (c == '\n') { if (!o.empty() && o.back() != ' ') o += ' '; continue; }
+    if (c < 0x20) continue;
+    if (c == 0xC2 && p < e && (unsigned char)*p == 0xAD) { p++; continue; }   // soft hyphen
+    o += (char)c;
+  }
+  while (!o.empty() && o[0] == ' ') o.erase(0, 1);
+  return o;
+}
+inline void goTo(const Canvas &cv, int ch, const char *at) { openChapter(cv, ch, at); touched(); savePlace(); }
+inline void goMark(const Canvas &cv, int i) { if (i >= 0 && i < (int)marks.size()) goTo(cv, marks[i].ch, markAt(marks[i])); }
+// the page holding pct percent of the book's bytes, as the percent shown counts them
+inline void goPercent(const Canvas &cv, int pct) {
+  const char *t = bk.data.data() + (long long)bk.data.size() * (pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100;
+  int ch = 0; while (ch + 1 < (int)bk.chapters.size() && bk.chapters[ch + 1].text <= t) ch++;
+  const Chapter &c = bk.chapters[ch]; goTo(cv, ch, t < c.text ? c.text : t >= c.end ? c.end - 1 : t);
+}
+// the chapter that holds pct percent, for the Go to screen
+inline int chapterAtPercent(int pct) {
+  const char *t = bk.data.data() + (long long)bk.data.size() * pct / 100; int ch = 0;
+  while (ch + 1 < (int)bk.chapters.size() && bk.chapters[ch + 1].text <= t) ch++;
+  return ch;
 }
 // one page forward or back, across chapter ends; false at either end of the book
 inline bool turn(const Canvas &cv, int d) {
