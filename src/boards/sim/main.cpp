@@ -16,6 +16,8 @@
 //   -root <dir>   the internal volume (default sim-data/flash); books are read from <dir>/books
 //   -card <dir>   a microSD card is inserted, with this content
 //   -keep         settings and reading places are saved to <root>/perch.cfg and loaded from it
+//   -cloud <dir>  cloud sync is on, with <dir> standing in for the Worker: one <book file name>.json per book holding
+//                 the newest position, newer wins as in the LCD Perch's cloud/
 //   -serve <png>  after the arguments, read one command per line from standard input; after each, save the glass
 //                 to <png> and print "ok <refresh> <width> <height> <rotation>" or "err <why>". tools/simview.py drives this.
 // Touches and keys go through the real gesture recogniser, and partial refreshes update only their area.
@@ -95,12 +97,27 @@ struct SimStorage : hal::Storage {
   uint64_t used = 0, total = 0;
   bool usage(uint64_t &u, uint64_t &t) override { u = used; t = total; return true; }
 };
+struct SimClock : hal::Clock {   // 2026-11-17, moving with the simulated milliseconds
+  bool now(uint32_t &e) override; void set(uint32_t) override {}
+};
+static SimClock simClock;
 static SimPanel panel;
 static SimStorage flash, card;
-static hal::Board simBoard = {"reTerminal Sticky", 20, &panel, nullptr, nullptr, nullptr, nullptr, nullptr, &flash, nullptr, nullptr, nullptr, nullptr};
+static hal::Board simBoard = {"reTerminal Sticky", 20, &panel, nullptr, nullptr, nullptr, &simClock, nullptr, &flash, nullptr, nullptr, nullptr, nullptr};
 static uint32_t fakeMs = 0;
 hal::Board &hal::board() { return simBoard; }
 uint32_t hal::ms() { return fakeMs; }
+bool SimClock::now(uint32_t &e) { e = 1795400000u + fakeMs / 1000; return true; }
+// the stand-in Worker: PUT keeps a position only if it is newer, GET returns it or {}
+static std::string cloudDir;
+static int simHttp(const char *method, const std::string &url, const std::string &, const std::string &body, std::string &out) {
+  std::string f = cloudDir + "/" + url.substr(url.find_last_of('/') + 1) + ".json", cur;
+  if (FILE *in = fopen(f.c_str(), "r")) { char b[512]; size_t n = fread(b, 1, sizeof b, in); cur.assign(b, n); fclose(in); }
+  if (!strcmp(method, "GET")) { out = cur.empty() ? "{}" : cur; return 200; }
+  long tc = 0, tn = 0; cloud::num(cur, "t", tc); cloud::num(body, "t", tn);
+  if (cur.empty() || tn > tc) { FILE *o = fopen(f.c_str(), "w"); if (!o) return 500; fputs(body.c_str(), o); fclose(o); }
+  out = "{}"; return 200;
+}
 static uint32_t seed = 0x5EED1234;   // fixed, so pairing codes repeat from run to run
 uint32_t hal::entropy() { seed = seed * 1664525u + 1013904223u; return seed ^ (seed >> 15); }
 
@@ -167,6 +184,7 @@ static void run(const char *c, const char *prev) {
   else if (is("open") && !strcmp(v, "settings")) ui::push(&settingsScreen);
   else if (is("open") && !strcmp(v, "books")) ui::push(&reader::libraryScreen);
   else fail("unknown command", c);
+  cloud::service(); if (cloud::pullDone) ui::dispatch({ui::Ev::Tick, 0, 0, 0});   // the network service, after each command
   ui::flush();
 }
 
@@ -176,11 +194,12 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[first], "-keep")) keep = true;
     else if (!strcmp(argv[first], "-serve") && first + 1 < argc) serve = argv[++first];
     else if (!strcmp(argv[first], "-root") && first + 1 < argc) flash.dir = argv[++first];
+    else if (!strcmp(argv[first], "-cloud") && first + 1 < argc) cloudDir = argv[++first];
     else if (!strcmp(argv[first], "-card") && first + 1 < argc) { card.dir = argv[++first]; simBoard.card = &card; }
     else { fprintf(stderr, "sim: unknown option %s\n", argv[first]); return 2; }
   }
   fakeState(); panel.begin();
-  if (keep) { store::begin(flash.dir); store::loadSettings(); pairing::load(); book::loadLast(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
+  if (keep) { store::begin(flash.dir); store::loadSettings(); pairing::load(); cloud::load(); book::loadLast(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
   radiosChanged = [] { st.wifi = cfg.wifiOn; if (st.wifi) strcpy(st.ssid, "Home"); };
   home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen;
@@ -192,6 +211,7 @@ int main(int argc, char **argv) {
   network::connect = [](const std::string &ssid, const std::string &) { st.wifi = true; snprintf(st.ssid, sizeof st.ssid, "%s", ssid.c_str()); };
   network::forget = [] { st.wifi = false; st.ssid[0] = 0; };
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
+  if (!cloudDir.empty()) { cloud::http = simHttp; cloud::configure("https://sim.cloud", "simulated-home-key-0123456789"); }
   ui::push(&homeScreen); ui::flush();
   try { for (int i = first; i < argc; i++) run(argv[i], i > first ? argv[i - 1] : ""); }
   catch (const std::exception &e) { fprintf(stderr, "sim: %s\n", e.what()); return 1; }

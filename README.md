@@ -38,13 +38,16 @@ Nothing here has run on a device yet. What exists:
 - settings and reading places saved to a file on the internal volume
 - book covers from the portal's sidecar files (`name.cov`: `PC`, width, height, RGB565, 160x240), dithered to ink;
   books without one show their initials
+- cloud sync of reading positions through the LCD Perch's Cloudflare Worker (its `cloud/` folder): the place is pushed
+  when you leave a book and pulled when one opens, the most recently read wins, and the footer says "Synced from …"
+  until the next page turn. Every device holds the same home key; the portal's Cloud sync dialog will set it
 - pairing for the portal, the same scheme as Perch on the LCD board: Settings > Portal shows a 6-digit code that
   changes every minute, a browser that sends it gets a token (kept 30 days on request), Unpair all revokes them
 
 The screens are ahead of the services behind them. In the simulator the weather, the Wi-Fi scan, the Spotify track
 and the battery figures are fixed sample values; connecting, forgetting a network and the Spotify controls change
-only what is shown. Album art is a placeholder on grey. Pairing works in code but nothing calls it yet: the web
-server comes with Wi-Fi.
+only what is shown. Album art is a placeholder on grey. Pairing and cloud sync work in code, but the web server and
+the HTTPS transport come with Wi-Fi; in the simulator `-cloud <dir>` stands in for the Worker.
 
 Still to come, in order: Sticky bring-up (panel driver, touch, buttons), power and auto-rotation from the IMU, then
 the services: Wi-Fi, time, weather, Spotify and the web portal for uploading books (the same API as the LCD

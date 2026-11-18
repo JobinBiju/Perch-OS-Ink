@@ -11,6 +11,7 @@
 #include <dirent.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -18,6 +19,7 @@
 #include "../gfx/fonts_data.h"
 #include "../hal/hal.h"
 #include "../sys/store.h"
+#include "../sys/sync.h"
 
 namespace book {
 
@@ -31,9 +33,9 @@ inline const Font &face(int size, int style = 0) {
 struct Entry { std::string path, title, author; int pct = 0, stamp = 0; };   // stamp: open order, 0 = never opened
 std::vector<Entry> lib;
 
-// place of a book in the store: "chapter rel len stamp pct". rel is the offset inside the chapter and len the chapter's
+// place of a book in the store: "chapter rel len stamp pct t". rel is the offset inside the chapter and len the chapter's
 // length when saved, so a re-converted book reopens at the same place by scaling.
-struct Place { int ch = 0, rel = 0, len = 0, stamp = 0, pct = 0; };
+struct Place { int ch = 0, rel = 0, len = 0, stamp = 0, pct = 0; uint32_t t = 0; };   // t: when it was read, epoch seconds (cloud sync)
 inline std::string keyFor(const std::string &path) {
   size_t sl = path.find_last_of('/'); std::string name = sl == std::string::npos ? path : path.substr(sl + 1);
   uint32_t h = 2166136261u; for (char c : name) { h ^= (uint8_t)c; h *= 16777619u; }
@@ -41,7 +43,7 @@ inline std::string keyFor(const std::string &path) {
 }
 inline bool loadPlace(const std::string &path, Place &p) {
   std::string v = store::get(keyFor(path)); if (v.empty()) return false;
-  return sscanf(v.c_str(), "%d %d %d %d %d", &p.ch, &p.rel, &p.len, &p.stamp, &p.pct) >= 3;
+  unsigned long t = 0; int n = sscanf(v.c_str(), "%d %d %d %d %d %lu", &p.ch, &p.rel, &p.len, &p.stamp, &p.pct, &t); p.t = t; return n >= 3;
 }
 inline void scanVolume(hal::Storage *vol) {
   if (!vol || !vol->mount()) return;
@@ -69,7 +71,7 @@ struct Line { const char *s, *e; bool hyph, last, first; uint8_t style; };   // 
 
 struct Book {
   std::string path, title, author; std::vector<char> data; std::vector<Chapter> chapters;
-  int ch = 0, page = 0, stamp = 0;
+  int ch = 0, page = 0, stamp = 0; uint32_t posT = 0;   // posT: when this place was read, for cloud sync
   std::vector<Line> lines; std::vector<int> pages;   // the chapter's lines; index of each page's first line
   // geometry of the current layout, px: `cols` columns of `perCol` lines; the chapter's first column starts lower
   int size = -1, spacing = -1, laidW = 0, laidH = 0;
@@ -193,8 +195,8 @@ inline void paginate(const Canvas &cv, int size, int spacing, const char *at = n
 // ---- open, save ----
 inline void savePlace() {
   if (!bk.isOpen()) return;
-  const Chapter &c = bk.chapters[bk.ch]; char v[64];
-  snprintf(v, sizeof v, "%d %d %d %d %d", bk.ch, (int)(bk.pageStart(bk.page) - c.text), (int)(c.end - c.text), bk.stamp, bk.percent());
+  const Chapter &c = bk.chapters[bk.ch]; char v[80];
+  snprintf(v, sizeof v, "%d %d %d %d %d %lu", bk.ch, (int)(bk.pageStart(bk.page) - c.text), (int)(c.end - c.text), bk.stamp, bk.percent(), (unsigned long)bk.posT);
   store::set(keyFor(bk.path), v); store::set("lastbook", bk.path); store::set("lasttitle", bk.title);
   std::string t; int num = chapterNum(c, t); last = {true, bk.title, bk.path, num ? num : bk.ch + 1, bk.percent()};
   store::setInt("lastch", last.chapter); store::save();
@@ -226,13 +228,32 @@ inline bool open(const Canvas &cv, const std::string &path) {
     bk.chapters.push_back({p + 1, (int)(nl - p - 1), nl + 1, q ? q : e}); p = q ? q : e;
   }
   if (bk.chapters.empty()) { bk = Book(); return false; }
-  Place pl; bool had = loadPlace(path, pl);
+  Place pl; bool had = loadPlace(path, pl); bk.posT = had ? pl.t : 0;
   bk.stamp = store::getInt("bookseq", 0) + 1; store::setInt("bookseq", bk.stamp);
   if (had && pl.ch < (int)bk.chapters.size()) {
     const Chapter &c = bk.chapters[pl.ch]; long long len = c.end - c.text;
     openChapter(cv, pl.ch, c.text + (pl.len > 0 ? std::min(len, pl.rel * len / pl.len) : 0));
   } else openChapter(cv, 0);
   savePlace(); return true;
+}
+// ---- cloud sync (sys/sync.h) ----
+inline uint32_t epoch() { uint32_t e = 0; hal::Clock *c = hal::board().clock; return c && c->now(e) ? e : 0; }
+inline void touched() { if (uint32_t e = epoch()) bk.posT = e; }   // the reader moved: this place is now the newest
+inline void syncPush() {
+  if (!bk.isOpen()) return; const Chapter &c = bk.chapters[bk.ch];
+  cloud::push(bk.path, {bk.ch, (int)(bk.pageStart(bk.page) - c.text), (int)(c.end - c.text), bk.percent(), bk.posT, store::get("name", hal::board().name)});
+}
+inline void syncPull() { if (bk.isOpen()) cloud::pull(bk.path); }
+// a pulled position newer than ours moves the reader; returns the device it came from, or "" when nothing moved
+inline std::string syncApply(const Canvas &cv) {
+  if (!cloud::pullDone || !bk.isOpen() || cloud::pullFile != cloud::nameOf(bk.path)) return "";
+  cloud::pullDone = false; const cloud::Pos &g = cloud::got;
+  if (!cloud::gotOk || g.ch < 0 || g.ch >= (int)bk.chapters.size() || g.t <= bk.posT + 2) return "";
+  const Chapter &c = bk.chapters[g.ch]; long long now = c.end - c.text;
+  const char *at = c.text + (g.len > 0 ? std::min(now, (long long)g.rel * now / g.len) : 0);
+  bool same = g.ch == bk.ch && std::abs((int)(at - bk.pageStart(bk.page))) < 200;   // the same page, give or take
+  bk.posT = g.t; if (!same) openChapter(cv, g.ch, at);
+  savePlace(); return same ? "" : g.dev.empty() ? "another device" : g.dev;
 }
 // one page forward or back, across chapter ends; false at either end of the book
 inline bool turn(const Canvas &cv, int d) {

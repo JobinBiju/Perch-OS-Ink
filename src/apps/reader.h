@@ -27,24 +27,28 @@ struct Page : Screen {
     // footer: progress through the book as a hairline, page in chapter on the left, book percent on the right
     int y = H() - 52, w = W() - 64, pct = bk.percent(); char b[24];
     fill(32, y, w, 2, LIGHT); fill(32, y, w * pct / 100 < 2 ? 2 : w * pct / 100, 2, BLACK);
-    snprintf(b, sizeof b, "%d / %d", bk.page + 1, bk.npages()); text(F20M, 32, y + 24, b);
+    if (!note.empty()) text(F20M, 32, y + 24, fit(F20M, note, w - 96));   // "Synced from ...", until the next page turn
+    else { snprintf(b, sizeof b, "%d / %d", bk.page + 1, bk.npages()); text(F20M, 32, y + 24, b); }
     snprintf(b, sizeof b, "%d%%", pct); text(F20M, W() - 32, y + 24, b, RIGHT);
   }
-  void turn(int d) { int ch = bk.ch; if (!book::turn(cv, d)) return; if (bk.ch != ch || ++turns % 10 == 0) book::savePlace(); invalidate(); }
+  void enter() override { note.clear(); book::syncPull(); }   // has another device read further?
+  void leave() { book::savePlace(); book::syncPush(); }
+  void turn(int d) { int ch = bk.ch; if (!book::turn(cv, d)) return; note.clear(); book::touched(); if (bk.ch != ch || ++turns % 10 == 0) book::savePlace(); invalidate(); }
   bool onEvent(const Event &e) override {
     if (e.type == Ev::Key && e.arg == hal::ACT_NEXT) { turn(1); return true; }
     if (e.type == Ev::Key && e.arg == hal::ACT_PREV) { turn(-1); return true; }
     if (e.type == Ev::Swipe && (e.arg == DIR_LEFT || e.arg == DIR_RIGHT)) { turn(e.arg == DIR_LEFT ? 1 : -1); return true; }
     if (e.type == Ev::Tap) {
-      if (e.y < 56 && e.x < W() / 2) { book::savePlace(); pop(); }
+      if (e.y < 56 && e.x < W() / 2) { leave(); pop(); }
       else if (e.x < W() / 3) turn(-1); else if (e.x >= W() - W() / 3) turn(1); else { book::savePlace(); push(menu()); }   // the middle: the Reading menu, over the page
       return true;
     }
-    if (e.type == Ev::Key && e.arg == hal::ACT_SELECT) book::savePlace();   // leaving: the system's "back" follows
+    if (e.type == Ev::Key && e.arg == hal::ACT_SELECT) leave();   // leaving: the system's "back" follows
+    if (e.type == Ev::Tick) { std::string from = book::syncApply(cv); if (!from.empty()) { note = "Synced from " + from; invalidate(); } }
     return false;
   }
 private:
-  int turns = 0;
+  int turns = 0; std::string note;
 } pageScreen;
 
 // ---- chapter list: 64 px rows, ten to a portrait page, two columns of five in landscape ----
@@ -74,7 +78,7 @@ struct Chapters : Paged {
     if (cols() == 2) fill(W() / 2, CONTENT_Y + 16, 1, perCol() * CROW - 32);
     drawPaging();
   }
-  void activate(int i) override { book::openChapter(cv, i); book::savePlace(); pop(); pop(); }   // chapters and the menu close onto the page
+  void activate(int i) override { book::openChapter(cv, i); book::touched(); book::savePlace(); pop(); pop(); }   // chapters and the menu close onto the page
 } chaptersScreen;
 
 // ---- Reading menu: the book, text size, line spacing, chapters, continue ----

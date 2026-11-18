@@ -63,4 +63,15 @@ is "$(field "$($SIM -root "$T/flash" -keep $OPEN book)" size)" 2 "saved text siz
 is "$(field "$($SIM -root "$T/flash" -card "$T/card" $OPEN book)" lib)" 2 "card books are listed"
 is "$($SIM -root "$T/empty" tap:530,150 tap:200,200 expect:none book)" "closed lib=0" "empty library"
 
+# cloud sync (-cloud: a folder stands in for the Worker). Leaving the page pushes its place with the time it was read
+mkdir -p "$T/sync/books" "$T/cloud"; cp sim-data/flash/books/welcome.txt "$T/sync/books/"
+CL="-root $T/sync -keep -cloud $T/cloud"
+$SIM $CL $OPEN key:next tap:60,28 >/dev/null
+grep -q '"ch":0' "$T/cloud/welcome.txt.json" || { echo "reader test: leaving the page pushes the place"; exit 1; }
+# a newer place from another device moves the reader when the book opens; an older one does not
+printf '{"ch":2,"rel":0,"len":100,"pct":50,"t":4000000000,"dev":"Perch LCD"}' > "$T/cloud/welcome.txt.json"
+is "$(field "$($SIM $CL $OPEN book)" ch)" 2 "a newer cloud place is taken"
+printf '{"ch":0,"rel":0,"len":100,"pct":0,"t":1600000000,"dev":"Old"}' > "$T/cloud/welcome.txt.json"
+is "$(field "$($SIM $CL $OPEN book)" ch)" 2 "an older cloud place is ignored"
+
 echo "reader tests passed"

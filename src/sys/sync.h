@@ -1,0 +1,84 @@
+#pragma once
+// Cloud sync of reading positions, the same service and format as Perch on the LCD board (its cloud/ folder: a
+// Cloudflare Worker over KV). Every device of one owner holds the same "home key"; positions are stored under a hash of
+// it, so there are no accounts.
+//   PUT <url>/v1/pos/<book file name>   {ch, rel, len, pct, t, dev}   kept if newer than what is stored
+//   GET <url>/v1/pos/<book file name>   the newest position, or {}
+// rel/len are the bytes into the chapter and the chapter's length, so copies converted differently still land on the
+// same paragraph; t is when the position was read (epoch seconds) and the newest wins.
+// The reader asks for a push when it is left or the device sleeps, and a pull when a book is opened. Requests wait in
+// `want` until the board's network service calls service(), which uses the board's `http` transport; the portal's
+// POST /api/sync calls configure().
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <functional>
+#include <string>
+#include "store.h"
+
+namespace cloud {
+
+struct Pos { int ch = -1, rel = 0, len = 0, pct = 0; uint32_t t = 0; std::string dev; };
+
+std::string url, key;   // the Worker's address and the home key
+// set by the board: one HTTPS request with "Authorization: Bearer <key>"; returns the status, or < 0 on no connection
+std::function<int(const char *method, const std::string &url, const std::string &key, const std::string &body, std::string &out)> http;
+
+std::string pushFile, pullFile, lastPushed, err; Pos pushPos, got;
+bool pushWant = false, pullWant = false, pullDone = false, gotOk = false;
+
+inline bool on() { return url.compare(0, 8, "https://") == 0 && key.size() >= 24 && key.size() <= 128; }
+inline void load() { url = store::get("surl"); key = store::get("skey"); }
+// what the portal's POST /api/sync does: an empty address turns sync off. false (and nothing changes) on a bad pair.
+inline bool configure(std::string u, std::string k) {
+  while (!u.empty() && u.back() == '/') u.pop_back();
+  if (!u.empty() && (u.compare(0, 8, "https://") != 0 || k.size() < 24 || k.size() > 128)) return false;
+  url = u; key = u.empty() ? "" : k; store::set("surl", url); store::set("skey", key); store::save();
+  lastPushed.clear(); err.clear(); return true;
+}
+// the book's name on every device: the file name without its folder
+inline std::string nameOf(const std::string &path) { size_t s = path.find_last_of('/'); return s == std::string::npos ? path : path.substr(s + 1); }
+
+inline void push(const std::string &path, const Pos &p) {
+  if (!on() || p.ch < 0 || !p.t) return;
+  char k[48]; snprintf(k, sizeof k, " %d %d %lu", p.ch, p.rel, (unsigned long)p.t);
+  std::string tag = path + k; if (tag == lastPushed) return;   // already sent
+  pushFile = nameOf(path); pushPos = p; lastPushed = tag; pushWant = true;
+}
+inline void pull(const std::string &path) { if (!on()) return; pullFile = nameOf(path); pullDone = false; pullWant = true; }
+
+// a small reader for the flat JSON object the Worker returns
+inline bool num(const std::string &j, const char *name, long &v) {
+  std::string n = std::string("\"") + name + "\""; size_t i = j.find(n); if (i == std::string::npos) return false;
+  i = j.find(':', i + n.size()); if (i == std::string::npos) return false;
+  char *e; const char *s = j.c_str() + i + 1; v = strtol(s, &e, 10); return e != s;
+}
+inline std::string str(const std::string &j, const char *name) {
+  std::string n = std::string("\"") + name + "\""; size_t i = j.find(n); if (i == std::string::npos) return "";
+  i = j.find('"', j.find(':', i + n.size())); if (i == std::string::npos) return "";
+  std::string o; for (size_t k = i + 1; k < j.size() && j[k] != '"'; k++) { if (j[k] == '\\' && k + 1 < j.size()) k++; o += j[k]; }
+  return o;
+}
+inline std::string jsonStr(const std::string &s) {
+  std::string o = "\""; for (char c : s) { if (c == '"' || c == '\\') o += '\\'; if ((uint8_t)c >= 0x20) o += c; } return o + "\"";
+}
+
+// run what is waiting; the board calls this from its network service while it is connected
+inline void service() {
+  if (!http || !on()) return;
+  if (pushWant) {
+    pushWant = false; const Pos &p = pushPos; std::string out; char b[96];
+    snprintf(b, sizeof b, "{\"ch\":%d,\"rel\":%d,\"len\":%d,\"pct\":%d,\"t\":%lu,\"dev\":", p.ch, p.rel, p.len, p.pct, (unsigned long)p.t);
+    int code = http("PUT", url + "/v1/pos/" + pushFile, key, b + jsonStr(p.dev) + "}", out);
+    if (code == 200) err.clear(); else { err = "push " + std::to_string(code); lastPushed.clear(); }   // try again at the next chance
+  }
+  if (pullWant) {
+    pullWant = false; std::string out; int code = http("GET", url + "/v1/pos/" + pullFile, key, "", out);
+    long ch = -1, rel = 0, len = 0, pct = 0, t = 0;
+    gotOk = code == 200 && num(out, "t", t) && t > 0 && num(out, "ch", ch);
+    if (gotOk) { num(out, "rel", rel); num(out, "len", len); num(out, "pct", pct); got = {(int)ch, (int)rel, (int)len, (int)pct, (uint32_t)t, str(out, "dev")}; }
+    err = code == 200 ? "" : "pull " + std::to_string(code); pullDone = true;
+  }
+}
+
+}  // namespace cloud
