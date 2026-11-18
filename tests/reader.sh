@@ -68,10 +68,16 @@ mkdir -p "$T/sync/books" "$T/cloud"; cp sim-data/flash/books/welcome.txt "$T/syn
 CL="-root $T/sync -keep -cloud $T/cloud"
 $SIM $CL $OPEN key:next tap:60,28 >/dev/null
 grep -q '"ch":0' "$T/cloud/welcome.txt.json" || { echo "reader test: leaving the page pushes the place"; exit 1; }
+# opening and leaving without a turn pushes nothing
+rm "$T/cloud/welcome.txt.json"; $SIM $CL $OPEN tap:60,28 >/dev/null
+[ ! -e "$T/cloud/welcome.txt.json" ] || { echo "reader test: opening is not reading"; exit 1; }
 # a newer place from another device moves the reader when the book opens; an older one does not
 printf '{"ch":2,"rel":0,"len":100,"pct":50,"t":4000000000,"dev":"Perch LCD"}' > "$T/cloud/welcome.txt.json"
 is "$(field "$($SIM $CL $OPEN book)" ch)" 2 "a newer cloud place is taken"
 printf '{"ch":0,"rel":0,"len":100,"pct":0,"t":1600000000,"dev":"Old"}' > "$T/cloud/welcome.txt.json"
 is "$(field "$($SIM $CL $OPEN book)" ch)" 2 "an older cloud place is ignored"
+# a synced place opened and left untouched is not pushed back
+printf '{"ch":1,"rel":0,"len":100,"pct":20,"t":4000000001,"dev":"Perch"}' > "$T/cloud/welcome.txt.json"
+$SIM $CL $OPEN tap:60,28 >/dev/null; grep -q '"dev":"Perch"' "$T/cloud/welcome.txt.json" || { echo "reader test: synced place pushed back"; exit 1; }
 
 echo "reader tests passed"

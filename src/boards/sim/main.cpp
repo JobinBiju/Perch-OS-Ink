@@ -18,6 +18,7 @@
 //   -keep         settings and reading places are saved to <root>/perch.cfg and loaded from it
 //   -cloud <dir>  cloud sync is on, with <dir> standing in for the Worker: one <book file name>.json per book holding
 //                 the newest position, newer wins as in the LCD Perch's cloud/
+//   -sync <url> <key>   cloud sync against a real Worker, through curl (use a throwaway key of 24+ characters)
 //   -serve <png>  after the arguments, read one command per line from standard input; after each, save the glass
 //                 to <png> and print "ok <refresh> <width> <height> <rotation>" or "err <why>". tools/simview.py drives this.
 // Touches and keys go through the real gesture recogniser, and partial refreshes update only their area.
@@ -109,7 +110,15 @@ hal::Board &hal::board() { return simBoard; }
 uint32_t hal::ms() { return fakeMs; }
 bool SimClock::now(uint32_t &e) { e = 1795400000u + fakeMs / 1000; return true; }
 // the stand-in Worker: PUT keeps a position only if it is newer, GET returns it or {}
-static std::string cloudDir;
+static std::string cloudDir, syncUrl, syncKey;
+static int curlHttp(const char *method, const std::string &url, const std::string &key, const std::string &body, std::string &out) {
+  std::string cmd = std::string("curl -s -m 10 -w '\\n%{http_code}' -X ") + method + " -H 'Authorization: Bearer " + key + "'";
+  if (!body.empty()) cmd += " -H 'Content-Type: application/json' --data-raw '" + body + "'";
+  FILE *p = popen((cmd + " '" + url + "'").c_str(), "r"); if (!p) return -1;
+  std::string all; char b[512]; size_t n; while ((n = fread(b, 1, sizeof b, p)) > 0) all.append(b, n); pclose(p);
+  size_t nl = all.find_last_of('\n'); if (nl == std::string::npos) return -1;
+  out = all.substr(0, nl); return atoi(all.c_str() + nl + 1);
+}
 static int simHttp(const char *method, const std::string &url, const std::string &, const std::string &body, std::string &out) {
   std::string f = cloudDir + "/" + url.substr(url.find_last_of('/') + 1) + ".json", cur;
   if (FILE *in = fopen(f.c_str(), "r")) { char b[512]; size_t n = fread(b, 1, sizeof b, in); cur.assign(b, n); fclose(in); }
@@ -194,6 +203,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[first], "-keep")) keep = true;
     else if (!strcmp(argv[first], "-serve") && first + 1 < argc) serve = argv[++first];
     else if (!strcmp(argv[first], "-root") && first + 1 < argc) flash.dir = argv[++first];
+    else if (!strcmp(argv[first], "-sync") && first + 2 < argc) { syncUrl = argv[++first]; syncKey = argv[++first]; }
     else if (!strcmp(argv[first], "-cloud") && first + 1 < argc) cloudDir = argv[++first];
     else if (!strcmp(argv[first], "-card") && first + 1 < argc) { card.dir = argv[++first]; simBoard.card = &card; }
     else { fprintf(stderr, "sim: unknown option %s\n", argv[first]); return 2; }
@@ -211,7 +221,8 @@ int main(int argc, char **argv) {
   network::connect = [](const std::string &ssid, const std::string &) { st.wifi = true; snprintf(st.ssid, sizeof st.ssid, "%s", ssid.c_str()); };
   network::forget = [] { st.wifi = false; st.ssid[0] = 0; };
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
-  if (!cloudDir.empty()) { cloud::http = simHttp; cloud::configure("https://sim.cloud", "simulated-home-key-0123456789"); }
+  if (!syncUrl.empty()) { cloud::http = curlHttp; if (!cloud::configure(syncUrl, syncKey)) { fprintf(stderr, "sim: -sync needs an https address and a key of 24-128 characters\n"); return 2; } }
+  else if (!cloudDir.empty()) { cloud::http = simHttp; cloud::configure("https://sim.cloud", "simulated-home-key-0123456789"); }
   ui::push(&homeScreen); ui::flush();
   try { for (int i = first; i < argc; i++) run(argv[i], i > first ? argv[i - 1] : ""); }
   catch (const std::exception &e) { fprintf(stderr, "sim: %s\n", e.what()); return 1; }

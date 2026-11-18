@@ -71,7 +71,7 @@ struct Line { const char *s, *e; bool hyph, last, first; uint8_t style; };   // 
 
 struct Book {
   std::string path, title, author; std::vector<char> data; std::vector<Chapter> chapters;
-  int ch = 0, page = 0, stamp = 0; uint32_t posT = 0;   // posT: when this place was read, for cloud sync
+  int ch = 0, page = 0, stamp = 0; uint32_t posT = 0; bool moved = false;   // posT: when this place was read, for cloud sync; moved: turned since opened or last pushed
   std::vector<Line> lines; std::vector<int> pages;   // the chapter's lines; index of each page's first line
   // geometry of the current layout, px: `cols` columns of `perCol` lines; the chapter's first column starts lower
   int size = -1, spacing = -1, laidW = 0, laidH = 0;
@@ -238,21 +238,22 @@ inline bool open(const Canvas &cv, const std::string &path) {
 }
 // ---- cloud sync (sys/sync.h) ----
 inline uint32_t epoch() { uint32_t e = 0; hal::Clock *c = hal::board().clock; return c && c->now(e) ? e : 0; }
-inline void touched() { if (uint32_t e = epoch()) bk.posT = e; }   // the reader moved: this place is now the newest
+inline void touched() { if (uint32_t e = epoch()) { bk.posT = e; bk.moved = true; } }   // the reader moved: this place is now the newest
 inline void syncPush() {
-  if (!bk.isOpen()) return; const Chapter &c = bk.chapters[bk.ch];
-  cloud::push(bk.path, {bk.ch, (int)(bk.pageStart(bk.page) - c.text), (int)(c.end - c.text), bk.percent(), bk.posT, store::get("name", hal::board().name)});
+  // opening is not reading: a place nobody turned from is never pushed, or it could walk a synced place backwards
+  if (!bk.isOpen() || !bk.moved || !epoch()) return; const Chapter &c = bk.chapters[bk.ch]; bk.moved = false;
+  cloud::push(bk.path, {bk.ch, (int)(bk.pageStart(bk.page) - c.text), (int)(c.end - c.text), bk.percent(), bk.posT, store::get("name", "Perch E-Paper")});
 }
 inline void syncPull() { if (bk.isOpen()) cloud::pull(bk.path); }
 // a pulled position newer than ours moves the reader; returns the device it came from, or "" when nothing moved
 inline std::string syncApply(const Canvas &cv) {
   if (!cloud::pullDone || !bk.isOpen() || cloud::pullFile != cloud::nameOf(bk.path)) return "";
   cloud::pullDone = false; const cloud::Pos &g = cloud::got;
-  if (!cloud::gotOk || g.ch < 0 || g.ch >= (int)bk.chapters.size() || g.t <= bk.posT + 2) return "";
+  if (!cloud::gotOk || !epoch() || g.ch < 0 || g.ch >= (int)bk.chapters.size() || g.t <= bk.posT + 2) return "";
   const Chapter &c = bk.chapters[g.ch]; long long now = c.end - c.text;
   const char *at = c.text + (g.len > 0 ? std::min(now, (long long)g.rel * now / g.len) : 0);
   bool same = g.ch == bk.ch && std::abs((int)(at - bk.pageStart(bk.page))) < 200;   // the same page, give or take
-  bk.posT = g.t; if (!same) openChapter(cv, g.ch, at);
+  bk.posT = g.t; bk.moved = false; if (!same) openChapter(cv, g.ch, at);
   savePlace(); return same ? "" : g.dev.empty() ? "another device" : g.dev;
 }
 // one page forward or back, across chapter ends; false at either end of the book

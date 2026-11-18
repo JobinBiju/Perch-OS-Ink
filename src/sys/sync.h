@@ -1,12 +1,12 @@
 #pragma once
-// Cloud sync of reading positions, the same service and format as Perch on the LCD board (its cloud/ folder: a
-// Cloudflare Worker over KV). Every device of one owner holds the same "home key"; positions are stored under a hash of
+// Cloud sync of reading positions through the Cloudflare Worker shared with the LCD Perch: github.com/JobinBiju/Perch-Cloud,
+// whose README is the contract (endpoints, the position, the rules for devices). Every device of one owner holds the same "home key"; positions are stored under a hash of
 // it, so there are no accounts.
 //   PUT <url>/v1/pos/<book file name>   {ch, rel, len, pct, t, dev}   kept if newer than what is stored
 //   GET <url>/v1/pos/<book file name>   the newest position, or {}
 // rel/len are the bytes into the chapter and the chapter's length, so copies converted differently still land on the
 // same paragraph; t is when the position was read (epoch seconds) and the newest wins.
-// The reader asks for a push when it is left or the device sleeps, and a pull when a book is opened. Requests wait in
+// The reader asks for a push when it is left or the device sleeps (book::syncPush(), for the power code to call), and a pull when a book is opened. Requests wait in
 // `want` until the board's network service calls service(), which uses the board's `http` transport; the portal's
 // POST /api/sync calls configure().
 #include <stdio.h>
