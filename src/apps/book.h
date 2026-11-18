@@ -369,10 +369,11 @@ inline bool covers(const Range &r, const Piece &pc) { return pc.p == pc.q ? pc.p
 std::vector<Range> shown;   // highlights to underline, as ranges of the open chapter's text
 inline void drawLine(Canvas &cv, const Line &L, int x0, int y, const Range &sel) {
   static std::vector<Piece> ps; int by = layLine(L, x0, y, ps), n = (int)ps.size();
-  for (int i = 0; i < n; i++) {   // the selection: ink behind the words and the spaces between them
+  for (int i = 0; i < n; i++) {   // the selection: one rounded block of ink per line, behind the words and the spaces between
     if (sel.empty() || !covers(sel, ps[i])) continue;
-    int x1 = i + 1 < n && covers(sel, ps[i + 1]) ? ps[i + 1].x : ps[i].x + ps[i].w + 2;
-    cv.fillRect(ps[i].x - 2, y + 2, x1 - ps[i].x + 2, bk.lineH - 4, BLACK);
+    int j = i; while (j + 1 < n && covers(sel, ps[j + 1])) j++;
+    int x0 = ps[i].x - 6, x1 = ps[j].x + ps[j].w + 6;
+    cv.fillRoundRect(x0, y + 3, x1 - x0, bk.lineH - 6, 8, BLACK); i = j;
   }
   for (auto &h : shown) for (int i = 0; i < n; i++) {   // highlights: a 3 px rule under the words
     if (!covers(h, ps[i])) continue;
