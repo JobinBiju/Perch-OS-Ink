@@ -6,19 +6,12 @@ four-grey panel). The M5Stack PaperMono uses the same panel and is planned next.
 
 The colour-LCD original is [Perch OS](https://github.com/JobinBiju/Perch-OS).
 
-| Landscape | Portrait |
-|---|---|
-| ![Home](docs/home-landscape.png) | ![Home](docs/home-portrait.png) |
-| ![Settings](docs/settings-landscape.png) | ![Settings](docs/settings-portrait.png) |
-| ![Library](docs/library-landscape.png) | ![Library](docs/library-portrait.png) |
-| ![Reading menu](docs/reading-landscape.png) | ![Reading menu](docs/reading-portrait.png) |
-| ![A page](docs/page-landscape.png) | ![A page](docs/page-portrait.png) |
-| ![Weather](docs/weather-landscape.png) | ![Weather](docs/weather-portrait.png) |
-| ![Spotify](docs/spotify-landscape.png) | ![Spotify](docs/spotify-portrait.png) |
-| ![Wi-Fi](docs/wifi-landscape.png) | ![Battery](docs/battery-portrait.png) |
-| ![Keyboard](docs/keyboard-landscape.png) | ![Storage](docs/storage-portrait.png) |
-| ![Portal](docs/portal-portrait.png) | |
-| ![Control centre](docs/control-landscape.png) | ![Control centre](docs/control-portrait.png) |
+| | | |
+|---|---|---|
+| ![Home](docs/home-portrait.png) | ![Library](docs/library-portrait.png) | ![A page](docs/page-portrait.png) |
+| ![Reading menu](docs/reading-portrait.png) | ![Settings](docs/settings-portrait.png) | ![Control centre](docs/control-portrait.png) |
+| ![Weather](docs/weather-portrait.png) | ![Spotify](docs/spotify-portrait.png) | ![Portal](docs/portal-portrait.png) |
+| ![Battery](docs/battery-portrait.png) | ![Storage](docs/storage-portrait.png) |  |
 
 These pictures come from the desktop simulator.
 
