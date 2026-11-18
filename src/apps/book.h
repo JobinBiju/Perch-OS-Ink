@@ -213,7 +213,7 @@ inline void openChapter(const Canvas &cv, int ch, const char *at = nullptr) {
   bk.ch = ch < 0 ? 0 : ch >= (int)bk.chapters.size() ? (int)bk.chapters.size() - 1 : ch;
   paginate(cv, cfg.bookFont, cfg.bookSpacing, at);
 }
-inline void loadMarks(); inline void loadNotes();
+inline void loadMarks(); inline void loadNotes(); inline void loadTombs(); inline void notesSync();
 inline bool open(const Canvas &cv, const std::string &path) {
   FILE *f = fopen(path.c_str(), "rb"); if (!f) return false;
   fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
@@ -237,7 +237,7 @@ inline bool open(const Canvas &cv, const std::string &path) {
     const Chapter &c = bk.chapters[pl.ch]; long long len = c.end - c.text;
     openChapter(cv, pl.ch, c.text + (pl.len > 0 ? std::min(len, pl.rel * len / pl.len) : 0));
   } else openChapter(cv, 0);
-  loadMarks(); loadNotes(); savePlace(); return true;
+  loadMarks(); loadNotes(); loadTombs(); savePlace(); notesSync(); return true;
 }
 // ---- cloud sync (sys/sync.h) ----
 inline uint32_t epoch() { uint32_t e = 0; hal::Clock *c = hal::board().clock; return c && c->now(e) ? e : 0; }
@@ -260,21 +260,28 @@ inline std::string syncApply(const Canvas &cv) {
   savePlace(); return same ? "" : g.dev.empty() ? "another device" : g.dev;
 }
 // ---- bookmarks: places in the text like the saved place (chapter, bytes into it, its length), kept per book as
-// "ch rel len pct,ch rel len pct,..." under "m<hash>", in reading order ----
-struct Mark { int ch = 0, rel = 0, len = 0, pct = 0; };
+// "ch rel len pct id t,..." under "m<hash>", in reading order. id and t are for syncing (sys/sync.h): a random
+// non-zero number given when it is made, and when it was made ----
+struct Mark { int ch = 0, rel = 0, len = 0, pct = 0; uint32_t id = 0, t = 0; };
+inline uint32_t newId();   // a fresh id, not one the book already has, below
+inline void notesChanged();   // save and sync, below
+inline void forget(uint32_t id);   // a tombstone for a removed note, below
 std::vector<Mark> marks;   // the open book's
 constexpr int MAX_MARKS = 32;
 inline std::string marksKey() { return "m" + keyFor(bk.path).substr(1); }
 inline void loadMarks() {
-  marks.clear(); std::string v = store::get(marksKey()); const char *q = v.c_str(); Mark m;
+  marks.clear(); std::string v = store::get(marksKey()); const char *q = v.c_str();
   while (*q && (int)marks.size() < MAX_MARKS) {
-    if (sscanf(q, "%d %d %d %d", &m.ch, &m.rel, &m.len, &m.pct) == 4 && m.ch >= 0 && m.ch < (int)bk.chapters.size()) marks.push_back(m);
+    Mark m; unsigned long id = 0, t = 0;
+    if (sscanf(q, "%d %d %d %d %lu %lu", &m.ch, &m.rel, &m.len, &m.pct, &id, &t) >= 4 && m.ch >= 0 && m.ch < (int)bk.chapters.size()) {
+      m.id = id ? id : newId(); m.t = t; marks.push_back(m);   // older saves have no id: give one
+    }
     const char *c = strchr(q, ','); if (!c) break; q = c + 1;
   }
 }
 inline void saveMarks() {
-  std::string v; char b[48];
-  for (auto &m : marks) { snprintf(b, sizeof b, "%s%d %d %d %d", v.empty() ? "" : ",", m.ch, m.rel, m.len, m.pct); v += b; }
+  std::string v; char b[80];
+  for (auto &m : marks) { snprintf(b, sizeof b, "%s%d %d %d %d %lu %lu", v.empty() ? "" : ",", m.ch, m.rel, m.len, m.pct, (unsigned long)m.id, (unsigned long)m.t); v += b; }
   store::set(marksKey(), v); store::save();
 }
 inline const char *markAt(const Mark &m) {   // where a mark points in this copy of the book
@@ -287,13 +294,14 @@ inline int markHere() {
   for (int i = 0; i < (int)marks.size(); i++) if (marks[i].ch == bk.ch) { const char *p = markAt(marks[i]); if (p >= a && p < b) return i; }
   return -1;
 }
+inline void removeMark(int i) { if (i >= 0 && i < (int)marks.size()) { forget(marks[i].id); marks.erase(marks.begin() + i); notesChanged(); } }
 // add a mark for this page, or take it away; false when the list is full
 inline bool toggleMark() {
-  int i = markHere(); if (i >= 0) { marks.erase(marks.begin() + i); saveMarks(); return true; }
+  int i = markHere(); if (i >= 0) { removeMark(i); return true; }
   if ((int)marks.size() >= MAX_MARKS) return false;
-  const Chapter &c = bk.chapters[bk.ch]; Mark m{bk.ch, (int)(bk.pageStart(bk.page) - c.text), (int)(c.end - c.text), bk.percent()};
+  const Chapter &c = bk.chapters[bk.ch]; Mark m{bk.ch, (int)(bk.pageStart(bk.page) - c.text), (int)(c.end - c.text), bk.percent(), newId(), epoch()};
   auto at = std::find_if(marks.begin(), marks.end(), [&](const Mark &o) { return o.ch > m.ch || (o.ch == m.ch && markAt(o) > c.text + m.rel); });
-  marks.insert(at, m); saveMarks(); return true;
+  marks.insert(at, m); notesChanged(); return true;
 }
 // the first words at a mark, for the list: markers and soft hyphens dropped
 inline std::string markText(const Mark &m, size_t max = 80) {
@@ -428,20 +436,23 @@ inline int rangeY(const Range &r) { int y = -1; eachLine([&](const Line &L, int,
 
 // ---- highlights: ranges of text, kept per book as "ch rel end len pct,..." under "h<hash>", in reading order. Each
 // new highlight is also appended to clippings.txt on the internal volume, in the Kindle's "My Clippings" layout ----
-struct Note { int ch = 0, rel = 0, end = 0, len = 0, pct = 0; };
+struct Note { int ch = 0, rel = 0, end = 0, len = 0, pct = 0; uint32_t id = 0, t = 0; };   // stored "ch rel end len pct id t"
 std::vector<Note> notes;
 constexpr int MAX_NOTES = 200;
 inline std::string notesKey() { return "h" + keyFor(bk.path).substr(1); }
 inline void loadNotes() {
-  notes.clear(); std::string v = store::get(notesKey()); const char *q = v.c_str(); Note n;
+  notes.clear(); std::string v = store::get(notesKey()); const char *q = v.c_str();
   while (*q && (int)notes.size() < MAX_NOTES) {
-    if (sscanf(q, "%d %d %d %d %d", &n.ch, &n.rel, &n.end, &n.len, &n.pct) == 5 && n.ch >= 0 && n.ch < (int)bk.chapters.size() && n.end > n.rel) notes.push_back(n);
+    Note n; unsigned long id = 0, t = 0;
+    if (sscanf(q, "%d %d %d %d %d %lu %lu", &n.ch, &n.rel, &n.end, &n.len, &n.pct, &id, &t) >= 5 && n.ch >= 0 && n.ch < (int)bk.chapters.size() && n.end > n.rel) {
+      n.id = id ? id : newId(); n.t = t; notes.push_back(n);
+    }
     const char *c = strchr(q, ','); if (!c) break; q = c + 1;
   }
 }
 inline void saveNotes() {
-  std::string v; char b[64];
-  for (auto &n : notes) { snprintf(b, sizeof b, "%s%d %d %d %d %d", v.empty() ? "" : ",", n.ch, n.rel, n.end, n.len, n.pct); v += b; }
+  std::string v; char b[96];
+  for (auto &n : notes) { snprintf(b, sizeof b, "%s%d %d %d %d %d %lu %lu", v.empty() ? "" : ",", n.ch, n.rel, n.end, n.len, n.pct, (unsigned long)n.id, (unsigned long)n.t); v += b; }
   store::set(notesKey(), v); store::save();
 }
 inline Range rangeOf(const Note &n) {   // scaled to this copy of the chapter
@@ -480,14 +491,74 @@ inline void addClipping(const std::string &text, int ch, int pct) {
 inline bool addNote(const Range &r) {
   if (r.empty() || (int)notes.size() >= MAX_NOTES) return false;
   const Chapter &c = bk.chapters[bk.ch];
-  Note n{bk.ch, (int)(r.a - c.text), (int)(r.b - c.text), (int)(c.end - c.text), (int)((r.a - bk.data.data()) * 100LL / (long long)bk.data.size())};
+  Note n{bk.ch, (int)(r.a - c.text), (int)(r.b - c.text), (int)(c.end - c.text), (int)((r.a - bk.data.data()) * 100LL / (long long)bk.data.size()), newId(), epoch()};
   for (int i = (int)notes.size() - 1; i >= 0; i--) if (notes[i].ch == bk.ch) {   // overlapping highlights merge into one
-    Range h = rangeOf(notes[i]); if (h.a < r.b && h.b > r.a) { n.rel = std::min(n.rel, (int)(h.a - c.text)); n.end = std::max(n.end, (int)(h.b - c.text)); notes.erase(notes.begin() + i); }
+    Range h = rangeOf(notes[i]); if (h.a < r.b && h.b > r.a) { n.rel = std::min(n.rel, (int)(h.a - c.text)); n.end = std::max(n.end, (int)(h.b - c.text)); forget(notes[i].id); notes.erase(notes.begin() + i); }   // the merged one is new; the ones it replaces are removed
   }
   auto at = std::find_if(notes.begin(), notes.end(), [&](const Note &o) { return o.ch > n.ch || (o.ch == n.ch && rangeOf(o).a > c.text + n.rel); });
-  notes.insert(at, n); saveNotes(); showNotes(); addClipping(plain(r.a, r.b), bk.ch, n.pct); return true;
+  notes.insert(at, n); notesChanged(); addClipping(plain(r.a, r.b), bk.ch, n.pct); return true;
 }
-inline void removeNote(int i) { if (i >= 0 && i < (int)notes.size()) { notes.erase(notes.begin() + i); saveNotes(); showNotes(); } }
+inline void removeNote(int i) { if (i >= 0 && i < (int)notes.size()) { forget(notes[i].id); notes.erase(notes.begin() + i); notesChanged(); } }
 inline void goNote(const Canvas &cv, int i) { if (i >= 0 && i < (int)notes.size()) goTo(cv, notes[i].ch, rangeOf(notes[i]).a); }
+
+// ---- syncing notes (the Perch Cloud contract): every bookmark, highlight and tombstone of the book goes up, and the
+// merged set that comes back replaces them. A removal leaves a tombstone {id, t}, up to 64 a book, under "x<hash>" ----
+struct Tomb { uint32_t id, t; };
+std::vector<Tomb> tombs;
+constexpr int MAX_TOMBS = 64;
+inline std::string tombsKey() { return "x" + keyFor(bk.path).substr(1); }
+inline void loadTombs() {
+  tombs.clear(); std::string v = store::get(tombsKey()); const char *q = v.c_str(); unsigned long id, t;
+  while (*q) { if (sscanf(q, "%lu %lu", &id, &t) == 2 && id) tombs.push_back({(uint32_t)id, (uint32_t)t}); const char *c = strchr(q, ','); if (!c) break; q = c + 1; }
+}
+inline void saveTombs() {
+  std::string v; char b[32];
+  for (auto &x : tombs) { snprintf(b, sizeof b, "%s%lu %lu", v.empty() ? "" : ",", (unsigned long)x.id, (unsigned long)x.t); v += b; }
+  store::set(tombsKey(), v);
+}
+inline uint32_t newId() {
+  for (;;) {
+    uint32_t v = hal::entropy(); bool used = !v;
+    for (auto &m : marks) used |= m.id == v; for (auto &n : notes) used |= n.id == v; for (auto &x : tombs) used |= x.id == v;
+    if (!used) return v;
+  }
+}
+inline void forget(uint32_t id) { tombs.push_back({id, epoch()}); if ((int)tombs.size() > MAX_TOMBS) tombs.erase(tombs.begin()); }
+inline std::string notesBody() {
+  std::string o = "{\"items\":["; char b[160]; bool first = true;
+  auto add = [&](const char *s) { if (!first) o += ','; o += s; first = false; };
+  for (auto &m : marks) { snprintf(b, sizeof b, "{\"id\":%lu,\"k\":\"m\",\"ch\":%d,\"rel\":%d,\"len\":%d,\"pct\":%d,\"t\":%lu}", (unsigned long)m.id, m.ch, m.rel, m.len, m.pct, (unsigned long)m.t); add(b); }
+  for (auto &n : notes) { snprintf(b, sizeof b, "{\"id\":%lu,\"k\":\"h\",\"ch\":%d,\"rel\":%d,\"end\":%d,\"len\":%d,\"pct\":%d,\"t\":%lu}", (unsigned long)n.id, n.ch, n.rel, n.end, n.len, n.pct, (unsigned long)n.t); add(b); }
+  for (auto &x : tombs) { snprintf(b, sizeof b, "{\"id\":%lu,\"del\":1,\"t\":%lu}", (unsigned long)x.id, (unsigned long)x.t); add(b); }
+  return o + "],\"dev\":" + cloud::jsonStr(store::get("name", "Perch E-Paper")) + "}";
+}
+// send the book's notes (when it opens, and after every change)
+inline void notesSync() { if (bk.isOpen() && epoch()) cloud::notes(bk.path, notesBody(), cloud::notesGen); }
+inline void notesChanged() { saveMarks(); saveNotes(); saveTombs(); store::save(); showNotes(); cloud::notesGen++; notesSync(); }
+// take the merged set the service sent back; true when it was applied (redraw)
+inline bool notesSynced() {
+  if (!cloud::notesDone || !bk.isOpen() || cloud::notesFile != cloud::nameOf(bk.path)) return false;
+  cloud::notesDone = false;
+  if (cloud::notesSentGen != cloud::notesGen) { notesSync(); return false; }   // changed while it was out: send again
+  std::vector<Mark> m2; std::vector<Note> n2; std::vector<Tomb> t2; const std::string &j = cloud::notesGot;
+  size_t i = j.find("\"items\""); if (i == std::string::npos) return false;
+  while ((i = j.find('{', i)) != std::string::npos) {   // each item is a flat object
+    size_t e = j.find('}', i); if (e == std::string::npos) break;
+    std::string it = j.substr(i, e - i + 1); i = e + 1; long id = 0, t = 0, del = 0, ch = 0, rel = 0, end = 0, len = 0, pct = 0;
+    if (!cloud::num(it, "id", id) || !id) continue; cloud::num(it, "t", t);
+    if (cloud::num(it, "del", del) && del) { t2.push_back({(uint32_t)id, (uint32_t)t}); continue; }
+    cloud::num(it, "ch", ch); cloud::num(it, "rel", rel); cloud::num(it, "len", len); cloud::num(it, "pct", pct);
+    if (ch < 0 || ch >= (long)bk.chapters.size()) continue;
+    std::string k = cloud::str(it, "k");
+    if (k == "m") m2.push_back({(int)ch, (int)rel, (int)len, (int)pct, (uint32_t)id, (uint32_t)t});
+    else if (k == "h" && cloud::num(it, "end", end) && end > rel) n2.push_back({(int)ch, (int)rel, (int)end, (int)len, (int)pct, (uint32_t)id, (uint32_t)t});
+  }
+  // reading order
+  std::sort(m2.begin(), m2.end(), [](const Mark &a, const Mark &b) { return a.ch != b.ch ? a.ch < b.ch : markAt(a) < markAt(b); });
+  std::sort(n2.begin(), n2.end(), [](const Note &a, const Note &b) { return a.ch != b.ch ? a.ch < b.ch : rangeOf(a).a < rangeOf(b).a; });
+  if ((int)m2.size() > MAX_MARKS) m2.resize(MAX_MARKS); if ((int)n2.size() > MAX_NOTES) n2.resize(MAX_NOTES);
+  if ((int)t2.size() > MAX_TOMBS) t2.erase(t2.begin(), t2.end() - MAX_TOMBS);
+  marks = m2; notes = n2; tombs = t2; saveMarks(); saveNotes(); saveTombs(); store::save(); showNotes(); return true;
+}
 
 }  // namespace book

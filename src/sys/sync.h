@@ -4,6 +4,7 @@
 // it, so there are no accounts.
 //   PUT <url>/v1/pos/<book file name>   {ch, rel, len, pct, t, dev}   kept if newer than what is stored
 //   GET <url>/v1/pos/<book file name>   the newest position, or {}
+//   POST <url>/v1/notes/<book>   {"items":[...],"dev":...}: bookmarks, highlights and tombstones; the merged set back
 // rel/len are the bytes into the chapter and the chapter's length, so copies converted differently still land on the
 // same paragraph; t is when the position was read (epoch seconds) and the newest wins.
 // The reader asks for a push when it is left or the device sleeps (book::syncPush(), for the power code to call), and a pull when a book is opened. Requests wait in
@@ -26,6 +27,9 @@ std::function<int(const char *method, const std::string &url, const std::string 
 
 std::string pushFile, pullFile, lastPushed, err; Pos pushPos, got;
 bool pushWant = false, pullWant = false, pullDone = false, gotOk = false;
+// bookmarks and highlights: POST /v1/notes/<book> with the device's whole set, and the merged set comes back.
+// gen counts local changes, so an answer to a request sent before a change is dropped and the set sent again.
+std::string notesFile, notesBody, notesGot; bool notesWant = false, notesDone = false; uint32_t notesGen = 0, notesSentGen = 0;
 
 inline bool on() { return url.compare(0, 8, "https://") == 0 && key.size() >= 24 && key.size() <= 128; }
 inline void load() { url = store::get("surl"); key = store::get("skey"); }
@@ -46,6 +50,10 @@ inline void push(const std::string &path, const Pos &p) {
   pushFile = nameOf(path); pushPos = p; lastPushed = tag; pushWant = true;
 }
 inline void pull(const std::string &path) { if (!on()) return; pullFile = nameOf(path); pullDone = false; pullWant = true; }
+// queue the book's notes; body is {"items":[...],"dev":...}
+inline void notes(const std::string &path, const std::string &body, uint32_t gen) {
+  if (!on()) return; notesFile = nameOf(path); notesBody = body; notesSentGen = gen; notesDone = false; notesWant = true;
+}
 
 // a small reader for the flat JSON object the Worker returns
 inline bool num(const std::string &j, const char *name, long &v) {
@@ -78,6 +86,10 @@ inline void service() {
     gotOk = code == 200 && num(out, "t", t) && t > 0 && num(out, "ch", ch);
     if (gotOk) { num(out, "rel", rel); num(out, "len", len); num(out, "pct", pct); got = {(int)ch, (int)rel, (int)len, (int)pct, (uint32_t)t, str(out, "dev")}; }
     err = code == 200 ? "" : "pull " + std::to_string(code); pullDone = true;
+  }
+  if (notesWant) {
+    notesWant = false; std::string out; int code = http("POST", url + "/v1/notes/" + notesFile, key, notesBody, out);
+    if (code == 200) { notesGot = out; notesDone = true; err.clear(); } else err = "notes " + std::to_string(code);
   }
 }
 

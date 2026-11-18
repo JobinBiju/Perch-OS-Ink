@@ -99,6 +99,16 @@ grep -q '^==========$' "$T/hl/clippings.txt" || { echo "reader test: the clippin
 G=$(field "$($SIM $OPEN tap:400,240 tap:200,420 tap:560,328 tap:560,328 tap:560,328 tap:560,328 tap:560,328 tap:400,416 book)" pct)
 [ "$G" -ge 30 ] && [ "$G" -le 50 ] || { echo "reader test: go to 50% landed at $G%"; exit 1; }
 
+# bookmarks and highlights sync between devices through the same service: two devices, one -cloud folder
+mkdir -p "$T/na/books" "$T/nb/books" "$T/ncloud"; cp sim-data/flash/books/welcome.txt "$T/na/books/"; cp sim-data/flash/books/welcome.txt "$T/nb/books/"
+NA() { $SIM -root "$T/na" -keep -cloud "$T/ncloud" $OPEN "$@" >/dev/null; }; NB() { $SIM -root "$T/nb" -keep -cloud "$T/ncloud" $OPEN "$@" >/dev/null; }
+notes() { grep -E "^[mh][0-9a-f]+ " "$T/$1/perch.cfg" | tr ',' '\n' | grep -c . || true; }
+NA tap:700,28; NB key:next tap:700,28   # each bookmarks a different page while apart
+NA; is "$(notes na)" 2 "both bookmarks reach the first device"; is "$(notes nb)" 2 "and the second"
+NA long:60,220 tap:600,428; NB; is "$(notes nb)" 3 "a highlight reaches the other device"
+NB tap:700,28; NA; is "$(notes na)" 2 "a removed bookmark is removed on the other device"
+grep -q '^x' "$T/na/perch.cfg" || { echo "reader test: the removal is kept as a tombstone"; exit 1; }
+
 # dictionary (a StarDict made from tests/wordnet-sample by tools/wordnet_dict.py): words are found in their base forms
 mkdir -p "$T/dict/books"; cp sim-data/flash/books/welcome.txt "$T/dict/books/"
 python3 tools/wordnet_dict.py tests/wordnet-sample "$T/dict/dict" >/dev/null

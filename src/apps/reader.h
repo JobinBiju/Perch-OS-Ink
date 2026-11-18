@@ -140,6 +140,7 @@ struct Page : Screen {
       return true;
     }
     if (e.type == Ev::Key && e.arg == hal::ACT_SELECT) leave();   // leaving: the system's "back" follows
+    if (e.type == Ev::Tick && book::notesSynced()) invalidate();   // bookmarks and highlights from another device
     if (e.type == Ev::Tick) { std::string from = book::syncApply(cv); if (!from.empty()) { note = "Synced from " + from; invalidate(); } }
     return false;
   }
@@ -226,7 +227,7 @@ struct Notes : Paged {
     if (e.type == Ev::Tap) for (int k = 0; k < perPage() && page * perPage() + k < count(); k++)
       if (inside(del(k), e.x, e.y)) {
         const Item &it = items[page * perPage() + k];
-        if (it.hl) book::removeNote(it.i); else { book::marks.erase(book::marks.begin() + it.i); book::saveMarks(); }
+        if (it.hl) book::removeNote(it.i); else book::removeMark(it.i);
         collect(); invalidate(); return true;
       }
     return Paged::onEvent(e);

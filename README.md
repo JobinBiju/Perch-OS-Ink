@@ -64,7 +64,9 @@ Nothing here has run on a device yet. What exists:
 - cloud sync of reading positions with the LCD Perch, through [Perch Cloud](https://github.com/JobinBiju/Perch-Cloud)
   (its README is the contract): the place is pushed when you leave a book after turning a page, and pulled when one
   opens; the most recently read wins and the footer says "Synced from …" until the next page turn. Every device holds
-  the same home key; the portal's Cloud sync dialog will set it. Without the time, nothing is pushed or applied
+  the same home key; the portal's Cloud sync dialog will set it. Without the time, nothing is pushed or applied.
+  Bookmarks and highlights sync the same way: the book's whole set goes up when it opens and after each change, and
+  the merged set comes back; a removal travels as a tombstone
 - pairing for the portal, the same scheme as Perch on the LCD board: Settings > Portal shows a 6-digit code that
   changes every minute, a browser that sends it gets a token (kept 30 days on request), Unpair all revokes them
 

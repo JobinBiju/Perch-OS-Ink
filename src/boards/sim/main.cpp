@@ -34,6 +34,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <map>
 #include "../../ui/ui.h"
 #include "../../ui/control.h"
 #include "../../apps/home.h"
@@ -158,7 +159,26 @@ static int curlHttp(const char *method, const std::string &url, const std::strin
 }
 static int simHttp(const char *method, const std::string &url, const std::string &, const std::string &body, std::string &out) {
   std::string f = cloudDir + "/" + url.substr(url.find_last_of('/') + 1) + ".json", cur;
-  if (FILE *in = fopen(f.c_str(), "r")) { char b[512]; size_t n = fread(b, 1, sizeof b, in); cur.assign(b, n); fclose(in); }
+  if (url.find("/v1/notes/") != std::string::npos) f = cloudDir + "/" + url.substr(url.find_last_of('/') + 1) + ".notes.json";
+  if (FILE *in = fopen(f.c_str(), "r")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) cur.append(b, n); fclose(in); }
+  if (url.find("/v1/notes/") != std::string::npos) {   // merge by id: the later t wins, a removal wins a tie
+    std::vector<std::string> items; std::map<long, size_t> at;
+    auto take = [&](const std::string &j) {
+      size_t i = j.find("\"items\""); if (i == std::string::npos) return;
+      while ((i = j.find('{', i)) != std::string::npos) {
+        size_t e = j.find('}', i); if (e == std::string::npos) break;
+        std::string it = j.substr(i, e - i + 1); i = e + 1; long id = 0, t = 0, d = 0; cloud::num(it, "id", id); cloud::num(it, "t", t);
+        auto f = at.find(id);
+        if (f == at.end()) { at[id] = items.size(); items.push_back(it); continue; }
+        long t0 = 0, d0 = 0; cloud::num(items[f->second], "t", t0); cloud::num(items[f->second], "del", d0); cloud::num(it, "del", d);
+        if (t > t0 || (t == t0 && d && !d0)) items[f->second] = it;
+      }
+    };
+    take(cur); if (!strcmp(method, "POST")) take(body);
+    out = "{\"items\":["; for (size_t i = 0; i < items.size(); i++) out += (i ? "," : "") + items[i]; out += "]}";
+    if (FILE *o = fopen(f.c_str(), "w")) { fputs(out.c_str(), o); fclose(o); }
+    return 200;
+  }
   if (!strcmp(method, "GET")) { out = cur.empty() ? "{}" : cur; return 200; }
   long tc = 0, tn = 0; cloud::num(cur, "t", tc); cloud::num(body, "t", tn);
   if (cur.empty() || tn > tc) { FILE *o = fopen(f.c_str(), "w"); if (!o) return 500; fputs(body.c_str(), o); fclose(o); }
@@ -234,7 +254,7 @@ static void run(const char *c, const char *prev) {
   else if (is("open") && !strcmp(v, "settings")) ui::push(&settingsScreen);
   else if (is("open") && !strcmp(v, "books")) ui::push(&reader::libraryScreen);
   else fail("unknown command", c);
-  cloud::service(); if (cloud::pullDone) ui::dispatch({ui::Ev::Tick, 0, 0, 0});   // the network service, after each command
+  cloud::service(); if (cloud::pullDone || cloud::notesDone) ui::dispatch({ui::Ev::Tick, 0, 0, 0});   // the network service, after each command
   ui::flush();
 }
 
@@ -249,6 +269,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[first], "-card") && first + 1 < argc) { card.dir = argv[++first]; simBoard.card = &card; }
     else { fprintf(stderr, "sim: unknown option %s\n", argv[first]); return 2; }
   }
+  for (const char *c = flash.dir; *c; c++) seed = seed * 31 + (uint8_t)*c;   // each simulated device its own ids
   fakeState(); panel.begin();
   if (keep) { store::begin(flash.dir); store::loadSettings(); pairing::load(); cloud::load(); book::loadLast(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
