@@ -84,7 +84,7 @@ $SIM $BM $OPEN tap:700,28 tap:700,28 >/dev/null; ! grep -q '^m' "$T/bm/perch.cfg
 
 # highlights: hold a word, tap a later word to stretch the selection, Highlight. It is saved, underlined and clipped
 mkdir -p "$T/hl/books"; cp sim-data/flash/books/welcome.txt "$T/hl/books/"; HL="-root $T/hl -keep"
-$SIM $HL $OPEN long:60,220 expect:text tap:300,260 expect:fast key:next expect:none tap:600,428 expect:text >/dev/null
+$SIM $HL $OPEN long:60,220 expect:text tap:300,260 expect:text key:next expect:none tap:600,428 expect:text >/dev/null
 grep -q '^h[0-9a-f]* 0 ' "$T/hl/perch.cfg" || { echo "reader test: a highlight is saved"; exit 1; }
 grep -q '^==========$' "$T/hl/clippings.txt" || { echo "reader test: a highlight is clipped"; exit 1; }
 # while selecting, page turns are held back; Cancel leaves no highlight
@@ -98,6 +98,17 @@ grep -q '^==========$' "$T/hl/clippings.txt" || { echo "reader test: the clippin
 # Go to: +10 five times from the start, then Go, lands within the page holding 50%
 G=$(field "$($SIM $OPEN tap:400,240 tap:200,420 tap:560,328 tap:560,328 tap:560,328 tap:560,328 tap:560,328 tap:400,416 book)" pct)
 [ "$G" -ge 30 ] && [ "$G" -le 50 ] || { echo "reader test: go to 50% landed at $G%"; exit 1; }
+
+# dictionary (a StarDict made from tests/wordnet-sample by tools/wordnet_dict.py): words are found in their base forms
+mkdir -p "$T/dict/books"; cp sim-data/flash/books/welcome.txt "$T/dict/books/"
+python3 tools/wordnet_dict.py tests/wordnet-sample "$T/dict/dict" >/dev/null
+DF() { $SIM -root "$T/dict" define:"$1" | cut -d= -f2; }
+is "$(DF page)" page "a word as written"; is "$(DF Pages)" page "plural and capital"; is "$(DF 'page,')" page "trailing punctuation"
+is "$(DF turning)" turn "-ing"; is "$(DF mice)" mice "an irregular plural has its own entry"; is "$(DF went)" went "an irregular past"
+is "$(DF books.)" book "plural with a full stop"; is "$(DF zebra)" "(not found)" "a missing word"
+is "$($SIM define:page | cut -d= -f2)" "(no dictionary)" "no dictionary installed"
+# on a page: hold a word, Define (the middle button), and back
+$SIM -root "$T/dict" $OPEN long:60,220 expect:text tap:400,432 expect:text key:select expect:text >/dev/null
 
 # cloud sync (-cloud: a folder stands in for the Worker). Leaving the page pushes its place with the time it was read
 mkdir -p "$T/sync/books" "$T/cloud"; cp sim-data/flash/books/welcome.txt "$T/sync/books/"

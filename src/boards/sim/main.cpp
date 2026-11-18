@@ -16,6 +16,7 @@
 //                            a small flick, walking about, a flick during a touch
 //   sleep                    show the sleep screen, as the power code does before deep sleep; any touch or key wakes
 //   word:x,y                 print the word under a point of the page
+//   define:word              print the dictionary headword a word is found under
 //   book                     print the open book's place: chapter, page, text size, offset, percent, and the library size
 // Options, before any command:
 //   -root <dir>   the internal volume (default sim-data/flash); books are read from <dir>/books
@@ -212,6 +213,7 @@ static void run(const char *c, const char *prev) {
     return;
   }
   if (is("word")) { int wx, wy; sscanf(v, "%d,%d", &wx, &wy); book::Range r = book::wordAt(wx, wy); printf("word=%s\n", r.empty() ? "" : book::plain(r.a, r.b).c_str()); return; }
+  if (is("define")) { dict::Result r = dict::lookup(v); printf("define=%s\n", !r.haveDict ? "(no dictionary)" : r.found ? r.head.c_str() : "(not found)"); return; }
   if (is("shot")) { if (!panel.shot(v)) fail("cannot write", v); return; }
   panel.last = "none"; fakeMs += 1000;
   if (is("tap") && sscanf(v, "%d,%d", &x, &y) == 2) touch(x, y, 80);

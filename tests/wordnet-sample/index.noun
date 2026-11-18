@@ -1,0 +1,5 @@
+  1 This is a small sample in WordNet's format, written for Perch's tests.
+book n 1 0 1 0 00000002
+mouse n 1 0 1 0 00000004
+page n 1 0 1 0 00000001
+paper n 1 0 1 0 00000003

@@ -5,12 +5,60 @@
 // menu over the page, and "Continue reading" closes it; the chapter name at the top or Select go back to the Library.
 #include "../ui/ui.h"
 #include "book.h"
+#include "dict.h"
 
 namespace reader {
 using namespace ui;
 using book::bk;
 
 inline std::string chapterLabel(int i) { std::string t; int n = book::chapterNum(bk.chapters[i], t); return n ? "Chapter " + std::to_string(n) : t; }
+
+// ---- a definition: the headword, then the dictionary's text wrapped into pages (swipe up or Next for more) ----
+struct Define : Screen {
+  std::string word; dict::Result res; std::vector<std::string> lines; int page = 0, laidW = 0;
+  void look(const std::string &w) { word = w; res = dict::lookup(w); laidW = 0; page = 0; }
+  int top() { return CONTENT_Y + (res.found ? 16 : 0); }
+  int perPage() { return (H() - top() - 64) / 36; }
+  void layout() {
+    lines.clear(); laidW = W(); int w = W() - 48;
+    std::string t = res.text; size_t i = 0;
+    while (i <= t.size()) {   // each line of the text, greedily wrapped at spaces
+      size_t nl = t.find('\n', i); std::string para = t.substr(i, nl == std::string::npos ? std::string::npos : nl - i);
+      std::string line; size_t k = 0;
+      while (k < para.size()) {
+        size_t sp = para.find(' ', k); std::string wd = para.substr(k, sp == std::string::npos ? std::string::npos : sp - k);
+        std::string trial = line.empty() ? wd : line + " " + wd;
+        if (!line.empty() && width(F24, trial) > w) { lines.push_back(line); line = wd; } else line = trial;
+        if (sp == std::string::npos) break; k = sp + 1;
+      }
+      lines.push_back(fit(F24, line, w));
+      if (nl == std::string::npos) break; i = nl + 1;
+    }
+  }
+  int pages() { int n = (int)lines.size(), per = perPage(); return n ? (n + per - 1) / per : 1; }
+  void draw() override {
+    if (laidW != W()) layout();
+    cv.clear(); statusBar(); navHeader(res.found ? res.head : word);
+    if (!res.haveDict || !res.found) {
+      text(F28B, W() / 2, H() / 2 - 24, res.haveDict ? "Not in the dictionary" : "No dictionary", CENTER);
+      text(F22, W() / 2, H() / 2 + 20, res.haveDict ? fit(F22, "\xe2\x80\x9c" + word + "\xe2\x80\x9d", W() - 48) : "Put a StarDict dictionary in the dict folder", CENTER);
+      return;
+    }
+    int per = perPage(), y = top();
+    if (page >= pages()) page = pages() - 1;
+    for (int i = page * per; i < (int)lines.size() && i < (page + 1) * per; i++, y += 36) {
+      const std::string &l = lines[i]; bool pos = l == "noun" || l == "verb" || l == "adjective" || l == "adverb";
+      if (pos) { std::string u = l; for (auto &c : u) c = toupper(c); caption(24, y + 18, u.c_str()); } else text(F24, 24, y + 18, l);
+    }
+    caption(24, H() - 28, fit(F20S, dict::d.name, W() / 2).c_str());
+    if (pages() > 1) { char b[16]; snprintf(b, sizeof b, "%d / %d", page + 1, pages()); text(F20M, W() - 24, H() - 28, b, RIGHT); }
+  }
+  bool onEvent(const Event &e) override {
+    int d = (e.type == Ev::Key && e.arg == hal::ACT_NEXT) || (e.type == Ev::Swipe && e.arg == DIR_UP) ? 1 : (e.type == Ev::Key && e.arg == hal::ACT_PREV) || (e.type == Ev::Swipe && e.arg == DIR_DOWN) ? -1 : 0;
+    if (d && page + d >= 0 && page + d < pages()) { page += d; invalidate(); }
+    return d != 0;
+  }
+} defineScreen;
 
 // ---- the page ----
 Screen *menu();   // the Reading menu, defined below
@@ -44,11 +92,16 @@ struct Page : Screen {
   bool selecting() const { return !sel.empty(); }
   bool barTop() { return book::rangeY(sel) > H() / 2; }
   Rect barRect() { return barTop() ? Rect{0, 0, W(), 96} : Rect{0, H() - 96, W(), 96}; }
-  Rect cancelBtn() { Rect b = barRect(); return {24, b.y + 16, (W() - 64) / 2, 64}; }
-  Rect actBtn() { Rect b = barRect(); return {40 + (W() - 64) / 2, b.y + 16, (W() - 64) / 2, 64}; }
+  // three buttons for a single word (Cancel, Define, Highlight), two otherwise
+  bool oneWord() const { return existing < 0 && sel.a == anchor.a && sel.b == anchor.b; }
+  Rect btn(int i) { Rect b = barRect(); int n = oneWord() ? 3 : 2, w = (W() - 48 - 16 * (n - 1)) / n; return {24 + i * (w + 16), b.y + 16, w, 64}; }
+  Rect cancelBtn() { return btn(0); }
+  Rect defineBtn() { return oneWord() ? btn(1) : Rect{0, 0, 0, 0}; }
+  Rect actBtn() { return btn(oneWord() ? 2 : 1); }
   void drawBar() {
     Rect b = barRect(); fill(b.x, b.y, b.w, b.h, WHITE); fill(0, barTop() ? b.y + b.h - 1 : b.y, W(), 1);
-    button(cancelBtn(), "Cancel", false, F24B); button(actBtn(), existing >= 0 ? "Remove" : "Highlight", true, F24B);
+    button(cancelBtn(), "Cancel", false, F24B); if (oneWord()) button(defineBtn(), "Define", false, F24B);
+    button(actBtn(), existing >= 0 ? "Remove" : "Highlight", true, F24B);
   }
   void clearSel() { sel = anchor = book::Range(); existing = -1; invalidate(); }
   bool selectEvent(const Event &e) {
@@ -56,6 +109,7 @@ struct Page : Screen {
     if (e.type == Ev::LongPress) { clearSel(); }   // a fresh hold starts over, below
     else if (e.type == Ev::Tap) {
       if (inside(cancelBtn(), e.x, e.y)) { clearSel(); return true; }
+      if (oneWord() && inside(defineBtn(), e.x, e.y)) { defineScreen.look(book::plain(sel.a, sel.b)); clearSel(); push(&defineScreen); return true; }
       if (inside(actBtn(), e.x, e.y)) { if (existing >= 0) book::removeNote(existing); else book::addNote(sel); clearSel(); return true; }
       if (inside(barRect(), e.x, e.y)) return true;
       book::Range w = book::wordAt(e.x, e.y);

@@ -19,3 +19,6 @@ sim-data/flash/books/*
 
 # Local tooling
 .claude/
+
+# dictionaries (large; make one with tools/wordnet_dict.py)
+sim-data/flash/dict/

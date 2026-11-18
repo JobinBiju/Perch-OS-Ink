@@ -1,0 +1,4 @@
+  1 This is a small sample in WordNet's format, written for Perch's tests.
+00000005 29 v 01 read 0 000 | interpret something that is written or printed
+00000006 38 v 01 turn 0 000 | change orientation or direction
+00000007 38 v 01 go 0 000 | change location; move, travel, or proceed

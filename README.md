@@ -51,6 +51,8 @@ Nothing here has run on a device yet. What exists:
 - bookmarks (tap a page's top right corner) and highlights (hold a word, tap another to stretch the selection,
   Highlight); both are listed under Notes in the Reading menu, with a bin on each. Every highlight is also added to
   `clippings.txt` on the internal volume, in the Kindle's "My Clippings" layout
+- dictionary lookup: hold a word, then Define. It reads StarDict dictionaries from a `dict` folder on the card or
+  the internal volume, and finds words in their base forms ("turning" under "turn", "books." under "book")
 - Go to a percentage (tap the progress line in the Reading menu)
 - book covers from the portal's sidecar files (`name.cov`: `PC`, width, height, RGB565, 160x240), dithered to ink;
   books without one show their initials. A larger `name.cvl` (`PL`, 16-bit width and height, 8-bit grey, 480x720)
@@ -125,6 +127,7 @@ The screens follow the e-paper boards of the Perch design file.
 | Reader: back to the Library | tap the chapter name | Select |
 | Reader: next / previous page by tilting | flick the right edge down and back, or the left edge (Settings > Tilt to turn pages) | |
 | Reader: bookmark the page, or remove its mark | tap the top right corner | |
+| Reader: look a word up | hold the word, then Define | |
 | Reader: highlight | hold a word, tap another word to extend, then Highlight (hold a highlight to Remove it) | Select cancels |
 | Reader: go to a percentage | Reading menu, tap the progress line | Prev / Next step by 1 |
 | Control centre | swipe down from the status bar; swipe up or tap below it to close | hold Select; Prev / Next move the outline |
@@ -178,6 +181,19 @@ python tools/book_convert.py "My Book.epub"
 
 Each paragraph's line breaks are chosen together to keep word spacing even, then lines are justified. The place in
 each book is saved when you leave it, open the menu, change chapter, and every ten pages.
+
+## Dictionary
+
+Any StarDict dictionary works (`name.ifo`, `name.idx` and `name.dict`; unpack a `name.dict.dz` with
+`mv name.dict.dz name.dict.gz && gunzip name.dict.gz`). To make an English one from WordNet (Princeton University,
+free to use and share; about 150,000 words, 30 MB):
+
+```bash
+curl -LO https://wordnetcode.princeton.edu/3.0/WNdb-3.0.tar.gz
+python tools/wordnet_dict.py WNdb-3.0.tar.gz sim-data/flash/dict
+```
+
+On the device, copy the `dict` folder to the microSD card (or the internal volume, if it has room).
 
 ## Fonts
 
