@@ -113,6 +113,11 @@ def write_cover(path, out):
             if v == 0xF81F: v = 0xF81E   # the old transparent key
             data += bytes((v & 0xFF, v >> 8))
     open(out, "wb").write(data)
+    # the large cover for the sleep screen: "PL", width and height (16-bit little-endian), 8-bit grey, 480x720
+    import struct
+    LW, LH = 480, 720
+    big = ImageOps.fit(Image.open(io.BytesIO(z.read(path))).convert("L"), (LW, LH), Image.LANCZOS)
+    open(out[:-4] + ".cvl", "wb").write(b"PL" + struct.pack("<HH", LW, LH) + big.tobytes())
 cov = None
 try:
     cov = cover_path()

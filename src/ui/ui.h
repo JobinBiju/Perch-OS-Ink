@@ -104,32 +104,55 @@ inline void button(const Rect &r, const char *label, bool primary, const Font &f
   if (primary) fillRound(r.x, r.y, r.w, r.h, r.h > 64 ? 20 : 16); else outline(r.x, r.y, r.w, r.h, r.h > 64 ? 20 : 16);
   text(f, r.x + r.w / 2, r.y + r.h / 2, label, CENTER, primary ? WHITE : BLACK);
 }
-// A book's cover from its sidecar ("name.cov" beside "name.txt": "PC", width, height, then RGB565 little-endian, as the
-// portal makes it, 160x240 today). Scaled by averaging the pixels under each target pixel, then ordered-dithered to ink;
-// corners outside the radius are left as paper. False when the book has no cover.
-inline bool coverImage(const Rect &r, const std::string &book) {
+// A book's cover, as luminance 0..255. Two sidecars beside "name.txt", as the portal and tools/book_convert.py make them:
+//   name.cov  "PC", width, height (one byte each), RGB565 little-endian: 160x240, for the list and menu tiles
+//   name.cvl  "PL", width, height (two bytes each, little-endian), 8-bit grey: up to 480x720, for the sleep screen
+// The larger one is used only when the target is bigger than the small one. False when the book has neither.
+inline bool coverPixels(const std::string &book, int wantW, int wantH, std::vector<uint8_t> &lum, int &sw, int &sh) {
   if (book.size() < 5) return false;
-  FILE *f = fopen((book.substr(0, book.size() - 4) + ".cov").c_str(), "rb"); if (!f) return false;
+  std::string base = book.substr(0, book.size() - 4);
+  if (wantW > 160 || wantH > 240) if (FILE *f = fopen((base + ".cvl").c_str(), "rb")) {
+    uint8_t h[6]; bool ok = fread(h, 1, 6, f) == 6 && h[0] == 'P' && h[1] == 'L';
+    if (ok) { sw = h[2] | h[3] << 8; sh = h[4] | h[5] << 8; ok = sw >= 16 && sh >= 16 && sw <= 2048 && sh <= 2048; }
+    if (ok) { lum.resize(sw * sh); ok = fread(lum.data(), 1, lum.size(), f) == lum.size(); }
+    fclose(f); if (ok) return true;
+  }
+  FILE *f = fopen((base + ".cov").c_str(), "rb"); if (!f) return false;
   uint8_t h[4]; std::vector<uint16_t> px; bool ok = fread(h, 1, 4, f) == 4 && h[0] == 'P' && h[1] == 'C' && h[2] >= 16 && h[3] >= 16;
-  int sw = h[2], sh = h[3]; if (ok) { px.resize(sw * sh); ok = fread(px.data(), 2, px.size(), f) == px.size(); }
+  sw = h[2]; sh = h[3]; if (ok) { px.resize(sw * sh); ok = fread(px.data(), 2, px.size(), f) == px.size(); }
   fclose(f); if (!ok) return false;
-  // Atkinson dithering: each pixel's error goes, an eighth at a time, to six neighbours ahead of it. It passes on only
-  // three quarters of the error, which keeps thin lines and type crisp and leaves flat areas clean, unlike a fixed pattern.
-  const int rad = 6; std::vector<int16_t> lum(r.w * r.h);
+  lum.resize(px.size());
+  for (size_t i = 0; i < px.size(); i++) { uint16_t c = px[i]; lum[i] = c == 0xF81F ? 255 : ((c >> 11) * 527 * 77 + ((c >> 5) & 63) * 259 * 150 + (c & 31) * 527 * 29) >> 14; }   // 0xF81F: the old keyed corners
+  return true;
+}
+// The cover scaled into r (averaging when shrinking, bilinear when enlarging), then Atkinson-dithered: each pixel's error
+// goes, an eighth at a time, to six neighbours ahead of it. It passes on only three quarters of the error, which keeps
+// thin lines and type crisp and flat areas clean. levels 2 dithers to ink and paper; 4 to the panel's four greys, for
+// screens that are grey() and refresh in full. Corners outside the radius stay paper.
+inline bool coverImage(const Rect &r, const std::string &book, int levels = 2, int rad = 6) {
+  std::vector<uint8_t> src; int sw, sh; if (!coverPixels(book, r.w, r.h, src, sw, sh)) return false;
+  std::vector<int16_t> lum(r.w * r.h);
   for (int y = 0; y < r.h; y++) for (int x = 0; x < r.w; x++) {
-    int x0 = x * sw / r.w, x1 = std::max(x0 + 1, (x + 1) * sw / r.w), y0 = y * sh / r.h, y1 = std::max(y0 + 1, (y + 1) * sh / r.h), sum = 0, n = 0;
-    for (int v = y0; v < y1; v++) for (int u = x0; u < x1; u++) {
-      uint16_t c = px[v * sw + u]; if (c == 0xF81F) continue;   // the old keyed corners
-      sum += ((c >> 11) * 527 * 77 + ((c >> 5) & 63) * 259 * 150 + (c & 31) * 527 * 29) >> 14; n++;   // 0..255 luminance
+    int v;
+    if (sw >= r.w && sh >= r.h) {
+      int x0 = x * sw / r.w, x1 = std::max(x0 + 1, (x + 1) * sw / r.w), y0 = y * sh / r.h, y1 = std::max(y0 + 1, (y + 1) * sh / r.h), sum = 0;
+      for (int q = y0; q < y1; q++) for (int u = x0; u < x1; u++) sum += src[q * sw + u];
+      v = sum / ((x1 - x0) * (y1 - y0));
+    } else {   // bilinear, in 1/256ths
+      int fx = std::max(0, (2 * x + 1) * sw * 128 / r.w - 128), fy = std::max(0, (2 * y + 1) * sh * 128 / r.h - 128);
+      int u = std::min(fx >> 8, sw - 1), q = std::min(fy >> 8, sh - 1), u1 = std::min(u + 1, sw - 1), q1 = std::min(q + 1, sh - 1), ax = fx & 255, ay = fy & 255;
+      int top = src[q * sw + u] * (256 - ax) + src[q * sw + u1] * ax, bot = src[q1 * sw + u] * (256 - ax) + src[q1 * sw + u1] * ax;
+      v = (top * (256 - ay) + bot * ay) >> 16;
     }
-    lum[y * r.w + x] = n ? sum / n : 255;
+    lum[y * r.w + x] = v;
   }
   auto add = [&](int x, int y, int e) { if (x >= 0 && x < r.w && y < r.h) lum[y * r.w + x] += e; };
+  int step = 255 / (levels - 1);
   for (int y = 0; y < r.h; y++) for (int x = 0; x < r.w; x++) {
-    int old = lum[y * r.w + x], ink = old < 128 ? 0 : 255, e = (old - ink) / 8;
+    int old = lum[y * r.w + x], k = std::max(0, std::min(levels - 1, (old + step / 2) / step)), e = (old - k * step) / 8;
     add(x + 1, y, e); add(x + 2, y, e); add(x - 1, y + 1, e); add(x, y + 1, e); add(x + 1, y + 1, e); add(x, y + 2, e);
     float ex = x < rad ? rad - 0.5f - x : x >= r.w - rad ? x - (r.w - rad - 0.5f) : 0, ey = y < rad ? rad - 0.5f - y : y >= r.h - rad ? y - (r.h - rad - 0.5f) : 0;
-    if (ex * ex + ey * ey <= rad * rad) cv.set(r.x + x, r.y + y, ink ? WHITE : BLACK);
+    if (ex * ex + ey * ey <= rad * rad) cv.set(r.x + x, r.y + y, levels == 2 ? (k ? WHITE : BLACK) : (Ink)k);
   }
   outline(r.x, r.y, r.w, r.h, rad);
   return true;

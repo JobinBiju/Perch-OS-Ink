@@ -69,4 +69,8 @@ $SIM -root "$T" -keep keylong:select key:next key:select
 is "$(cfg wifion)" 0 "focus and Select switch Wi-Fi off"
 $SIM keylong:select expect:text key:select expect:text key:select expect:none
 
+# the sleep screen is drawn in greys and refreshed in full; any key wakes to the screen underneath, in full
+$SIM sleep expect:grey key:next expect:full
+$SIM open:books tap:200,200 key:select sleep expect:grey tap:400,240 expect:full
+
 echo "screens tests passed"

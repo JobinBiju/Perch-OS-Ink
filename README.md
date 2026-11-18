@@ -24,6 +24,11 @@ The colour-LCD original is [Perch OS](https://github.com/JobinBiju/Perch-OS).
 <p>
   <img src="docs/battery-portrait.png" alt="Battery" width="32%">
   <img src="docs/storage-portrait.png" alt="Storage" width="32%">
+  <img src="docs/sleep-portrait.png" alt="Sleep screen" width="32%">
+</p>
+<p>
+  <img src="docs/bookmarks-portrait.png" alt="Bookmarks" width="32%">
+  <img src="docs/goto-portrait.png" alt="Go to" width="32%">
 </p>
 
 These pictures come from the desktop simulator.
@@ -42,8 +47,12 @@ Nothing here has run on a device yet. What exists:
   Storage, Portal, About and the control centre
 - justified, hyphenated book pages in three text sizes and three line spacings, with saved places
 - settings and reading places saved to a file on the internal volume
+- bookmarks (hold anywhere on a page; listed from the Reading menu, with a bin on each) and Go to a percentage (tap
+  the progress line in the Reading menu)
 - book covers from the portal's sidecar files (`name.cov`: `PC`, width, height, RGB565, 160x240), dithered to ink;
-  books without one show their initials
+  books without one show their initials. A larger `name.cvl` (`PL`, 16-bit width and height, 8-bit grey, 480x720)
+  is used for the sleep screen when it is there
+- a sleep screen: the book being read, its cover in four greys with the title and progress, or the time without one
 - cloud sync of reading positions with the LCD Perch, through [Perch Cloud](https://github.com/JobinBiju/Perch-Cloud)
   (its README is the contract): the place is pushed when you leave a book after turning a page, and pulled when one
   opens; the most recently read wins and the footer says "Synced from …" until the next page turn. Every device holds
@@ -106,6 +115,8 @@ The screens follow the e-paper boards of the Perch design file.
 | Reader: next / previous page | tap the right / left third, or swipe left / right | Next / Prev |
 | Reader: the Reading menu | tap the middle | |
 | Reader: back to the Library | tap the chapter name | Select |
+| Reader: bookmark the page, or remove its mark | hold anywhere on the page | |
+| Reader: go to a percentage | Reading menu, tap the progress line | Prev / Next step by 1 |
 | Control centre | swipe down from the status bar; swipe up or tap below it to close | hold Select; Prev / Next move the outline |
 
 On the Sticky, Prev and Next are the Up and Down buttons and Select is the AI button. The focus outline goes away on

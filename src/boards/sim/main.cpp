@@ -11,6 +11,7 @@
 //   shot:file.png            save what the glass shows, as the device is held
 //   expect:fast|text|full|grey|none   fail unless the previous command caused exactly that refresh
 //   log                      print every refresh
+//   sleep                    show the sleep screen, as the power code does before deep sleep; any touch or key wakes
 //   book                     print the open book's place: chapter, page, text size, offset, percent, and the library size
 // Options, before any command:
 //   -root <dir>   the internal volume (default sim-data/flash); books are read from <dir>/books
@@ -37,6 +38,7 @@
 #include "../../apps/network.h"
 #include "../../apps/weather.h"
 #include "../../apps/spotify.h"
+#include "../../apps/sleep.h"
 
 // ---- minimal PNG writer: 8-bit greyscale, stored (uncompressed) deflate blocks ----
 static uint32_t crcTable[256];
@@ -189,6 +191,7 @@ static void run(const char *c, const char *prev) {
   else if (is("key")) key(v, 100);
   else if (is("keylong")) key(v, 900);
   else if (is("tick")) { int n = *v ? atoi(v) : 1; st.min += n; st.hour = (st.hour + st.min / 60) % 24; st.min %= 60; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
+  else if (is("sleep")) asleep::show();
   else if (is("rot")) { panel.held = atoi(v) & 3; ui::dispatch({ui::Ev::Rotate, 0, 0, (uint8_t)panel.held}); }
   else if (is("open") && !strcmp(v, "settings")) ui::push(&settingsScreen);
   else if (is("open") && !strcmp(v, "books")) ui::push(&reader::libraryScreen);

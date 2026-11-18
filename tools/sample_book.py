@@ -35,17 +35,26 @@ print("wrote", dst)
 # A cover sidecar in the portal's format ("PC", width, height, RGB565 little-endian), so the simulator shows one:
 # a dark field with a pale band and a sun, drawn without any image library.
 import struct
+def scene(x, y, CW, CH):
+    t = y / CH; k = CW / 160
+    c = (int(40 + 60 * t), int(60 + 50 * t), int(90 + 30 * t))   # dusk, lightening downwards
+    if (x - 80 * k) ** 2 + (y - 92 * k) ** 2 < (34 * k) ** 2: c = (250, 220, 150)   # the sun
+    if 150 * k <= y < 196 * k: c = (235, 230, 220)                             # a band for the title
+    if y >= 214 * k: c = (20, 30, 45)
+    return c
 CW, CH = 160, 240
 def rgb(r, g, b): return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
 px = []
 for y in range(CH):
     for x in range(CW):
-        t = y / CH
-        c = (int(40 + 60 * t), int(60 + 50 * t), int(90 + 30 * t))   # dusk, lightening downwards
-        if (x - 80) ** 2 + (y - 92) ** 2 < 34 ** 2: c = (250, 220, 150)   # the sun
-        if 150 <= y < 196: c = (235, 230, 220)                             # a band for the title
-        if y >= 214: c = (20, 30, 45)
-        px.append(rgb(*c))
+        px.append(rgb(*scene(x, y, CW, CH)))
 cov = dst[:-4] + ".cov"
 with open(cov, "wb") as f: f.write(b"PC" + bytes([CW, CH]) + struct.pack("<%dH" % len(px), *px))
 print("wrote", cov)
+
+# and the large one for the sleep screen: "PL", width and height (16-bit little-endian), 8-bit grey
+LW, LH = 480, 720
+grey = bytes(min(255, (77 * r + 150 * g + 29 * b) >> 8) for y in range(LH) for x in range(LW) for r, g, b in [scene(x, y, LW, LH)])
+cvl = dst[:-4] + ".cvl"
+with open(cvl, "wb") as f: f.write(b"PL" + struct.pack("<HH", LW, LH) + grey)
+print("wrote", cvl)
