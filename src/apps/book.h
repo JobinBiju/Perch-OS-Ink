@@ -88,7 +88,8 @@ inline bool isShy(const char *p, const char *e) { return p + 1 < e && (uint8_t)p
 inline int adv(const Font &f, uint32_t cp) { const Glyph *g = f.find(cp); return g ? g->adv : 0; }
 inline int runWidth(const char *p, const char *e, int size, int style) {
   const Font &f = face(size, style); int w = 0;
-  while (p < e) { uint32_t cp = utf8Next(p, e); if (cp != 0xAD) w += adv(f, cp); }
+  uint32_t prev = 0;
+  while (p < e) { uint32_t cp = utf8Next(p, e); if (cp == 0xAD) continue; w += adv(f, cp) + (prev ? f.kern(prev, cp) : 0); prev = cp; }
   return w;
 }
 
@@ -353,7 +354,8 @@ inline void drawLine(Canvas &cv, const Line &L, int x0, int y) {
     if (isToggle(*p)) { st ^= *p == 3 ? 1 : 2; p++; continue; }
     const char *q = p; while (q < L.e && *q != ' ' && !isToggle(*q)) q++;
     const Font &f = face(bk.size, st);
-    while (p < q) { uint32_t cp = utf8Next(p, q); if (cp != 0xAD) x += cv.put(f, cp, x, base_y); }
+    uint32_t prev = 0;   // kerned within the run, as runWidth measured it
+    while (p < q) { uint32_t cp = utf8Next(p, q); if (cp == 0xAD) continue; if (prev) x += f.kern(prev, cp); x += cv.put(f, cp, x, base_y); prev = cp; }
   }
   if (L.hyph) cv.put(face(bk.size, st), '-', x, base_y);
 }

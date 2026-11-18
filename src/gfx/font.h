@@ -8,9 +8,17 @@ struct Glyph {
   uint16_t w, h;
   uint32_t off;          // offset into the font's bitmap
 };
+struct Kern { uint16_t a, b; int8_t k; };   // between codepoints a then b, add k px (negative: closer)
 struct Font {
   uint16_t px; int16_t ascent, descent, cap;   // ascent + descent: the line box text is centred in; cap: height of a capital
   uint16_t n; const Glyph *g; const uint8_t *bits;
+  uint16_t nk = 0; const Kern *kp = nullptr;   // kerning pairs, sorted by a then b; none for digit-only faces
+  int kern(uint32_t a, uint32_t b) const {
+    if (!nk || a > 0xFFFF || b > 0xFFFF) return 0;
+    int lo = 0, hi = nk - 1; uint32_t key = a << 16 | b;
+    while (lo <= hi) { int mid = (lo + hi) / 2; uint32_t m = (uint32_t)kp[mid].a << 16 | kp[mid].b; if (m == key) return kp[mid].k; if (m < key) lo = mid + 1; else hi = mid - 1; }
+    return 0;
+  }
 
   const Glyph *find(uint32_t code) const {
     int lo = 0, hi = n - 1;

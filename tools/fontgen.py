@@ -36,8 +36,8 @@ ICON_SETS = [(22, 2, None), (24, 2, None), (26, 2, None), (28, 2, None), (32, 2,
 ICONS = sorted(os.path.splitext(os.path.basename(f))[0] for f in glob.glob(os.path.join(ROOT, "icons", "*.svg")))
 CODE = {n: 0xE000 + i for i, n in enumerate(ICONS)}
 
-def load(file, px, weight, opsz):
-    font = ImageFont.truetype(os.path.join(FONTS, file), px, layout_engine=ImageFont.Layout.BASIC)
+def load(file, px, weight, opsz, engine=ImageFont.Layout.BASIC):
+    font = ImageFont.truetype(os.path.join(FONTS, file), px, layout_engine=engine)
     try: axes = font.get_variation_axes()
     except OSError: axes = []
     if axes:
@@ -53,14 +53,33 @@ def pack(img):
             out.append(b)
     return bytes(out)
 
-def emit(name, px, ascent, descent, cap, glyphs, bits, note):
+# Kerning: each pair's advance with the font's kerning (Raqm reads GPOS) minus the two advances alone, for the
+# characters text uses most; pairs that round to 0 px are dropped.
+NOLIG = ["-liga", "-clig", "-dlig", "-calt"]
+KERN_CHARS = [chr(c) for c in range(33, 127)] + list("‘’“”–—…")
+def kerns(file, px, weight, opsz, chars):
+    try: font = load(file, px, weight, opsz, ImageFont.Layout.RAQM)
+    except Exception: return []
+    cs = [c for c in KERN_CHARS if c in chars]; adv = {c: font.getlength(c, features=NOLIG) for c in cs}; out = []
+    for a in cs:
+        for b in cs:
+            k = round(font.getlength(a + b, features=NOLIG) - adv[a] - adv[b])
+            if k: out.append((ord(a), ord(b), max(-127, min(127, k))))
+    return sorted(out)
+
+def emit(name, px, ascent, descent, cap, glyphs, bits, note, kp=()):
     L = [f"// {note}: {len(glyphs)} glyphs, {len(bits)} bitmap bytes", f"static const Glyph {name}_g[] = {{"]
     for i in range(0, len(glyphs), 6): L.append("  " + "".join("{%d,%d,%d,%d,%d,%d,%d}," % g for g in glyphs[i:i + 6]))
     L += ["};", f"static const uint8_t {name}_b[] = {{"]
     for i in range(0, len(bits), 40): L.append("  " + ",".join(str(b) for b in bits[i:i + 40]) + ",")
-    L += ["};", f"static const Font {name} = {{{px}, {ascent}, {descent}, {cap}, {len(glyphs)}, {name}_g, {name}_b}};\n"]
-    print(f"{name:6s} {note:44s} {len(glyphs):3d} glyphs  {len(bits):7d} bytes")
-    return L, len(bits) + len(glyphs) * 16
+    L += ["};"]
+    if kp:
+        L.append(f"static const Kern {name}_k[] = {{")
+        for i in range(0, len(kp), 10): L.append("  " + "".join("{%d,%d,%d}," % k for k in kp[i:i + 10]))
+        L += ["};", f"static const Font {name} = {{{px}, {ascent}, {descent}, {cap}, {len(glyphs)}, {name}_g, {name}_b, {len(kp)}, {name}_k}};\n"]
+    else: L.append(f"static const Font {name} = {{{px}, {ascent}, {descent}, {cap}, {len(glyphs)}, {name}_g, {name}_b}};\n")
+    print(f"{name:6s} {note:44s} {len(glyphs):3d} glyphs  {len(bits):7d} bytes  {len(kp):4d} kerns")
+    return L, len(bits) + len(glyphs) * 16 + len(kp) * 6
 
 def build(name, file, px, weight, opsz, chars=CHARS):
     font = load(file, px, weight, opsz); pad = px * 2; base = int(pad * 1.5); glyphs, bits = [], bytearray()
@@ -73,7 +92,8 @@ def build(name, file, px, weight, opsz, chars=CHARS):
         glyphs.append((ord(ch), adv, box[0] - pad, base - box[1], box[2] - box[0], box[3] - box[1], len(bits))); bits += pack(img.crop(box))
     by = {g[0]: g for g in glyphs}; ascent, descent = font.getmetrics()   # the line box CSS centres text in
     cap = by[ord("H")][3] if ord("H") in by else by[ord("0")][3]
-    return emit(name, px, ascent, descent, cap, glyphs, bits, f"{file} {px} px weight {weight}")
+    kp = kerns(file, px, weight, opsz, chars) if len(chars) > len(DIGITS) else []
+    return emit(name, px, ascent, descent, cap, glyphs, bits, f"{file} {px} px weight {weight}", kp)
 
 def build_icons(px, stroke, only):
     glyphs, bits = [], bytearray()

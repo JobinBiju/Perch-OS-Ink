@@ -81,12 +81,15 @@ public:
   // ---- text ----
   // `track` is extra space after every glyph (letter-spacing), in px; it may be negative
   int textWidth(const Font &f, const char *s, int track = 0) const {
-    int w = 0, n = 0; while (*s) { const Glyph *g = f.find(utf8Next(s)); if (g) { w += g->adv; n++; } } return n ? w + track * (n - 1) : 0;
+    int w = 0, n = 0; uint32_t prev = 0;
+    while (*s) { uint32_t cp = utf8Next(s); const Glyph *g = f.find(cp); if (g) { w += g->adv + (prev ? f.kern(prev, cp) : 0); n++; prev = cp; } }
+    return n ? w + track * (n - 1) : 0;
   }
   // x is the left, centre or right of the string by `a`; y is the baseline. Returns the width drawn.
   int text(const Font &f, int x, int y, const char *s, Ink c = BLACK, Align a = LEFT, int track = 0) {
     int w = textWidth(f, s, track); if (a == CENTER) x -= w / 2; else if (a == RIGHT) x -= w;
-    while (*s) { const Glyph *g = f.find(utf8Next(s)); if (!g) continue; glyph(f, *g, x + g->dx, y - g->dy, c); x += g->adv + track; }
+    uint32_t prev = 0;
+    while (*s) { uint32_t cp = utf8Next(s); const Glyph *g = f.find(cp); if (!g) continue; if (prev) x += f.kern(prev, cp); glyph(f, *g, x + g->dx, y - g->dy, c); x += g->adv + track; prev = cp; }
     return w;
   }
   // text centred vertically on cy the way a CSS line box centres it: by the font's ascent and descent
