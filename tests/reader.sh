@@ -71,16 +71,30 @@ is "$(TL tilt:prev)" 1 "a flick of the left edge turns back"
 for g in slow hold far small shake touch; do is "$(TL tilt:$g)" 2 "tilt:$g must not turn a page"; done
 echo "tilt 0" > "$T/tilt/perch.cfg"; is "$(TL tilt:next)" 2 "tilt off: no turn"
 
-# bookmarks: hold on a page to add one (a small update for the ribbon), hold again to take it away
+# bookmarks: tap the top right corner of a page to add one (a small update for the ribbon), again to take it away
 mkdir -p "$T/bm/books"; cp sim-data/flash/books/welcome.txt "$T/bm/books/"; BM="-root $T/bm -keep"
-$SIM $BM $OPEN long:400,240 expect:fast >/dev/null
+$SIM $BM $OPEN tap:700,28 expect:fast >/dev/null
 grep -q '^m[0-9a-f]* 0 ' "$T/bm/perch.cfg" || { echo "reader test: a held page is bookmarked"; exit 1; }
-# the Bookmarks list jumps to one and closes onto the page; the bin removes it
+# the Notes list jumps to one and closes onto the page; the bin removes it
 P1=$($SIM $BM $OPEN book)
 is "$($SIM $BM $OPEN key:next key:next tap:400,240 tap:680,360 tap:200,160 book)" "$P1" "a bookmark opens its page"
 $SIM $BM $OPEN tap:400,240 tap:680,360 tap:756,160 >/dev/null
 ! grep -q '^m' "$T/bm/perch.cfg" || { echo "reader test: the bin removes a bookmark"; exit 1; }
-$SIM $BM $OPEN long:400,240 long:400,240 >/dev/null; ! grep -q '^m' "$T/bm/perch.cfg" || { echo "reader test: holding again removes it"; exit 1; }
+$SIM $BM $OPEN tap:700,28 tap:700,28 >/dev/null; ! grep -q '^m' "$T/bm/perch.cfg" || { echo "reader test: tapping again removes it"; exit 1; }
+
+# highlights: hold a word, tap a later word to stretch the selection, Highlight. It is saved, underlined and clipped
+mkdir -p "$T/hl/books"; cp sim-data/flash/books/welcome.txt "$T/hl/books/"; HL="-root $T/hl -keep"
+$SIM $HL $OPEN long:60,220 expect:text tap:300,260 expect:fast key:next expect:none tap:600,428 expect:text >/dev/null
+grep -q '^h[0-9a-f]* 0 ' "$T/hl/perch.cfg" || { echo "reader test: a highlight is saved"; exit 1; }
+grep -q '^==========$' "$T/hl/clippings.txt" || { echo "reader test: a highlight is clipped"; exit 1; }
+# while selecting, page turns are held back; Cancel leaves no highlight
+mkdir -p "$T/hl2/books"; cp sim-data/flash/books/welcome.txt "$T/hl2/books/"
+is "$(field "$($SIM -root "$T/hl2" -keep $OPEN long:60,220 key:next tap:200,428 book)" page | cut -d/ -f1)" 1 "no page turn while selecting"
+! grep -q '^h' "$T/hl2/perch.cfg" || { echo "reader test: Cancel saves nothing"; exit 1; }
+# holding a highlighted word offers Remove, which takes it away; the clipping stays
+$SIM $HL $OPEN long:60,220 tap:600,428 >/dev/null
+! grep -q '^h' "$T/hl/perch.cfg" || { echo "reader test: Remove takes the highlight away"; exit 1; }
+grep -q '^==========$' "$T/hl/clippings.txt" || { echo "reader test: the clipping stays"; exit 1; }
 # Go to: +10 five times from the start, then Go, lands within the page holding 50%
 G=$(field "$($SIM $OPEN tap:400,240 tap:200,420 tap:560,328 tap:560,328 tap:560,328 tap:560,328 tap:560,328 tap:400,416 book)" pct)
 [ "$G" -ge 30 ] && [ "$G" -le 50 ] || { echo "reader test: go to 50% landed at $G%"; exit 1; }

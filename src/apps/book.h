@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <time.h>
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -212,7 +213,7 @@ inline void openChapter(const Canvas &cv, int ch, const char *at = nullptr) {
   bk.ch = ch < 0 ? 0 : ch >= (int)bk.chapters.size() ? (int)bk.chapters.size() - 1 : ch;
   paginate(cv, cfg.bookFont, cfg.bookSpacing, at);
 }
-inline void loadMarks();
+inline void loadMarks(); inline void loadNotes();
 inline bool open(const Canvas &cv, const std::string &path) {
   FILE *f = fopen(path.c_str(), "rb"); if (!f) return false;
   fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
@@ -236,7 +237,7 @@ inline bool open(const Canvas &cv, const std::string &path) {
     const Chapter &c = bk.chapters[pl.ch]; long long len = c.end - c.text;
     openChapter(cv, pl.ch, c.text + (pl.len > 0 ? std::min(len, pl.rel * len / pl.len) : 0));
   } else openChapter(cv, 0);
-  loadMarks(); savePlace(); return true;
+  loadMarks(); loadNotes(); savePlace(); return true;
 }
 // ---- cloud sync (sys/sync.h) ----
 inline uint32_t epoch() { uint32_t e = 0; hal::Clock *c = hal::board().clock; return c && c->now(e) ? e : 0; }
@@ -297,6 +298,7 @@ inline bool toggleMark() {
 // the first words at a mark, for the list: markers and soft hyphens dropped
 inline std::string markText(const Mark &m, size_t max = 80) {
   std::string o; const char *p = markAt(m), *e = bk.chapters[m.ch].end;
+  while (p > bk.chapters[m.ch].text && p[-1] != ' ' && p[-1] != '\n') p--;   // a page may start mid-word: show it whole
   while (p < e && o.size() < max) {
     unsigned char c = *p++;
     if (c == '\n') { if (!o.empty() && o.back() != ' ') o += ' '; continue; }
@@ -336,7 +338,12 @@ inline bool turn(const Canvas &cv, int d) {
 }
 
 // ---- drawing ----
-inline void drawLine(Canvas &cv, const Line &L, int x0, int y) {
+// A line is laid out as pieces: the runs of text between spaces and style markers, each with its x and width, and the
+// drawn hyphen at the end as an empty piece at L.e. Drawing, the selection and finding the word under a finger all
+// use the same layout.
+struct Piece { const char *p, *q; int x, w; uint8_t st; };
+struct Range { const char *a = nullptr, *b = nullptr; bool empty() const { return a >= b; } };
+inline int layLine(const Line &L, int x0, int y, std::vector<Piece> &out) {   // returns the baseline
   const Font &base = face(bk.size); int spaceW = adv(base, ' '), hyphW = adv(base, '-');
   // measure: the pieces between spaces, and the gaps to spread the spare space over
   int gaps = 0, width = L.hyph ? hyphW : 0; uint8_t st = L.style;
@@ -347,31 +354,139 @@ inline void drawLine(Canvas &cv, const Line &L, int x0, int y) {
   }
   int indent = L.first ? indentPx() : 0, slack = bk.textW - indent - width - gaps * spaceW;
   bool just = !L.last && gaps > 0 && slack > 0 && slack <= bk.textW / 3;   // a very loose line reads better ragged
-  int extra = just ? slack / gaps : 0, rem = just ? slack % gaps : 0, x = x0 + indent, base_y = y + (bk.lineH + base.ascent - base.descent + 1) / 2;
-  st = L.style;
+  int extra = just ? slack / gaps : 0, rem = just ? slack % gaps : 0, x = x0 + indent;
+  out.clear(); st = L.style;
   for (const char *p = L.s; p < L.e;) {
     if (*p == ' ') { x += spaceW + extra + (rem > 0 ? 1 : 0); rem--; p++; continue; }
     if (isToggle(*p)) { st ^= *p == 3 ? 1 : 2; p++; continue; }
     const char *q = p; while (q < L.e && *q != ' ' && !isToggle(*q)) q++;
-    const Font &f = face(bk.size, st);
-    uint32_t prev = 0;   // kerned within the run, as runWidth measured it
-    while (p < q) { uint32_t cp = utf8Next(p, q); if (cp == 0xAD) continue; if (prev) x += f.kern(prev, cp); x += cv.put(f, cp, x, base_y); prev = cp; }
+    int w = runWidth(p, q, bk.size, st); out.push_back({p, q, x, w, st}); x += w; p = q;
   }
-  if (L.hyph) cv.put(face(bk.size, st), '-', x, base_y);
+  if (L.hyph) out.push_back({L.e, L.e, x, hyphW, st});
+  return y + (bk.lineH + base.ascent - base.descent + 1) / 2;
 }
-inline void drawPage(Canvas &cv) {
-  const Chapter &c = bk.chapters[bk.ch]; int y = bk.textY, col = 0, inCol = 0, cap = bk.perCol;
+inline bool covers(const Range &r, const Piece &pc) { return pc.p == pc.q ? pc.p > r.a && pc.p <= r.b : pc.p < r.b && pc.q > r.a; }
+std::vector<Range> shown;   // highlights to underline, as ranges of the open chapter's text
+inline void drawLine(Canvas &cv, const Line &L, int x0, int y, const Range &sel) {
+  static std::vector<Piece> ps; int by = layLine(L, x0, y, ps), n = (int)ps.size();
+  for (int i = 0; i < n; i++) {   // the selection: ink behind the words and the spaces between them
+    if (sel.empty() || !covers(sel, ps[i])) continue;
+    int x1 = i + 1 < n && covers(sel, ps[i + 1]) ? ps[i + 1].x : ps[i].x + ps[i].w + 2;
+    cv.fillRect(ps[i].x - 2, y + 2, x1 - ps[i].x + 2, bk.lineH - 4, BLACK);
+  }
+  for (auto &h : shown) for (int i = 0; i < n; i++) {   // highlights: a 3 px rule under the words
+    if (!covers(h, ps[i])) continue;
+    int x1 = i + 1 < n && covers(h, ps[i + 1]) ? ps[i + 1].x : ps[i].x + ps[i].w;
+    cv.fillRect(ps[i].x, by + 5, x1 - ps[i].x, 3, BLACK);
+  }
+  for (auto &pc : ps) {
+    Ink ink = !sel.empty() && covers(sel, pc) ? WHITE : BLACK; const Font &f = face(bk.size, pc.st); int x = pc.x;
+    if (pc.p == pc.q) { cv.put(f, '-', x, by, ink); continue; }
+    uint32_t prev = 0;   // kerned within the run, as runWidth measured it
+    for (const char *p = pc.p; p < pc.q;) { uint32_t cp = utf8Next(p, pc.q); if (cp == 0xAD) continue; if (prev) x += f.kern(prev, cp); x += cv.put(f, cp, x, by, ink); prev = cp; }
+  }
+}
+// every line of the page with where it goes
+template <class F> inline void eachLine(F fn) {
+  int y = bk.textY, col = 0, inCol = 0, cap = bk.page == 0 ? bk.perFirst : bk.perCol;
+  if (bk.page == 0) y += bk.headH;
+  int first = bk.pages[bk.page], end = bk.page + 1 < bk.npages() ? bk.pages[bk.page + 1] : (int)bk.lines.size();
+  for (int i = first; i < end; i++) {
+    if (inCol == cap) { col++; inCol = 0; cap = bk.perCol; y = bk.textY; }
+    fn(bk.lines[i], bk.textX + col * (bk.textW + bk.colGap), y); y += bk.lineH; inCol++;
+  }
+}
+inline void drawPage(Canvas &cv, const Range &sel = Range()) {
+  const Chapter &c = bk.chapters[bk.ch]; int y = bk.textY;
   if (bk.page == 0) {   // chapter heading at the top of the first column
     std::string title; int num = chapterNum(c, title);
     if (num) { char b[24]; snprintf(b, sizeof b, "CHAPTER %d", num); cv.textMid(F20S, bk.textX, y + 14, b, BLACK, LEFT, 2); y += 36; }
     for (auto &l : wrapTitle(title, RD40B, bk.textW, cv)) { cv.textMid(RD40B, bk.textX, y + 24, l.c_str()); y += 48; }
-    y += 20; cap = bk.perFirst;
   }
-  int first = bk.pages[bk.page], end = bk.page + 1 < bk.npages() ? bk.pages[bk.page + 1] : (int)bk.lines.size();
-  for (int i = first; i < end; i++) {
-    if (inCol == cap) { col++; inCol = 0; cap = bk.perCol; y = bk.textY; }
-    drawLine(cv, bk.lines[i], bk.textX + col * (bk.textW + bk.colGap), y); y += bk.lineH; inCol++;
+  eachLine([&](const Line &L, int x, int ly) { drawLine(cv, L, x, ly, sel); });
+}
+// the word under a point of the page (from space to space, markers and all), or an empty range
+inline Range wordAt(int x, int y) {
+  Range r; const Chapter &c = bk.chapters[bk.ch]; std::vector<Piece> ps; int spaceW = adv(face(bk.size), ' ');   // spaceW: how far off a word a finger may be
+  eachLine([&](const Line &L, int lx, int ly) {
+    if (!r.empty() || y < ly || y >= ly + bk.lineH || x < lx - 8 || x > lx + bk.textW + 8) return;
+    layLine(L, lx, ly, ps);
+    const Piece *best = nullptr; int bd = spaceW * 3;   // the nearest word, so a tap in a wide justified gap still lands
+    for (auto &pc : ps) if (pc.p < pc.q) { int d = x < pc.x ? pc.x - x : x >= pc.x + pc.w ? x - (pc.x + pc.w) + 1 : 0; if (d < bd) { bd = d; best = &pc; } }
+    if (best) {
+      const char *a = best->p, *b = best->q;
+      while (a > c.text && a[-1] != ' ' && a[-1] != '\n') a--;
+      while (b < c.end && *b != ' ' && *b != '\n') b++;
+      r = {a, b}; return;
+    }
+  });
+  return r;
+}
+// the line a range starts on is in the lower half of the screen: where to put the selection's buttons
+inline int rangeY(const Range &r) { int y = -1; eachLine([&](const Line &L, int, int ly) { if (y < 0 && r.a < L.e && r.a >= L.s) y = ly; }); return y; }
+
+// ---- highlights: ranges of text, kept per book as "ch rel end len pct,..." under "h<hash>", in reading order. Each
+// new highlight is also appended to clippings.txt on the internal volume, in the Kindle's "My Clippings" layout ----
+struct Note { int ch = 0, rel = 0, end = 0, len = 0, pct = 0; };
+std::vector<Note> notes;
+constexpr int MAX_NOTES = 200;
+inline std::string notesKey() { return "h" + keyFor(bk.path).substr(1); }
+inline void loadNotes() {
+  notes.clear(); std::string v = store::get(notesKey()); const char *q = v.c_str(); Note n;
+  while (*q && (int)notes.size() < MAX_NOTES) {
+    if (sscanf(q, "%d %d %d %d %d", &n.ch, &n.rel, &n.end, &n.len, &n.pct) == 5 && n.ch >= 0 && n.ch < (int)bk.chapters.size() && n.end > n.rel) notes.push_back(n);
+    const char *c = strchr(q, ','); if (!c) break; q = c + 1;
   }
 }
+inline void saveNotes() {
+  std::string v; char b[64];
+  for (auto &n : notes) { snprintf(b, sizeof b, "%s%d %d %d %d %d", v.empty() ? "" : ",", n.ch, n.rel, n.end, n.len, n.pct); v += b; }
+  store::set(notesKey(), v); store::save();
+}
+inline Range rangeOf(const Note &n) {   // scaled to this copy of the chapter
+  const Chapter &c = bk.chapters[n.ch]; long long now = c.end - c.text, len = n.len > 0 ? n.len : now;
+  return {c.text + std::min(now, n.rel * now / len), c.text + std::min(now, n.end * now / len)};
+}
+// the open chapter's highlights, for drawLine
+inline void showNotes() { shown.clear(); for (auto &n : notes) if (n.ch == bk.ch) shown.push_back(rangeOf(n)); }
+// the highlight a range lies inside, or -1
+inline int noteAt(const Range &r) {
+  for (int i = 0; i < (int)notes.size(); i++) if (notes[i].ch == bk.ch) { Range h = rangeOf(notes[i]); if (r.a >= h.a && r.b <= h.b) return i; }
+  return -1;
+}
+// plain text of a range: markers and soft hyphens dropped, paragraph ends as spaces
+inline std::string plain(const char *p, const char *e, size_t max = 100000) {
+  std::string o;
+  while (p < e && o.size() < max) {
+    unsigned char c = *p++;
+    if (c == '\n') { if (!o.empty() && o.back() != ' ') o += ' '; continue; }
+    if (c < 0x20) continue;
+    if (c == 0xC2 && p < e && (unsigned char)*p == 0xAD) { p++; continue; }
+    o += (char)c;
+  }
+  while (!o.empty() && o.back() == ' ') o.pop_back();
+  return o;
+}
+inline std::string clippingsPath() { return std::string(hal::board().storage->root()) + "/clippings.txt"; }
+inline void addClipping(const std::string &text, int ch, int pct) {
+  FILE *f = fopen(clippingsPath().c_str(), "a"); if (!f) return;
+  std::string t; int num = chapterNum(bk.chapters[ch], t); char when[40] = "";
+  uint32_t e = epoch(); if (e) { time_t tt = e; struct tm tmv; gmtime_r(&tt, &tmv); strftime(when, sizeof when, " | Added on %Y-%m-%d %H:%M UTC", &tmv); }
+  fprintf(f, "%s (%s)\n- Highlight in %s%s | %d%%%s\n\n%s\n==========\n", bk.title.c_str(), bk.author.c_str(), num ? "Chapter " : "", num ? std::to_string(num).c_str() : t.c_str(), pct, when, text.c_str());
+  fclose(f);
+}
+// highlight a range of the open chapter; false when the list is full
+inline bool addNote(const Range &r) {
+  if (r.empty() || (int)notes.size() >= MAX_NOTES) return false;
+  const Chapter &c = bk.chapters[bk.ch];
+  Note n{bk.ch, (int)(r.a - c.text), (int)(r.b - c.text), (int)(c.end - c.text), (int)((r.a - bk.data.data()) * 100LL / (long long)bk.data.size())};
+  for (int i = (int)notes.size() - 1; i >= 0; i--) if (notes[i].ch == bk.ch) {   // overlapping highlights merge into one
+    Range h = rangeOf(notes[i]); if (h.a < r.b && h.b > r.a) { n.rel = std::min(n.rel, (int)(h.a - c.text)); n.end = std::max(n.end, (int)(h.b - c.text)); notes.erase(notes.begin() + i); }
+  }
+  auto at = std::find_if(notes.begin(), notes.end(), [&](const Note &o) { return o.ch > n.ch || (o.ch == n.ch && rangeOf(o).a > c.text + n.rel); });
+  notes.insert(at, n); saveNotes(); showNotes(); addClipping(plain(r.a, r.b), bk.ch, n.pct); return true;
+}
+inline void removeNote(int i) { if (i >= 0 && i < (int)notes.size()) { notes.erase(notes.begin() + i); saveNotes(); showNotes(); } }
+inline void goNote(const Canvas &cv, int i) { if (i >= 0 && i < (int)notes.size()) goTo(cv, notes[i].ch, rangeOf(notes[i]).a); }
 
 }  // namespace book

@@ -25,7 +25,8 @@ struct Page : Screen {
     int rx = W() - 24 - 26 - 10 - tw - 24 - 20;   // a bookmarked page shows a ribbon left of the clock
     if (book::markHere() >= 0) { fill(rx, 0, 20, 48); for (int i = 0; i < 8; i++) fill(rx + 9 - i, 40 + i, 2 + 2 * i, 1, WHITE); }   // hangs from the top edge, notched
     text(F20M, 46, 28, fit(F20M, chapterLabel(bk.ch), rx - 24 - 46));
-    book::drawPage(cv);
+    book::showNotes(); book::drawPage(cv, sel);
+    if (selecting()) { drawBar(); return; }
     // footer: progress through the book as a hairline, page in chapter on the left, book percent on the right
     int y = H() - 52, w = W() - 64, pct = bk.percent(); char b[24];
     fill(32, y, w, 2, LIGHT); fill(32, y, w * pct / 100 < 2 ? 2 : w * pct / 100, 2, BLACK);
@@ -33,17 +34,50 @@ struct Page : Screen {
     else { snprintf(b, sizeof b, "%d / %d", bk.page + 1, bk.npages()); text(F20M, 32, y + 24, b); }
     snprintf(b, sizeof b, "%d%%", pct); text(F20M, W() - 32, y + 24, b, RIGHT);
   }
-  void enter() override { note.clear(); book::syncPull(); }   // has another device read further?
+  void enter() override { note.clear(); sel = book::Range(); book::syncPull(); }   // has another device read further?
   void leave() { book::savePlace(); book::syncPush(); }
   void turn(int d) { int ch = bk.ch; if (!book::turn(cv, d)) return; note.clear(); book::touched(); if (bk.ch != ch || ++turns % 10 == 0) book::savePlace(); invalidate(); }
+  // ---- highlighting: hold a word to select it, tap another word to stretch the selection to it, then Highlight.
+  // Holding a highlighted word selects the whole highlight, with Remove instead. The buttons sit at the bottom, or at
+  // the top when the selection starts in the lower half of the page.
+  book::Range sel, anchor; int existing = -1;
+  bool selecting() const { return !sel.empty(); }
+  bool barTop() { return book::rangeY(sel) > H() / 2; }
+  Rect barRect() { return barTop() ? Rect{0, 0, W(), 96} : Rect{0, H() - 96, W(), 96}; }
+  Rect cancelBtn() { Rect b = barRect(); return {24, b.y + 16, (W() - 64) / 2, 64}; }
+  Rect actBtn() { Rect b = barRect(); return {40 + (W() - 64) / 2, b.y + 16, (W() - 64) / 2, 64}; }
+  void drawBar() {
+    Rect b = barRect(); fill(b.x, b.y, b.w, b.h, WHITE); fill(0, barTop() ? b.y + b.h - 1 : b.y, W(), 1);
+    button(cancelBtn(), "Cancel", false, F24B); button(actBtn(), existing >= 0 ? "Remove" : "Highlight", true, F24B);
+  }
+  void clearSel() { sel = anchor = book::Range(); existing = -1; invalidate(); }
+  bool selectEvent(const Event &e) {
+    if (e.type == Ev::Key && e.arg == hal::ACT_SELECT) { clearSel(); return true; }
+    if (e.type == Ev::LongPress) { clearSel(); }   // a fresh hold starts over, below
+    else if (e.type == Ev::Tap) {
+      if (inside(cancelBtn(), e.x, e.y)) { clearSel(); return true; }
+      if (inside(actBtn(), e.x, e.y)) { if (existing >= 0) book::removeNote(existing); else book::addNote(sel); clearSel(); return true; }
+      if (inside(barRect(), e.x, e.y)) return true;
+      book::Range w = book::wordAt(e.x, e.y);
+      if (!w.empty() && existing < 0) { sel = w.a < anchor.a ? book::Range{w.a, anchor.b} : book::Range{anchor.a, w.b}; invalidate(); }
+      return true;
+    }
+    else return true;   // no turning, swiping or tilting while a selection is up
+    return false;
+  }
   bool onEvent(const Event &e) override {
+    if (selecting() && selectEvent(e)) return true;
+    if (e.type == Ev::LongPress) {   // hold a word: select it, or the highlight it is part of
+      book::Range w = book::wordAt(e.x, e.y); if (w.empty()) return true;
+      existing = book::noteAt(w); sel = anchor = existing >= 0 ? book::rangeOf(book::notes[existing]) : w; invalidate(); return true;
+    }
     if (e.type == Ev::Key && e.arg == hal::ACT_NEXT) { turn(1); return true; }
     if (e.type == Ev::Key && e.arg == hal::ACT_PREV) { turn(-1); return true; }
     if (e.type == Ev::Swipe && (e.arg == DIR_LEFT || e.arg == DIR_RIGHT)) { turn(e.arg == DIR_LEFT ? 1 : -1); return true; }
     if (e.type == Ev::Tilt) { if (cfg.tiltTurn) turn(e.arg ? 1 : -1); return true; }
-    if (e.type == Ev::LongPress) { book::toggleMark(); invalidate(); return true; }   // hold anywhere: bookmark this page, or take the mark away
     if (e.type == Ev::Tap) {
       if (e.y < 56 && e.x < W() / 2) { leave(); pop(); }
+      else if (e.y < 56) { book::toggleMark(); invalidate(); }   // the top right corner: bookmark this page, or take the mark away
       else if (e.x < W() / 3) turn(-1); else if (e.x >= W() - W() / 3) turn(1); else { book::savePlace(); push(menu()); }   // the middle: the Reading menu, over the page
       return true;
     }
@@ -85,41 +119,61 @@ struct Chapters : Paged {
   void activate(int i) override { book::openChapter(cv, i); book::touched(); book::savePlace(); pop(); pop(); }   // chapters and the menu close onto the page
 } chaptersScreen;
 
-// ---- bookmarks: 96 px rows (chapter and percent, then the first words), a delete button on each ----
-struct Bookmarks : Paged {
+// ---- notes: bookmarks and highlights in reading order, 96 px rows (what and where, then the words), a bin on each ----
+struct Notes : Paged {
   static constexpr int ROW = 96;
-  int count() override { return (int)book::marks.size(); }
+  struct Item { bool hl; int i; };   // a highlight (book::notes[i]) or a bookmark (book::marks[i])
+  std::vector<Item> items;
+  void collect() {
+    items.clear(); size_t m = 0, n = 0;
+    auto markPos = [](int i) { return std::make_pair(book::marks[i].ch, book::markAt(book::marks[i])); };
+    auto notePos = [](int i) { return std::make_pair(book::notes[i].ch, book::rangeOf(book::notes[i]).a); };
+    while (m < book::marks.size() || n < book::notes.size()) {
+      bool takeNote = m == book::marks.size() || (n < book::notes.size() && notePos(n) < markPos(m));
+      items.push_back(takeNote ? Item{true, (int)n++} : Item{false, (int)m++});
+    }
+  }
+  int count() override { return (int)items.size(); }
   int perPage() override { return (H() - CONTENT_Y - 48) / ROW; }
   int dotsY() override { return H() - 21; }
   Rect slot(int k) override { return {0, CONTENT_Y + k * ROW, W() - 88, ROW}; }
   Rect del(int k) { return {W() - 88, CONTENT_Y + k * ROW, 88, ROW}; }
   Rect focusRect(int k) override { Rect r = slot(k); return {8, r.y + 4, W() - 16, r.h - 8}; }
-  void enter() override { page = 0; focus = -1; }
+  void enter() override { collect(); page = 0; focus = -1; }
   void draw() override {
-    clamp(); cv.clear(); statusBar(); navHeader("Bookmarks");
+    clamp(); cv.clear(); statusBar(); navHeader("Notes");
     int per = perPage(), n = count();
     if (!n) {
-      text(F28B, W() / 2, H() / 2 - 24, "No bookmarks yet", CENTER);
-      text(F22, W() / 2, H() / 2 + 20, "Hold anywhere on a page to add one", CENTER);
+      text(F28B, W() / 2, H() / 2 - 40, "No notes yet", CENTER);
+      text(F22, W() / 2, H() / 2 + 4, "Tap a page's top right corner to bookmark it", CENTER);
+      text(F22, W() / 2, H() / 2 + 36, "Hold a word to highlight", CENTER);
       return;
     }
     for (int k = 0; k < per && page * per + k < n; k++) {
-      int i = page * per + k; const book::Mark &m = book::marks[i]; Rect r = slot(k); char pc[8]; snprintf(pc, sizeof pc, "%d%%", m.pct);
+      const Item &it = items[page * per + k]; Rect r = slot(k); int ch, pct; std::string words;
+      if (it.hl) { const book::Note &h = book::notes[it.i]; book::Range g = book::rangeOf(h); ch = h.ch; pct = h.pct; words = "\xe2\x80\x9c" + book::plain(g.a, g.b, 120) + "\xe2\x80\x9d"; }
+      else { const book::Mark &m = book::marks[it.i]; ch = m.ch; pct = m.pct; words = book::markText(m); }
+      char pc[8]; snprintf(pc, sizeof pc, "%d%%", pct);
       int pw = text(F22S, r.x + r.w - 8, r.y + 30, pc, RIGHT);
-      text(F24S, 24, r.y + 30, fit(F24S, chapterLabel(m.ch), r.w - 24 - 8 - pw - 16));
-      text(F22, 24, r.y + 64, fit(F22, book::markText(m), r.w - 24 - 8));
+      icon(IC24, 36, r.y + 30, it.hl ? IC_HIGHLIGHTER : IC_BOOKMARK);
+      text(F24S, 60, r.y + 30, fit(F24S, chapterLabel(ch), r.w - 60 - 8 - pw - 16));
+      text(it.hl ? RD22I : F22, 24, r.y + 64, fit(it.hl ? RD22I : F22, words, r.w - 24 - 8));
       icon(IC28, W() - 44, r.y + ROW / 2, IC_TRASH_2);
-      if (k + 1 < per && i + 1 < n) rule(24, r.y + ROW - 1, W() - 48);
+      if (k + 1 < per && page * per + k + 1 < n) rule(24, r.y + ROW - 1, W() - 48);
     }
     drawPaging();
   }
-  void activate(int i) override { book::goMark(cv, i); pop(); pop(); }   // closes onto the page
+  void activate(int i) override { const Item &it = items[i]; if (it.hl) book::goNote(cv, it.i); else book::goMark(cv, it.i); pop(); pop(); }   // closes onto the page
   bool onEvent(const Event &e) override {
     if (e.type == Ev::Tap) for (int k = 0; k < perPage() && page * perPage() + k < count(); k++)
-      if (inside(del(k), e.x, e.y)) { book::marks.erase(book::marks.begin() + page * perPage() + k); book::saveMarks(); invalidate(); return true; }
+      if (inside(del(k), e.x, e.y)) {
+        const Item &it = items[page * perPage() + k];
+        if (it.hl) book::removeNote(it.i); else { book::marks.erase(book::marks.begin() + it.i); book::saveMarks(); }
+        collect(); invalidate(); return true;
+      }
     return Paged::onEvent(e);
   }
-} bookmarksScreen;
+} notesScreen;
 
 // ---- go to a percentage: the number, the chapter it falls in, steppers of 1 and 10, Go ----
 struct GoTo : Screen {
@@ -180,7 +234,7 @@ struct Menu : Screen {
     caption(g.spacing.x, g.cap2, "LINE SPACING"); segmented(g.spacing, SPACE, 3, cfg.bookSpacing, p ? F24 : F22, p ? F24S : F22S);
     card(g.chapters); int cy = g.chapters.y + g.chapters.h / 2;   // two cards, icon and label centred together
     auto half = [&](const Rect &r, const char *ic, const char *label) { int tw = width(F24, label), x = r.x + (r.w - 28 - 12 - tw) / 2; icon(IC28, x + 14, cy, ic); text(F24, x + 40, cy, label); };
-    half(g.chapters, IC_LIST, "Chapters"); card(g.marks); half(g.marks, IC_BOOKMARK, "Bookmarks");
+    half(g.chapters, IC_LIST, "Chapters"); card(g.marks); half(g.marks, IC_BOOKMARK, "Notes");
     button(g.go, "Continue reading", true, F28B);
   }
   bool onEvent(const Event &e) override {
@@ -190,7 +244,7 @@ struct Menu : Screen {
     if ((s = segmentAt(g.size, 3, e.x, e.y)) >= 0) cfg.bookFont = s;
     else if ((s = segmentAt(g.spacing, 3, e.x, e.y)) >= 0) cfg.bookSpacing = s;
     else if (inside(g.chapters, e.x, e.y)) { push(&chaptersScreen); return true; }
-    else if (inside(g.marks, e.x, e.y)) { push(&bookmarksScreen); return true; }
+    else if (inside(g.marks, e.x, e.y)) { push(&notesScreen); return true; }
     else if (inside(g.progress, e.x, e.y)) { push(&goToScreen); return true; }
     else if (inside(g.go, e.x, e.y) || inside(g.cover, e.x, e.y)) { pop(); return true; }
     else return true;

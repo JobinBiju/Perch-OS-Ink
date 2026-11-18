@@ -27,7 +27,8 @@ The colour-LCD original is [Perch OS](https://github.com/JobinBiju/Perch-OS).
   <img src="docs/sleep-portrait.png" alt="Sleep screen" width="32%">
 </p>
 <p>
-  <img src="docs/bookmarks-portrait.png" alt="Bookmarks" width="32%">
+  <img src="docs/highlight-portrait.png" alt="Highlighting" width="32%">
+  <img src="docs/notes-portrait.png" alt="Notes" width="32%">
   <img src="docs/goto-portrait.png" alt="Go to" width="32%">
 </p>
 
@@ -47,8 +48,10 @@ Nothing here has run on a device yet. What exists:
   Storage, Portal, About and the control centre
 - justified, hyphenated book pages in three text sizes and three line spacings, with saved places
 - settings and reading places saved to a file on the internal volume
-- bookmarks (hold anywhere on a page; listed from the Reading menu, with a bin on each) and Go to a percentage (tap
-  the progress line in the Reading menu)
+- bookmarks (tap a page's top right corner) and highlights (hold a word, tap another to stretch the selection,
+  Highlight); both are listed under Notes in the Reading menu, with a bin on each. Every highlight is also added to
+  `clippings.txt` on the internal volume, in the Kindle's "My Clippings" layout
+- Go to a percentage (tap the progress line in the Reading menu)
 - book covers from the portal's sidecar files (`name.cov`: `PC`, width, height, RGB565, 160x240), dithered to ink;
   books without one show their initials. A larger `name.cvl` (`PL`, 16-bit width and height, 8-bit grey, 480x720)
   is used for the sleep screen when it is there
@@ -119,7 +122,8 @@ The screens follow the e-paper boards of the Perch design file.
 | Reader: the Reading menu | tap the middle | |
 | Reader: back to the Library | tap the chapter name | Select |
 | Reader: next / previous page by tilting | flick the right edge down and back, or the left edge (Settings > Tilt to turn pages) | |
-| Reader: bookmark the page, or remove its mark | hold anywhere on the page | |
+| Reader: bookmark the page, or remove its mark | tap the top right corner | |
+| Reader: highlight | hold a word, tap another word to extend, then Highlight (hold a highlight to Remove it) | Select cancels |
 | Reader: go to a percentage | Reading menu, tap the progress line | Prev / Next step by 1 |
 | Control centre | swipe down from the status bar; swipe up or tap below it to close | hold Select; Prev / Next move the outline |
 

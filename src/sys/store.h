@@ -21,11 +21,14 @@ inline void save() {
 inline void begin(const char *root) {
   path = std::string(root) + "/perch.cfg"; kv.clear();
   FILE *f = fopen(path.c_str(), "r"); if (!f) return;
-  char line[256];
-  while (fgets(line, sizeof line, f)) {
-    std::string s = line; while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
+  char buf[256]; std::string s;   // lines may be longer than the buffer: bookmarks and highlights of a book are one line
+  while (fgets(buf, sizeof buf, f)) {
+    s += buf; if (s.back() != '\n' && !feof(f)) continue;
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
     size_t sp = s.find(' '); if (sp != std::string::npos && sp) kv[s.substr(0, sp)] = s.substr(sp + 1);
+    s.clear();
   }
+  if (!s.empty()) { size_t sp = s.find(' '); if (sp != std::string::npos && sp) kv[s.substr(0, sp)] = s.substr(sp + 1); }
   fclose(f);
 }
 inline std::string get(const std::string &k, const char *def = "") { auto it = kv.find(k); return it == kv.end() ? def : it->second; }
