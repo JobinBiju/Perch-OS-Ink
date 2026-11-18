@@ -40,6 +40,7 @@ struct Page : Screen {
     if (e.type == Ev::Key && e.arg == hal::ACT_NEXT) { turn(1); return true; }
     if (e.type == Ev::Key && e.arg == hal::ACT_PREV) { turn(-1); return true; }
     if (e.type == Ev::Swipe && (e.arg == DIR_LEFT || e.arg == DIR_RIGHT)) { turn(e.arg == DIR_LEFT ? 1 : -1); return true; }
+    if (e.type == Ev::Tilt) { if (cfg.tiltTurn) turn(e.arg ? 1 : -1); return true; }
     if (e.type == Ev::LongPress) { book::toggleMark(); invalidate(); return true; }   // hold anywhere: bookmark this page, or take the mark away
     if (e.type == Ev::Tap) {
       if (e.y < 56 && e.x < W() / 2) { leave(); pop(); }

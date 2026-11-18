@@ -13,11 +13,14 @@ is() { [ "$1" = "$2" ] || { echo "screens test: $3: expected \"$2\", got \"$1\""
 
 # every row with its own screen opens it, and Select comes back
 for y in 152 232; do $SIM tap:700,360 tap:400,$y expect:text key:select expect:text; done
-for y in 232 312 392; do $SIM tap:700,360 key:next key:next tap:400,$y expect:text key:select expect:text; done   # Battery, Storage, Portal
-$SIM tap:700,360 key:next key:next key:next tap:400,152 expect:text key:select expect:text   # About
+for y in 312 392; do $SIM tap:700,360 key:next key:next tap:400,$y expect:text key:select expect:text; done   # Battery, Storage
+for y in 152 232; do $SIM tap:700,360 key:next key:next key:next tap:400,$y expect:text key:select expect:text; done   # Portal, About
+# Tilt to turn pages (page 3, second row) is a switch, saved
+rm -f "$T/perch.cfg"; $SIM -root "$T" -keep tap:700,360 key:next key:next tap:400,232 expect:fast
+is "$(cfg tilt)" 1 "tilt to turn pages switched on"
 
 # the Portal shows a pairing code, and a minute later a new one: a small partial refresh
-$SIM tap:700,360 key:next key:next tap:400,392 tick expect:fast
+$SIM tap:700,360 key:next key:next key:next tap:400,152 tick expect:fast
 
 # Wi-Fi: an open network connects at a tap (the card changes); a secured one asks for its password first
 $SIM tap:700,360 tap:400,152 tap:600,284 expect:fast

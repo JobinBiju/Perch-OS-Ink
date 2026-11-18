@@ -254,7 +254,7 @@ struct Paged : Screen {
   bool onEvent(const Event &e) override {
     clamp();
     bool key = e.type == Ev::Key || e.type == Ev::KeyLong;
-    if (!key && e.type != Ev::Tick && focus >= 0) { focus = -1; invalidate(); }   // touch puts the outline away
+    if (!key && e.type != Ev::Tick && e.type != Ev::Tilt && focus >= 0) { focus = -1; invalidate(); }   // touch puts the outline away
     if (key && e.arg != hal::ACT_SELECT) {
       int d = e.arg == hal::ACT_NEXT ? 1 : -1;
       if (e.type == Ev::KeyLong || focus >= 0) moveFocus(d); else turn(d);

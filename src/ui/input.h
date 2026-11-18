@@ -6,7 +6,7 @@
 
 namespace ui {
 
-enum class Ev : uint8_t { Tap, LongPress, Swipe, Key, KeyLong, Tick, Rotate };
+enum class Ev : uint8_t { Tap, LongPress, Swipe, Key, KeyLong, Tick, Rotate, Tilt };   // Tilt: arg 1 next page, 0 previous (sys/tilt.h)
 enum Dir : uint8_t { DIR_LEFT, DIR_RIGHT, DIR_UP, DIR_DOWN };
 struct Event {
   Ev type; int16_t x, y;   // pixels, in the current rotation (touch events)

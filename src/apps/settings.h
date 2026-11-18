@@ -7,12 +7,12 @@
 namespace settings {
 using namespace ui;
 
-enum Id { R_WIFI, R_LOCATION, R_ROTATION, R_DARK, R_H24, R_SLEEP, R_UNITS, R_FULL, R_SOUNDS, R_BRIGHT, R_BATTERY, R_STORAGE, R_PORTAL, R_ABOUT, R_N };
+enum Id { R_WIFI, R_LOCATION, R_ROTATION, R_DARK, R_H24, R_SLEEP, R_UNITS, R_FULL, R_SOUNDS, R_TILT, R_BRIGHT, R_BATTERY, R_STORAGE, R_PORTAL, R_ABOUT, R_N };
 Screen *sub[R_N];   // the screen a row opens; null until it exists
 
 struct Settings : Paged {
   int rows[R_N], n = 0;
-  void build() { n = 0; for (int i = 0; i < R_N; i++) { if (i == R_BRIGHT && !hal::board().light) continue; rows[n++] = i; } }
+  void build() { n = 0; for (int i = 0; i < R_N; i++) { if (i == R_BRIGHT && !hal::board().light) continue; if (i == R_TILT && !hal::board().motion) continue; rows[n++] = i; } }
   int count() override { build(); return n; }
   int perPage() override { return (H() - CONTENT_Y - 48) / ROW_H; }
   Rect slot(int k) override { return {0, CONTENT_Y + k * ROW_H, W(), ROW_H}; }
@@ -31,6 +31,7 @@ struct Settings : Paged {
       case R_UNITS: rowValue(y, IC_THERMOMETER, "Temperature", cfg.fahrenheit ? "°F" : "°C", last); break;
       case R_FULL: snprintf(b, sizeof b, "Every %d pages", cfg.fullEvery); rowValue(y, IC_SPARKLES, "Full refresh", b, last); break;
       case R_SOUNDS: rowSwitch(y, IC_VOLUME_2, "Sounds", cfg.buzzer, last); break;
+      case R_TILT: rowSwitch(y, IC_SMARTPHONE, "Tilt to turn pages", cfg.tiltTurn, last); break;
       case R_BRIGHT: snprintf(b, sizeof b, "%d%%", cfg.bright * 100 / 255); rowValue(y, IC_SUN, "Brightness", b, last); break;
       case R_BATTERY: snprintf(b, sizeof b, "%d%%", st.batPct); rowValue(y, batteryIcon(), "Battery", b, last); break;
       case R_STORAGE: rowValue(y, IC_HARD_DRIVE, "Storage", hal::board().card ? "SD card" : "Internal", last); break;
@@ -58,6 +59,7 @@ struct Settings : Paged {
       case R_UNITS: cfg.fahrenheit = !cfg.fahrenheit; break;
       case R_FULL: cfg.fullEvery = cycle(cfg.fullEvery, FULL, 3); break;
       case R_SOUNDS: cfg.buzzer = !cfg.buzzer; break;
+      case R_TILT: cfg.tiltTurn = !cfg.tiltTurn; break;
       default: if (sub[id]) push(sub[id]); return;
     }
     store::saveSettings(); invalidate();

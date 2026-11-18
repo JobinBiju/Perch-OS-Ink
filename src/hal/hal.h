@@ -50,6 +50,7 @@ struct Clock {
 struct Motion {
   virtual int orientation() = 0;                  // rotation 0..3 that puts "up" at the top, or -1 lying flat
   virtual void armWake(bool on) = 0;              // interrupt on an orientation change
+  virtual bool accel(float &x, float &y, float &z) = 0;   // specific force in g along the panel's x (right), y (down), z (out of the glass)
   virtual ~Motion() {}
 };
 

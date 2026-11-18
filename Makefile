@@ -22,7 +22,7 @@ shots: $(SIM)
 	$(SIM) keylong:next key:next key:next shot:sim-out/home-focus.png
 	$(SIM) pull shot:sim-out/control-landscape.png rot:1 shot:sim-out/control-portrait.png
 	$(SIM) tap:700,150 shot:sim-out/weather-landscape.png key:select tap:530,360 shot:sim-out/spotify-landscape.png key:select tap:700,360 tap:400,152 shot:sim-out/wifi-landscape.png tap:600,364 shot:sim-out/keyboard-landscape.png
-	$(SIM) -card sim-data/flash rot:1 tap:350,610 shot:sim-out/weather-portrait.png key:select tap:130,730 shot:sim-out/spotify-portrait.png key:select open:settings tap:240,152 shot:sim-out/wifi-portrait.png key:select tap:240,232 shot:sim-out/location-portrait.png key:select key:next tap:240,232 shot:sim-out/battery-portrait.png key:select tap:240,312 shot:sim-out/storage-portrait.png key:select tap:240,392 shot:sim-out/portal-portrait.png key:select tap:240,472 shot:sim-out/about-portrait.png
+	$(SIM) -card sim-data/flash rot:1 tap:350,610 shot:sim-out/weather-portrait.png key:select tap:130,730 shot:sim-out/spotify-portrait.png key:select open:settings tap:240,152 shot:sim-out/wifi-portrait.png key:select tap:240,232 shot:sim-out/location-portrait.png key:select key:next tap:240,312 shot:sim-out/battery-portrait.png key:select tap:240,392 shot:sim-out/storage-portrait.png key:select tap:240,472 shot:sim-out/portal-portrait.png key:select tap:240,552 shot:sim-out/about-portrait.png
 
 test: $(SIM)
 	sh tests/refresh.sh $(SIM)

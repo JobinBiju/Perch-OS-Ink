@@ -52,6 +52,9 @@ Nothing here has run on a device yet. What exists:
 - book covers from the portal's sidecar files (`name.cov`: `PC`, width, height, RGB565, 160x240), dithered to ink;
   books without one show their initials. A larger `name.cvl` (`PL`, 16-bit width and height, 8-bit grey, 480x720)
   is used for the sleep screen when it is there
+- tilt to turn pages (off by default): a quick dip of the right or left edge and back. It ignores slow leans, a held
+  tilt, putting the device down, small movements, walking about and anything during a touch (`src/sys/tilt.h`)
+- kerning, from the fonts' own kerning tables, in the interface and in book pages
 - a sleep screen: the book being read, its cover in four greys with the title and progress, or the time without one
 - cloud sync of reading positions with the LCD Perch, through [Perch Cloud](https://github.com/JobinBiju/Perch-Cloud)
   (its README is the contract): the place is pushed when you leave a book after turning a page, and pulled when one
@@ -115,6 +118,7 @@ The screens follow the e-paper boards of the Perch design file.
 | Reader: next / previous page | tap the right / left third, or swipe left / right | Next / Prev |
 | Reader: the Reading menu | tap the middle | |
 | Reader: back to the Library | tap the chapter name | Select |
+| Reader: next / previous page by tilting | flick the right edge down and back, or the left edge (Settings > Tilt to turn pages) | |
 | Reader: bookmark the page, or remove its mark | hold anywhere on the page | |
 | Reader: go to a percentage | Reading menu, tap the progress line | Prev / Next step by 1 |
 | Control centre | swipe down from the status bar; swipe up or tap below it to close | hold Select; Prev / Next move the outline |

@@ -63,6 +63,14 @@ is "$(field "$($SIM -root "$T/flash" -keep $OPEN book)" size)" 2 "saved text siz
 is "$(field "$($SIM -root "$T/flash" -card "$T/card" $OPEN book)" lib)" 2 "card books are listed"
 is "$($SIM -root "$T/empty" tap:530,150 tap:200,200 expect:none book)" "closed lib=0" "empty library"
 
+# tilt to turn pages (Settings > Tilt to turn pages): only a deliberate flick and back turns, one page per flick
+mkdir -p "$T/tilt/books"; cp sim-data/flash/books/welcome.txt "$T/tilt/books/"; echo "tilt 1" > "$T/tilt/perch.cfg"
+TL() { field "$($SIM -root "$T/tilt" -keep $OPEN key:next "$@" book)" page | cut -d/ -f1; }
+is "$(TL tilt:next)" 3 "a flick of the right edge turns forward"
+is "$(TL tilt:prev)" 1 "a flick of the left edge turns back"
+for g in slow hold far small shake touch; do is "$(TL tilt:$g)" 2 "tilt:$g must not turn a page"; done
+echo "tilt 0" > "$T/tilt/perch.cfg"; is "$(TL tilt:next)" 2 "tilt off: no turn"
+
 # bookmarks: hold on a page to add one (a small update for the ribbon), hold again to take it away
 mkdir -p "$T/bm/books"; cp sim-data/flash/books/welcome.txt "$T/bm/books/"; BM="-root $T/bm -keep"
 $SIM $BM $OPEN long:400,240 expect:fast >/dev/null

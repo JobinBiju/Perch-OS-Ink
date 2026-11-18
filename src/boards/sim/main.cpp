@@ -11,6 +11,9 @@
 //   shot:file.png            save what the glass shows, as the device is held
 //   expect:fast|text|full|grey|none   fail unless the previous command caused exactly that refresh
 //   log                      print every refresh
+//   tilt:next|prev           a deliberate flick of the wrist (right or left edge dips 28 degrees and comes back in 0.5 s)
+//   tilt:slow|hold|far|small|shake|touch   motions that must not turn a page: a slow lean, a held tilt, setting it down,
+//                            a small flick, walking about, a flick during a touch
 //   sleep                    show the sleep screen, as the power code does before deep sleep; any touch or key wakes
 //   book                     print the open book's place: chapter, page, text size, offset, percent, and the library size
 // Options, before any command:
@@ -39,6 +42,8 @@
 #include "../../apps/weather.h"
 #include "../../apps/spotify.h"
 #include "../../apps/sleep.h"
+#include "../../sys/tilt.h"
+#include <math.h>
 
 // ---- minimal PNG writer: 8-bit greyscale, stored (uncompressed) deflate blocks ----
 static uint32_t crcTable[256];
@@ -104,12 +109,40 @@ struct SimClock : hal::Clock {   // 2026-11-17, moving with the simulated millis
   bool now(uint32_t &e) override; void set(uint32_t) override {}
 };
 static SimClock simClock;
+struct SimMotion : hal::Motion {   // an IMU: the tilt command feeds the detector directly, in the screen's axes
+  int orientation() override; void armWake(bool) override {}
+  bool accel(float &x, float &y, float &z) override { x = 0; y = -0.87f; z = 0.5f; return true; }
+};
+static SimMotion simMotion;
 static SimPanel panel;
 static SimStorage flash, card;
-static hal::Board simBoard = {"reTerminal Sticky", 20, &panel, nullptr, nullptr, nullptr, &simClock, nullptr, &flash, nullptr, nullptr, nullptr, nullptr};
+static hal::Board simBoard = {"reTerminal Sticky", 20, &panel, nullptr, nullptr, nullptr, &simClock, &simMotion, &flash, nullptr, nullptr, nullptr, nullptr};
 static uint32_t fakeMs = 0;
 hal::Board &hal::board() { return simBoard; }
 uint32_t hal::ms() { return fakeMs; }
+static tilt::Detector tiltDet;
+// roll (degrees, + = left edge dips) for t ms, at 50 samples a second; the device leans back 30 degrees; g scales the force
+static void tiltFeed(float from, float to, int ms, float jolt = 0) {
+  for (int t = 0; t < ms; t += 20) {
+    float r = (from + (to - from) * (ms > 20 ? (float)t / (ms - 20) : 1)) / 57.2958f, p = 30 / 57.2958f, g = 1 + jolt * sinf(t * 0.0126f);
+    fakeMs += 20; int d = tiltDet.feed(fakeMs, g * sinf(r), -g * cosf(r) * cosf(p), g * cosf(r) * sinf(p));
+    if (d && cfg.tiltTurn) ui::dispatch({ui::Ev::Tilt, 0, 0, (uint8_t)(d > 0)});
+  }
+}
+static void tiltGesture(const char *how) {
+  auto flick = [](float a) { tiltFeed(0, a, 200); tiltFeed(a, a, 100); tiltFeed(a, 0, 200); tiltFeed(0, 0, 200); };
+  tiltFeed(0, 0, 800);   // held still first
+  if (!strcmp(how, "next")) flick(-28);
+  else if (!strcmp(how, "prev")) flick(28);
+  else if (!strcmp(how, "slow")) { tiltFeed(0, -28, 2000); tiltFeed(-28, -28, 500); tiltFeed(-28, 0, 2000); }
+  else if (!strcmp(how, "hold")) { tiltFeed(0, -28, 200); tiltFeed(-28, -28, 3000); tiltFeed(-28, 0, 200); }
+  else if (!strcmp(how, "far")) { tiltFeed(0, -80, 300); tiltFeed(-80, 0, 300); }
+  else if (!strcmp(how, "small")) flick(-12);
+  else if (!strcmp(how, "shake")) for (int i = 0; i < 4; i++) { tiltFeed(0, -25, 200, 0.4f); tiltFeed(-25, 25, 400, 0.4f); tiltFeed(25, 0, 200, 0.4f); }
+  else if (!strcmp(how, "touch")) { tiltFeed(0, -28, 200); tiltDet.touch(fakeMs); tiltFeed(-28, -28, 100); tiltFeed(-28, 0, 200); }
+  else throw std::runtime_error(std::string("unknown tilt: ") + how);
+}
+int SimMotion::orientation() { return panel.held; }
 bool SimClock::now(uint32_t &e) { e = 1795400000u + fakeMs / 1000; return true; }
 // the stand-in Worker: PUT keeps a position only if it is newer, GET returns it or {}
 static std::string cloudDir, syncUrl, syncKey;
@@ -152,7 +185,7 @@ static ui::Input input;
 static void fail(const char *why, const char *cmd) { throw std::runtime_error(std::string(why) + ": " + cmd); }
 // a finger at a point (in pixels) for `ms`, then moved by dx,dy and lifted
 static void touch(int x, int y, int ms, int dx = 0, int dy = 0) {
-  ui::Event e; int px, py;
+  tiltDet.touch(fakeMs); ui::Event e; int px, py;
   auto sample = [&](int sx, int sy) { cv.toPanel(sx, sy, px, py); if (input.touch(cv, true, px, py, fakeMs, e)) ui::dispatch(e); };
   sample(x, y); fakeMs += ms; sample(x, y);
   if (dx || dy) { fakeMs += 40; sample(x + dx, y + dy); }
@@ -192,6 +225,7 @@ static void run(const char *c, const char *prev) {
   else if (is("keylong")) key(v, 900);
   else if (is("tick")) { int n = *v ? atoi(v) : 1; st.min += n; st.hour = (st.hour + st.min / 60) % 24; st.min %= 60; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
   else if (is("sleep")) asleep::show();
+  else if (is("tilt")) tiltGesture(v);
   else if (is("rot")) { panel.held = atoi(v) & 3; ui::dispatch({ui::Ev::Rotate, 0, 0, (uint8_t)panel.held}); }
   else if (is("open") && !strcmp(v, "settings")) ui::push(&settingsScreen);
   else if (is("open") && !strcmp(v, "books")) ui::push(&reader::libraryScreen);

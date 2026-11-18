@@ -39,7 +39,7 @@ inline void loadSettings() {
   cfg.touchWake = getInt("touchwake", cfg.touchWake); cfg.buzzer = getInt("buzzer", cfg.buzzer);
   cfg.rot = getInt("rot", cfg.rot) & 3; cfg.sleepMin = getInt("sleep", cfg.sleepMin); cfg.fullEvery = getInt("full", cfg.fullEvery);
   cfg.bright = getInt("bright", cfg.bright); cfg.fahrenheit = getInt("fahrenheit", cfg.fahrenheit);
-  cfg.wifiOn = getInt("wifion", cfg.wifiOn); cfg.bluetooth = getInt("bt", cfg.bluetooth); cfg.airplane = getInt("airplane", cfg.airplane);
+  cfg.wifiOn = getInt("wifion", cfg.wifiOn); cfg.bluetooth = getInt("bt", cfg.bluetooth); cfg.airplane = getInt("airplane", cfg.airplane); cfg.tiltTurn = getInt("tilt", cfg.tiltTurn);
   cfg.bookFont = getInt("bookfont", cfg.bookFont); cfg.bookSpacing = getInt("booksp", cfg.bookSpacing);
   std::string c = get("city", cfg.city); snprintf(cfg.city, sizeof cfg.city, "%s", c.c_str());
   cfg.autoLocation = getInt("autoloc", cfg.autoLocation); places.clear();
@@ -50,7 +50,7 @@ inline void saveSettings() {
   setInt("h24", cfg.h24); setInt("dark", cfg.dark); setInt("autorot", cfg.autoRotate);
   setInt("touchwake", cfg.touchWake); setInt("buzzer", cfg.buzzer); setInt("rot", cfg.rot); setInt("sleep", cfg.sleepMin);
   setInt("full", cfg.fullEvery); setInt("bright", cfg.bright); setInt("fahrenheit", cfg.fahrenheit);
-  setInt("wifion", cfg.wifiOn); setInt("bt", cfg.bluetooth); setInt("airplane", cfg.airplane);
+  setInt("wifion", cfg.wifiOn); setInt("bt", cfg.bluetooth); setInt("airplane", cfg.airplane); setInt("tilt", cfg.tiltTurn);
   setInt("bookfont", cfg.bookFont); setInt("booksp", cfg.bookSpacing); set("city", cfg.city);
   setInt("autoloc", cfg.autoLocation); for (int i = 0; i < 4; i++) set("place" + std::to_string(i), i < (int)places.size() ? places[i] : "");
   save();
