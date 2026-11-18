@@ -82,8 +82,13 @@ struct Home : Paged {
     bool p = portrait(); char d[40];
     cv.clear(); statusBar(false);
     snprintf(d, sizeof d, "%s, %d %s", WDAYS[st.wday % 7], st.day, MONTHS[(st.month + 11) % 12]);
-    if (p) { text(F148X, W() / 2, 120, timeText(), CENTER, BLACK, -4); text(F30, W() / 2, 210, d, CENTER); }
-    else { text(F132X, 20, 112, timeText(), LEFT, BLACK, -4); text(F28, 24, 194, d); }
+    {   // the clock, bold, with AM or PM after it on the same baseline (none in 24-hour mode); centred in portrait
+      const Font &f = p ? F128B : F116B; std::string t = timeText(); const char *ap = cfg.h24 ? "" : st.hour < 12 ? "AM" : "PM";
+      int tw = cv.textWidth(f, t.c_str(), -3), aw = *ap ? 12 + cv.textWidth(F32S, ap) : 0, cy = p ? 120 : 112;
+      int x = p ? (W() - tw - aw) / 2 : 20, base = cy + (f.ascent - f.descent + 1) / 2;
+      cv.text(f, x, base, t.c_str(), BLACK, LEFT, -3); if (*ap) cv.text(F32S, x + tw + 12, base, ap);
+    }
+    if (p) text(F30, W() / 2, 210, d, CENTER); else text(F28, 24, 194, d);
     weatherCard(slot(0)); continueCard(slot(1));
     for (int i = 0; i < NAPPS; i++) {
       Rect r = slot(2 + i); card(r);

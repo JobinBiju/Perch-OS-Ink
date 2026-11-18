@@ -24,7 +24,8 @@ SPECS = []
 for px, weights in ((20, "MSB"), (22, ["", "M", "S", "B"]), (24, ["", "S", "B"]), (26, ["", "S", "B"]), (28, ["", "S", "B"]), (30, ["", "S", "B"]), (32, "SB")):
     for w in weights: SPECS.append((f"F{px}{w}", JAKARTA, px, W[w], 14))
 SPECS += [("F44B", JAKARTA, 44, 700, 24, ASCII + ["°"]), ("F52B", JAKARTA, 52, 700, 24, DIGITS)]
-SPECS += [(f"F{px}X", JAKARTA, px, 800, 32, DIGITS) for px in (72, 84, 104, 112, 132, 148)]
+SPECS += [(f"F{px}X", JAKARTA, px, 800, 32, DIGITS) for px in (72, 84, 104, 112)]
+SPECS += [(f"F{px}B", JAKARTA, px, 700, 32, DIGITS) for px in (116, 128)]   # the Home clock, landscape and portrait
 for px in (22, 26, 32):   # reader text: small, medium, large
     SPECS += [(f"RD{px}", LIT, px, 400, 12), (f"RD{px}I", LITI, px, 400, 12), (f"RD{px}B", LIT, px, 700, 12), (f"RD{px}Z", LITI, px, 700, 12)]
 SPECS.append(("RD40B", LIT, 40, 700, 12))   # chapter titles
