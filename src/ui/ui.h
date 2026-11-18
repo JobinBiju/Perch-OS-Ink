@@ -72,13 +72,14 @@ inline void statusBar(bool showTime = true) {
   snprintf(b, sizeof b, "%d%%", st.batPct); x -= text(F22M, x, cy, b, RIGHT) + 10;
   icon(IC24, x - 12, cy, cfg.airplane ? IC_PLANE : st.wifi && cfg.wifiOn ? IC_WIFI : IC_WIFI_OFF); x -= 24 + 10;
 }
-// ---- navigation header: back chevron and title over a hairline ----
-inline void navHeader(const std::string &title) {
-  int cy = SB_H + NAV_H / 2;
-  icon(IC32, 36, cy, IC_CHEVRON_LEFT); text(F32S, 64, cy, fit(F32S, title, W() - 64 - M));
-  rule(0, CONTENT_Y - 1, W());
+// ---- navigation header: the title alone, bold. There is no back button: a swipe to the right goes back, from the
+// left edge on any screen (even one that uses swipes itself, like the page), or from anywhere on a screen that
+// does not use them; so does Select ----
+inline void navHeader(const std::string &title, int right = 0) {   // right: room kept for a button at the end
+  text(F32B, M, SB_H + NAV_H / 2, fit(F32B, title, W() - 2 * M - right));
 }
-inline bool backHit(int x, int y) { return y >= SB_H && y < CONTENT_Y && x < 120; }
+static constexpr int EDGE_PX = 40;   // a swipe starting this close to the left edge is "back"
+inline bool edgeSwipe(const Event &e) { return e.type == Ev::Swipe && e.arg == DIR_RIGHT && e.x < EDGE_PX; }
 
 // ---- controls ----
 inline void toggle(int x, int cy, bool on) {   // 72 x 40
@@ -190,6 +191,7 @@ struct Screen {
   virtual void enter() {}                                  // called each time the screen is opened
   virtual bool grey() const { return false; }              // true: needs the four grey levels, so it always full-refreshes
   virtual bool holdsRotation() const { return false; }     // true: the device turning does not turn this screen
+  virtual void onBack() {}                                 // called just before the screen is closed by "back"
   virtual ~Screen() {}
 };
 
@@ -210,9 +212,11 @@ inline void dispatch(const Event &e) {
   if (e.type == Ev::Tick) invalid = true;   // the minute changed; only the pixels that differ reach the panel
   if (overlay) { overlay->onEvent(e); return; }
   if (statusSheet && ((e.type == Ev::Swipe && e.arg == DIR_DOWN && e.y < SB_H) || (e.type == Ev::KeyLong && e.arg == hal::ACT_SELECT))) { overlay = statusSheet; overlay->enter(); invalid = true; return; }
-  Screen *s = top(); if (!s || s->onEvent(e) || depth < 2) return;
-  bool back = (e.type == Ev::Tap && backHit(e.x, e.y)) || (e.type == Ev::Swipe && e.arg == DIR_RIGHT) || (e.type == Ev::Key && e.arg == hal::ACT_SELECT);
-  if (back) pop();
+  Screen *s = top(); if (!s) return;
+  if (depth >= 2 && edgeSwipe(e)) { s->onBack(); pop(); return; }   // from the edge: back, whatever the screen does with swipes
+  if (s->onEvent(e) || depth < 2) return;
+  bool back = (e.type == Ev::Swipe && e.arg == DIR_RIGHT) || (e.type == Ev::Key && e.arg == hal::ACT_SELECT);
+  if (back) { s->onBack(); pop(); }
 }
 // Draw the top screen if anything asked for it and hand the frame to the refresh manager.
 inline void flush() {

@@ -45,7 +45,7 @@ $SIM tap:700,150 expect:text key:select expect:text tap:200,280 expect:text
 # Spotify: play / pause (604,318) and the volume stepper (752,408) are small updates; buttons reach them through focus
 $SIM tap:530,360 expect:text tap:604,318 expect:fast tap:752,408 expect:fast
 # no header: the top-left corner does nothing, a swipe right goes back
-$SIM tap:530,360 tap:60,80 expect:none swipe:right expect:text
+$SIM tap:530,360 tap:60,80 expect:none swipe:back expect:text
 $SIM tap:530,360 keylong:next key:next key:select expect:fast
 
 # Control centre (landscape): toggles at y = 108, x = 81 Wi-Fi, 208 Bluetooth, 335 Airplane, 462 Dark, 589 Rotate,

@@ -3,6 +3,7 @@
 //   tap:x,y  long:x,y        touch, in pixels of the screen as it is held
 //   touch:x0,y0,x1,y1,ms     a finger down at x0,y0 for ms milliseconds, moved to x1,y1 and lifted
 //   swipe:left|right|up|down   from the middle of the screen
+//   swipe:back               from the left edge to the right: back, on every screen
 //   pull                     swipe down from the status bar: the control centre
 //   key:prev|next|select     keylong:...
 //   tick[:n]                 n minutes pass
@@ -239,6 +240,7 @@ static void run(const char *c, const char *prev) {
   if (is("tap") && sscanf(v, "%d,%d", &x, &y) == 2) touch(x, y, 80);
   else if (is("touch") && sscanf(v, "%d,%d,%d,%d,%d", &x, &y, &x1, &y1, &ms) == 5) touch(x, y, ms < 1 ? 1 : ms, x1 - x, y1 - y);
   else if (is("long") && sscanf(v, "%d,%d", &x, &y) == 2) touch(x, y, 700);
+  else if (is("swipe") && !strcmp(v, "back")) touch(8, ui::H() / 2, 40, 160, 0);
   else if (is("swipe")) {
     int d = 120, dx = !strcmp(v, "left") ? -d : !strcmp(v, "right") ? d : 0, dy = !strcmp(v, "up") ? -d : !strcmp(v, "down") ? d : 0;
     if (!dx && !dy) fail("unknown direction", c);

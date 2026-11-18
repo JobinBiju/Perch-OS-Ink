@@ -149,12 +149,12 @@ struct Page : Screen {
     if (bk.laidW != cv.W || bk.laidH != cv.H || bk.size != cfg.bookFont || bk.spacing != cfg.bookSpacing)   // turned, or restyled from the menu
       book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page));
     cv.clear();
-    // one quiet line of chrome: back and chapter on the left, clock and battery on the right
-    icon(IC24, 28, 28, IC_CHEVRON_LEFT); icon(IC26, W() - 24 - 13, 28, batteryIcon());
+    // one quiet line of chrome: the chapter on the left (tap: the Reading menu), clock and battery on the right
+    icon(IC26, W() - 24 - 13, 28, batteryIcon());
     int tw = text(F20M, W() - 24 - 26 - 10, 28, timeText(), RIGHT);
     int rx = W() - 24 - 26 - 10 - tw - 24 - 20;   // a bookmarked page shows a ribbon left of the clock
     if (book::markHere() >= 0) { fill(rx, 0, 20, 36); for (int i = 0; i < 9; i++) fill(rx + 10 - i - 1, 27 + i, 2 + 2 * i, 1, WHITE); }   // 20 x 36, hangs from the top edge, notched 9 deep
-    text(F20M, 46, 28, fit(F20M, chapterLabel(bk.ch), rx - 24 - 46));
+    text(F20M, 24, 28, fit(F20M, chapterLabel(bk.ch), rx - 24 - 24));
     book::showNotes(); book::drawPage(cv, sel);
     if (selecting()) { drawBar(); return; }
     // footer: progress through the book as a hairline, page in chapter on the left, book percent on the right
@@ -166,6 +166,7 @@ struct Page : Screen {
   }
   void enter() override { note.clear(); sel = book::Range(); book::syncPull(); }   // has another device read further?
   void leave() { book::savePlace(); book::syncPush(); }
+  void onBack() override { leave(); }   // Select or a swipe from the left edge: back to the Library
   void turn(int d) { int ch = bk.ch; if (!book::turn(cv, d)) return; note.clear(); book::touched(); if (bk.ch != ch || ++turns % 10 == 0) book::savePlace(); invalidate(); }
   // ---- highlighting: hold a word to select it, tap another word to stretch the selection to it, then Highlight.
   // Holding a highlighted word selects the whole highlight, with Remove instead. The buttons sit at the bottom, or at
@@ -226,12 +227,11 @@ struct Page : Screen {
     if (e.type == Ev::Swipe && (e.arg == DIR_LEFT || e.arg == DIR_RIGHT)) { turn(e.arg == DIR_LEFT ? 1 : -1); return true; }
     if (e.type == Ev::Tilt) { if (cfg.tiltTurn) turn(e.arg ? 1 : -1); return true; }
     if (e.type == Ev::Tap) {
-      if (e.y < 56 && e.x < W() / 2) { leave(); pop(); }
+      if (e.y < 56 && e.x < W() / 2) { book::savePlace(); push(menu()); }   // the chapter name: the Reading menu
       else if (e.y < 56) { book::toggleMark(); invalidate(); }   // the top right corner: bookmark this page, or take the mark away
       else if (e.x < W() / 3) turn(-1); else if (e.x >= W() - W() / 3) turn(1); else { book::savePlace(); push(menu()); }   // the middle: the Reading menu, over the page
       return true;
     }
-    if (e.type == Ev::Key && e.arg == hal::ACT_SELECT) leave();   // leaving: the system's "back" follows
     if (e.type == Ev::Tick && book::notesSynced()) invalidate();   // bookmarks and highlights from another device
     if (e.type == Ev::Tick) { std::string from = book::syncApply(cv); if (!from.empty()) { note = "Synced from " + from; invalidate(); } }
     return false;

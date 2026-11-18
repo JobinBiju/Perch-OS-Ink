@@ -25,7 +25,7 @@ struct WiFi : Paged {
   void draw() override {
     clamp(); bool p = portrait(); int per = perPage(), n = count();
     cv.clear(); statusBar();
-    icon(IC32, 36, SB_H + NAV_H / 2, IC_CHEVRON_LEFT); text(F32S, 64, SB_H + NAV_H / 2, "Wi-Fi"); rule(0, CONTENT_Y - 1, W());
+    navHeader("Wi-Fi", 56 + 12);
     Rect rb = rescanBtn(); outline(rb.x, rb.y, 56, 56, 28); icon(IC26, rb.x + 28, rb.y + 28, IC_REFRESH_CW);
     Rect c = cardRect(); card(c); std::string state = st.wifi ? (p ? "Connected" : std::string("Connected · ") + st.ip) : "Not connected";
     if (p) { icon(IC40, c.x + 42, c.y + 56, st.wifi ? IC_WIFI : IC_WIFI_OFF); text(F28S, c.x + 80, c.y + 40, fit(F28S, st.wifi ? st.ssid : "Wi-Fi", 200)); text(F22, c.x + 80, c.y + 72, state); }

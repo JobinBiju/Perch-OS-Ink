@@ -30,8 +30,10 @@ is "$($SIM $OPEN key:next key:next tap:100,240 book)" "$A" "tap left = previous"
 is "$($SIM $OPEN key:next key:next swipe:right book)" "$A" "swipe right = previous"
 # as on the LCD Perch: the middle opens the Reading menu over the page, and Continue closes it again
 is "$($SIM $OPEN key:next tap:400,240 tap:580,430 book)" "$A" "the menu closes onto the same page"
-# the chapter name at the top and Select leave for the Library, which reopens the book at the same place
-for back in tap:60,28 key:select; do is "$($SIM $OPEN key:next $back tap:200,200 book)" "$A" "$back returns to the Library"; done
+# the chapter name at the top opens the Reading menu too
+is "$($SIM $OPEN key:next tap:60,28 tap:580,430 book)" "$A" "the chapter name opens the menu over the page"
+# a swipe from the left edge and Select leave for the Library, which reopens the book at the same place
+for back in swipe:back key:select; do is "$($SIM $OPEN key:next $back tap:200,200 book)" "$A" "$back returns to the Library"; done
 
 # pages run on into the next chapter and stop at the end of the book
 N=""; i=0; while [ $i -lt 60 ]; do N="$N key:next"; i=$((i + 1)); done
@@ -123,10 +125,10 @@ $SIM -root "$T/dict" $OPEN long:60,220 expect:text tap:400,432 expect:text key:s
 # cloud sync (-cloud: a folder stands in for the Worker). Leaving the page pushes its place with the time it was read
 mkdir -p "$T/sync/books" "$T/cloud"; cp sim-data/flash/books/welcome.txt "$T/sync/books/"
 CL="-root $T/sync -keep -cloud $T/cloud"
-$SIM $CL $OPEN key:next tap:60,28 >/dev/null
+$SIM $CL $OPEN key:next swipe:back >/dev/null
 grep -q '"ch":0' "$T/cloud/welcome.txt.json" || { echo "reader test: leaving the page pushes the place"; exit 1; }
 # opening and leaving without a turn pushes nothing
-rm "$T/cloud/welcome.txt.json"; $SIM $CL $OPEN tap:60,28 >/dev/null
+rm "$T/cloud/welcome.txt.json"; $SIM $CL $OPEN swipe:back >/dev/null
 [ ! -e "$T/cloud/welcome.txt.json" ] || { echo "reader test: opening is not reading"; exit 1; }
 # a newer place from another device moves the reader when the book opens; an older one does not
 printf '{"ch":2,"rel":0,"len":100,"pct":50,"t":4000000000,"dev":"Perch LCD"}' > "$T/cloud/welcome.txt.json"
@@ -135,6 +137,6 @@ printf '{"ch":0,"rel":0,"len":100,"pct":0,"t":1600000000,"dev":"Old"}' > "$T/clo
 is "$(field "$($SIM $CL $OPEN book)" ch)" 2 "an older cloud place is ignored"
 # a synced place opened and left untouched is not pushed back
 printf '{"ch":1,"rel":0,"len":100,"pct":20,"t":4000000001,"dev":"Perch"}' > "$T/cloud/welcome.txt.json"
-$SIM $CL $OPEN tap:60,28 >/dev/null; grep -q '"dev":"Perch"' "$T/cloud/welcome.txt.json" || { echo "reader test: synced place pushed back"; exit 1; }
+$SIM $CL $OPEN swipe:back >/dev/null; grep -q '"dev":"Perch"' "$T/cloud/welcome.txt.json" || { echo "reader test: synced place pushed back"; exit 1; }
 
 echo "reader tests passed"

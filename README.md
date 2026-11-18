@@ -124,11 +124,11 @@ The screens follow the e-paper boards of the Perch design file.
 | | Touch | Buttons |
 |---|---|---|
 | Open | tap | hold Prev or Next for a focus outline, move it with Prev / Next, Select |
-| Back | tap the header chevron, or swipe right | Select (when no outline is showing) |
+| Back | swipe right from the left edge (or from anywhere, where swipes aren't used) | Select (when no outline is showing) |
 | Next / previous page of a list | swipe up / down, or tap the dots | Next / Prev |
 | Reader: next / previous page | tap the right / left third, or swipe left / right | Next / Prev |
-| Reader: the Reading menu | tap the middle | |
-| Reader: back to the Library | tap the chapter name | Select |
+| Reader: the Reading menu | tap the middle, or the chapter name | |
+| Reader: back to the Library | swipe right from the left edge | Select |
 | Reader: next / previous page by tilting | flick the right edge down and back, or the left edge (Settings > Tilt to turn pages) | |
 | Reader: bookmark the page, or remove its mark | tap the top right corner | |
 | Reader: look a word up | hold the word, then Define | |

@@ -49,7 +49,6 @@ struct Spotify : Paged {
     drawPaging();
   }
   bool onEvent(const Event &e) override {
-    if (e.type == Ev::Tap && backHit(e.x, e.y)) return true;   // no back chevron here: the corner is album art
     return Paged::onEvent(e);
   }
 } spotifyScreen;

@@ -100,11 +100,9 @@ struct Portal : Screen {
   bool onEvent(const Event &e) override {
     if (e.type == Ev::Tick) { pairing::tick(); return false; }
     if (e.type == Ev::Tap && pairing::count() && inside(unpair(), e.x, e.y)) { pairing::forgetAll(); invalidate(); return true; }
-    if (e.type == Ev::Tap && backHit(e.x, e.y)) pairing::showing = false;
-    if (e.type == Ev::Key && e.arg == hal::ACT_SELECT) pairing::showing = false;
-    if (e.type == Ev::Swipe && e.arg == DIR_RIGHT) pairing::showing = false;
     return false;
   }
+  void onBack() override { pairing::showing = false; }
 } portalScreen;
 
 }  // namespace info

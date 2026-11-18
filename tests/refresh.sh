@@ -20,7 +20,7 @@ $SIM $SET expect:text key:next expect:text tap:700,152 expect:fast swipe:down ex
 $SIM $SET tap:400,459 expect:text
 
 # back: the header chevron, a swipe right, or the Select button; none of them does anything on Home
-$SIM $SET tap:36,80 expect:text $SET swipe:right expect:text $SET key:select expect:text key:select expect:none
+$SIM $SET swipe:back expect:text $SET swipe:right expect:text $SET key:select expect:text key:select expect:none
 
 # turning the device redraws with a full refresh, unless Rotation is set to a fixed angle. Tapping Rotation goes from
 # Auto to 0°, then 90°: the screen turns
