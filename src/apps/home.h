@@ -13,6 +13,7 @@ Screen *target[NAPPS];        // the screen each tile opens; null until that app
 Screen *weatherTarget;        // the weather card opens the same screen as its tile
 void (*openLastBook)();       // the continue-reading card; set by the reader
 static const char *const WDAYS[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+static const char *const WDAYS3[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
 static const char *const MONTHS[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
 
 // WMO weather code to a line icon
@@ -28,73 +29,100 @@ inline const char *weatherIcon(int code) {
 }
 inline int shownTemp(int celsius) { return cfg.fahrenheit ? (celsius * 9 + (celsius < 0 ? -2 : 2)) / 5 + 32 : celsius; }
 
+// Layout, landscape: a top band with the clock and date on the left and the weather on the right, set as open type and
+// sharing the date's baseline; a full-width rule; then the book being read as the one solid black block, its cover
+// bleeding to the edges, beside three plain keys. Portrait stacks the same pieces. Bold is kept for the time-of-day
+// figures, the temperature and the book's title.
+static const int KEYS[] = {0, 2, 3};   // Books, Spotify, Settings (the weather opens from its own lines)
+static constexpr int NKEYS = 3;
+inline int inkLeft(const Font &f, char c) { for (int i = 0; i < f.n; i++) if (f.g[i].code == (uint16_t)c) return f.g[i].dx; return 0; }
+
 struct Home : Paged {
-  // items, in focus order: weather card, continue-reading card, then the tiles
-  int count() override { return 2 + NAPPS; }
-  int perPage() override { return 2 + NAPPS; }
+  // items, in focus order: weather, the book, then the keys
+  int count() override { return 2 + NKEYS; }
+  int perPage() override { return 2 + NKEYS; }
+  int line() { return portrait() ? 226 : 236; }   // landscape: the weather's last line, which the clock band ends on
+  Rect keys() { return portrait() ? Rect{24, 672, 432, 104} : Rect{528, 288, 248, 168}; }
   Rect slot(int k) override {
     bool p = portrait();
-    if (k == 0) return p ? Rect{24, 248, 432, 140} : Rect{24, 228, 408, 116};
-    if (k == 1) return p ? Rect{24, 404, 432, 144} : Rect{24, 356, 408, 100};
-    int i = k - 2;
-    return p ? Rect{24 + (i % 2) * 224, 564 + (i / 2) * 116, 208, 100} : Rect{456 + (i % 2) * 168, 64 + (i / 2) * 204, 152, 188};
+    if (k == 0) return p ? Rect{24, 276, 432, 104} : Rect{528, 80, 248, 172};
+    if (k == 1) return p ? Rect{24, 400, 432, 248} : Rect{24, 288, 480, 168};
+    Rect b = keys(); int i = k - 2;
+    return p ? Rect{b.x + b.w * i / NKEYS, b.y, b.w / NKEYS, b.h} : Rect{b.x, b.y + b.h * i / NKEYS, b.w, b.h / NKEYS};
   }
+  Rect focusRect(int k) override { Rect r = slot(k); return k == 1 ? Rect{r.x - 6, r.y - 6, r.w + 12, r.h + 12} : Rect{r.x + 2, r.y + 4, r.w - 4, r.h - 8}; }
   void activate(int i) override {
     if (i == 0) { if (weatherTarget) push(weatherTarget); }
     else if (i == 1) { if (last.valid && openLastBook) openLastBook(); else if (target[0]) push(target[0]); }
-    else if (target[i - 2]) push(target[i - 2]);
+    else if (target[KEYS[i - 2]]) push(target[KEYS[i - 2]]);
   }
 
-  void weatherCard(const Rect &r) {
-    bool p = portrait(); char b[48]; card(r);
-    int x0 = r.x + 22, x1 = r.x + r.w - 22, top = r.y + (p ? 16 : 12), rowH = p ? 60 : 52, cy = top + rowH / 2, bot = r.y + r.h - (p ? 16 : 12) - 14;
-    if (!wx.valid) { text(F22, r.x + r.w / 2, r.y + r.h / 2, "Weather appears once Wi-Fi is set up", CENTER); return; }
-    icon(p ? IC56 : IC48, x0 + (p ? 28 : 24), cy, weatherIcon(wx.code));
-    snprintf(b, sizeof b, "%d°", shownTemp(wx.temp)); text(p ? F52B : F44B, x0 + (p ? 56 : 48) + 14, cy, b);
-    text(F24S, x1, cy - 14, wx.cond, RIGHT);
-    snprintf(b, sizeof b, "H %d° · L %d°", shownTemp(wx.hi), shownTemp(wx.lo)); text(F22, x1, cy + 14, b, RIGHT);
-    rule(x0, (top + rowH + bot - 14) / 2, x1 - x0);
-    icon(IC22, x0 + 11, bot, IC_MAP_PIN); text(F22, x0 + 30, bot, fit(F22, cfg.city, 150));
+  void weather(const Rect &r) {   // now outside, then the place and the room, each figure labelled
+    bool p = portrait(); char b[48]; int x0 = r.x, x1 = r.x + r.w, cy = r.y + 36, bot = p ? r.y + r.h - 18 : line();
+    if (!wx.valid) { text(F22M, x0, cy, "Weather appears once Wi-Fi is set up"); return; }
+    if (!p) {   // landscape: one left-aligned lockup on the column line, its top on the clock's figures
+      icon(IC48, x0 + 24, r.y + 26, weatherIcon(wx.code)); snprintf(b, sizeof b, "%d°", shownTemp(wx.temp)); text(F52B, x0 + 60, r.y + 26, b);
+      std::string l = std::string(cfg.city) + " · " + wx.cond; text(F22M, x0, r.y + 92, fit(F22M, l, r.w));
+      snprintf(b, sizeof b, "High %d°  Low %d°", shownTemp(wx.hi), shownTemp(wx.lo)); text(F22M, x0, r.y + 124, b);
+      if (st.envValid) { float t = cfg.fahrenheit ? st.inTemp * 9 / 5 + 32 : st.inTemp; snprintf(b, sizeof b, "Inside %.1f° · %d%% RH", t, (int)(st.inHum + 0.5f)); text(F22M, x0, bot, b); }
+      return;
+    }
+    icon(IC44, x0 + 22, cy, weatherIcon(wx.code));
+    snprintf(b, sizeof b, "%d°", shownTemp(wx.temp)); text(F44B, x0 + 56, cy, b);
+    text(F22M, x1, cy - 13, wx.cond, RIGHT);
+    snprintf(b, sizeof b, "%d° / %d°", shownTemp(wx.hi), shownTemp(wx.lo)); text(F22M, x1, cy + 14, b, RIGHT);
+    text(F22M, x0, bot, fit(F22M, cfg.city, 120));
     if (st.envValid) {   // boards with a sensor show the room as well
-      snprintf(b, sizeof b, "%d%%", (int)(st.inHum + 0.5f)); int x = x1 - text(F22, x1, bot, b, RIGHT) - 8;
-      icon(IC22, x - 11, bot, IC_DROPLETS); x -= 22 + 22;
-      float t = cfg.fahrenheit ? st.inTemp * 9 / 5 + 32 : st.inTemp; snprintf(b, sizeof b, "%.1f°", t);
-      x -= text(F22, x, bot, b, RIGHT) + 8; icon(IC22, x - 11, bot, IC_THERMOMETER);
+      float t = cfg.fahrenheit ? st.inTemp * 9 / 5 + 32 : st.inTemp;
+      snprintf(b, sizeof b, "%.1f°  %d%%", t, (int)(st.inHum + 0.5f)); int w = text(F22M, x1, bot, b, RIGHT);
+      caption(x1 - w - 10, bot, "INSIDE", RIGHT);
     }
   }
-  void continueCard(const Rect &r) {
-    bool p = portrait(); char b[32]; card(r);
-    int cw = p ? 64 : 44, ch = p ? 96 : 66, x = r.x + 22, cy = r.y + r.h / 2, tx = x + cw + 18, right = r.x + r.w - 18 - 28 - 18, tw = right - tx;
-    icon(IC28, r.x + r.w - 18 - 14, cy, IC_CHEVRON_RIGHT);
-    const Font &tf = p ? F26S : F24S; int lh = p ? 32 : 30; std::string lines[2];
+  void book(const Rect &r) {   // the one solid black thing: the cover to its edges, the title, how far
+    char b[32]; fill(r.x, r.y, r.w, r.h);
+    int pad = 24;
     if (!last.valid) {
-      icon(IC44, x + cw / 2, cy, IC_BOOK_OPEN);
-      text(tf, tx, cy - 14, "Nothing open yet"); text(F22, tx, cy + 16, "Pick a book from Books"); return;
+      icon(IC48, r.x + pad + 24, r.y + pad + 24, IC_BOOK_OPEN, WHITE);
+      text(F28B, r.x + pad, r.y + r.h - pad - 46, "Nothing open yet", LEFT, WHITE); text(F22M, r.x + pad, r.y + r.h - pad - 12, "Choose a book in Books", LEFT, WHITE); return;
     }
-    cover({x, cy - ch / 2, cw, ch}, last.title, F20B, last.path);
-    int n = wrap(tf, last.title, tw, 2, lines), h = (p ? 24 + 4 : 0) + n * lh + 4 + 28, y = cy - h / 2;
-    if (p) { caption(tx, y + 12, "CONTINUE READING"); y += 28; }
-    for (int i = 0; i < n; i++, y += lh) text(tf, tx, y + lh / 2, lines[i]);
-    y += 4; snprintf(b, sizeof b, "Ch %d · %d%%", last.chapter, last.pct);
-    int lw = text(F22, right, y + 14, b, RIGHT); bar(tx, y + 14, tw - lw - 12, last.pct);
+    int in = 16, ch = r.h - 2 * in, cw = ch * 2 / 3; Rect c{r.x + in, r.y + in, cw, ch};
+    fill(c.x - 1, c.y - 1, c.w + 2, c.h + 2, WHITE);   // a paper keyline
+    if (!coverImage(c, last.path, 2, 0)) cover(c, last.title, F28B, last.path);
+    int tx = c.x + cw + pad, tw = r.x + r.w - pad - tx;
+    std::string lines[3]; int n = wrap(F30B, last.title, tw, portrait() ? 3 : 2, lines);
+    for (int i = 0; i < n; i++) text(F30B, tx, r.y + pad + 14 + i * 36, lines[i], LEFT, WHITE);
+    int by = r.y + r.h - pad - 3;   // how far: chapter and percent over a 6 px bar on a 2 px track
+    snprintf(b, sizeof b, "Chapter %d", last.chapter); text(F22M, tx, by - 26, b, LEFT, WHITE);
+    snprintf(b, sizeof b, "%d%%", last.pct); text(F22M, tx + tw, by - 26, b, RIGHT, WHITE);
+    fill(tx, by - 1, tw, 2, WHITE); int f = tw * std::max(0, std::min(100, last.pct)) / 100; if (f > 0) fill(tx, by - 3, std::max(f, 6), 6, WHITE);
+  }
+  void status(int right, int cy) {   // battery and Wi-Fi, small, in the corner
+    char b[8]; int x = right, bw = 30, bh = 14;
+    outline(x - bw - 3, cy - bh / 2, bw, bh, 3, 2); fill(x - 3, cy - 3, 3, 6);
+    int fw = (bw - 8) * std::max(0, std::min(100, st.batPct)) / 100; if (fw > 0) fill(x - bw + 1, cy - bh / 2 + 4, fw, bh - 8);
+    x -= bw + 3 + 8; snprintf(b, sizeof b, "%d%%", st.batPct); x -= text(F20M, x, cy, b, RIGHT) + 12;
+    icon(IC22, x - 11, cy, cfg.airplane ? IC_PLANE : st.wifi && cfg.wifiOn ? IC_WIFI : IC_WIFI_OFF);
   }
   void draw() override {
     bool p = portrait(); char d[40];
-    cv.clear(); statusBar(false);
+    cv.clear(); if (p) statusBar(false); else status(W() - 24, 28);
     snprintf(d, sizeof d, "%s, %d %s", WDAYS[st.wday % 7], st.day, MONTHS[(st.month + 11) % 12]);
-    {   // the clock, bold, with AM or PM after it on the same baseline (none in 24-hour mode); centred in portrait
-      const Font &f = p ? F128B : F116B; std::string t = timeText(); const char *ap = cfg.h24 ? "" : st.hour < 12 ? "AM" : "PM";
-      int tw = cv.textWidth(f, t.c_str(), -3), aw = *ap ? 12 + cv.textWidth(F32S, ap) : 0, cy = p ? 120 : 112;
-      int x = p ? (W() - tw - aw) / 2 : 20, base = cy + (f.ascent - f.descent + 1) / 2;
+    {   // the clock, medium weight, with AM or PM after it on the same baseline (none in 24-hour mode); centred in portrait
+      const Font &f = F144M; std::string t = timeText(); const char *ap = cfg.h24 ? "" : st.hour < 12 ? "AM" : "PM";
+      int tw = cv.textWidth(f, t.c_str(), -3), aw = *ap ? 12 + cv.textWidth(F32S, ap) : 0, cy = p ? 136 : 166;
+      int x = p ? (W() - tw - aw) / 2 : 24 - inkLeft(f, t[0]), base = cy + (f.ascent - f.descent + 1) / 2;   // hung so the first figure's ink sits on the margin
       cv.text(f, x, base, t.c_str(), BLACK, LEFT, -3); if (*ap) cv.text(F32S, x + tw + 12, base, ap);
     }
-    if (p) text(F30, W() / 2, 210, d, CENTER); else text(F28, 24, 194, d);
-    weatherCard(slot(0)); continueCard(slot(1));
-    for (int i = 0; i < NAPPS; i++) {
-      Rect r = slot(2 + i); card(r);
-      if (p) { icon(IC44, r.x + 46, r.y + r.h / 2, APPS[i].icon); text(F26S, r.x + 86, r.y + r.h / 2, APPS[i].name); }
-      else { icon(IC56, r.x + r.w / 2, r.y + 68, APPS[i].icon); text(F26S, r.x + r.w / 2, r.y + 131, APPS[i].name, CENTER); }
+    if (p) { text(F30M, W() / 2, line(), d, CENTER); fill(24, 258, W() - 48, 2); }
+    else { snprintf(d, sizeof d, "%s %d %s", WDAYS[st.wday % 7], st.day, MONTHS[(st.month + 11) % 12]); std::string u = d; for (auto &c : u) if (c >= 'a' && c <= 'z') c -= 32; caption(24, 28, u.c_str()); }
+    weather(slot(0)); book(slot(1));
+    Rect kb = keys();
+    for (int i = 0; i < NKEYS; i++) {
+      Rect r = slot(2 + i); const char *name = APPS[KEYS[i]].name;
+      if (p) { if (i) fill(r.x, r.y + 20, 1, r.h - 40); icon(IC28, r.x + r.w / 2, r.y + r.h / 2 - 16, APPS[KEYS[i]].icon); text(F22M, r.x + r.w / 2, r.y + r.h / 2 + 22, name, CENTER); }
+      else { if (i) fill(r.x, r.y, r.w, 1); icon(IC28, r.x + 14, r.y + r.h / 2, APPS[KEYS[i]].icon); text(F26M, r.x + 46, r.y + r.h / 2, name); }
     }
+    if (p) fill(kb.x, kb.y, kb.w, 1);
     drawPaging();
   }
 };

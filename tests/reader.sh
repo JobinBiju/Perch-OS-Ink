@@ -1,8 +1,8 @@
 #!/bin/sh
 # The reader, checked in the simulator with the sample book. Usage: sh tests/reader.sh build/sim
-# Coordinates are pixels, landscape: the Books tile is at 530,150; the first Library card at 200,200.
+# Coordinates are pixels, landscape: the Books key is at 650,316; the first Library card at 200,200.
 # Reading menu: Large text 720,188; Chapters 480,360; Bookmarks 680,360; the progress line (Go to) 200,420; Continue reading 580,430.
-# Page: right third 700,240; left third 100,240; middle 400,240. Home's continue card is at 200,400.
+# Page: right third 700,240; left third 100,240; middle 400,240. Home's book card is at 200,400.
 SIM=${1:-build/sim}
 set -e
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -11,7 +11,7 @@ mkdir -p "$T/base/books"; cp sim-data/flash/books/welcome.* "$T/base/books/"; SI
 mkdir -p "$T/flash/books" "$T/card/books" "$T/empty"
 cp sim-data/flash/books/welcome.txt "$T/flash/books/"
 printf '\002Card Book\nSomeone\n\001Only chapter\nA single short paragraph.\n' > "$T/card/books/card.txt"
-OPEN="tap:530,150 tap:200,200"
+OPEN="tap:650,316 tap:200,200"
 is() { [ "$1" = "$2" ] || { echo "reader test: $3: expected \"$2\", got \"$1\""; exit 1; }; }
 field() { echo "$1" | tr ' ' '\n' | grep "^$2=" | cut -d= -f2; }
 
@@ -63,7 +63,7 @@ is "$(field "$($SIM -root "$T/flash" -keep $OPEN book)" size)" 2 "saved text siz
 
 # a card adds its books to the same list; an empty device says so and ignores taps
 is "$(field "$($SIM -root "$T/flash" -card "$T/card" $OPEN book)" lib)" 2 "card books are listed"
-is "$($SIM -root "$T/empty" tap:530,150 tap:200,200 expect:none book)" "closed lib=0" "empty library"
+is "$($SIM -root "$T/empty" tap:650,316 tap:200,200 expect:none book)" "closed lib=0" "empty library"
 
 # tilt to turn pages (Settings > Tilt to turn pages): only a deliberate flick and back turns, one page per flick
 mkdir -p "$T/tilt/books"; cp sim-data/flash/books/welcome.txt "$T/tilt/books/"; echo "tilt 1" > "$T/tilt/perch.cfg"
