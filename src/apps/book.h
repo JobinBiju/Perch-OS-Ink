@@ -199,15 +199,16 @@ inline void savePlace() {
   if (!bk.isOpen()) return;
   const Chapter &c = bk.chapters[bk.ch]; char v[80];
   snprintf(v, sizeof v, "%d %d %d %d %d %lu", bk.ch, (int)(bk.pageStart(bk.page) - c.text), (int)(c.end - c.text), bk.stamp, bk.percent(), (unsigned long)bk.posT);
-  store::set(keyFor(bk.path), v); store::set("lastbook", bk.path); store::set("lasttitle", bk.title);
-  std::string t; int num = chapterNum(c, t); last = {true, bk.title, bk.path, num ? num : bk.ch + 1, bk.percent()};
-  store::setInt("lastch", last.chapter); store::save();
+  store::set(keyFor(bk.path), v); store::set("lastbook", bk.path); store::set("lasttitle", bk.title); store::set("lastauthor", bk.author);
+  std::string t; int num = chapterNum(c, t); last = {true, bk.title, bk.path, num ? num : bk.ch + 1, bk.percent(), bk.author, (int)bk.chapters.size()};
+  store::setInt("lastch", last.chapter); store::setInt("lastnch", last.chapters); store::save();
 }
 // the book Home offers to continue, as the store remembers it
 inline void loadLast() {
   last = LastBook(); last.path = store::get("lastbook"); if (last.path.empty()) return;
   Place p; if (!loadPlace(last.path, p)) return;
   last.valid = true; last.title = store::get("lasttitle"); last.chapter = store::getInt("lastch", p.ch + 1); last.pct = p.pct;
+  last.author = store::get("lastauthor"); last.chapters = store::getInt("lastnch", 0);
 }
 inline void openChapter(const Canvas &cv, int ch, const char *at = nullptr) {
   bk.ch = ch < 0 ? 0 : ch >= (int)bk.chapters.size() ? (int)bk.chapters.size() - 1 : ch;

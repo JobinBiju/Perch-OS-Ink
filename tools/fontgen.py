@@ -25,8 +25,7 @@ for px, weights in ((20, "MSB"), (22, ["", "M", "S", "B"]), (24, ["", "M", "S", 
     for w in weights: SPECS.append((f"F{px}{w}", JAKARTA, px, W[w], 14))
 SPECS += [("F44B", JAKARTA, 44, 700, 24, ASCII + ["°"]), ("F52B", JAKARTA, 52, 700, 24, DIGITS)]
 SPECS += [(f"F{px}X", JAKARTA, px, 800, 32, DIGITS) for px in (72, 84, 104, 112)]
-SPECS += [(f"F{px}B", JAKARTA, px, 700, 32, DIGITS) for px in (116, 128)]   # the Home clock, landscape and portrait
-SPECS += [("F128M", JAKARTA, 128, 500, 32, DIGITS), ("F144M", JAKARTA, 144, 500, 32, DIGITS)]   # the Home clock at medium weight
+SPECS += [("F144M", JAKARTA, 144, 500, 32, DIGITS), ("F184M", JAKARTA, 184, 500, 32, DIGITS), ("F52M", JAKARTA, 52, 500, 24, DIGITS)]   # the Home clock and temperature at medium weight
 for px in (22, 26, 32):   # reader text: small, medium, large
     SPECS += [(f"RD{px}", LIT, px, 400, 12), (f"RD{px}I", LITI, px, 400, 12), (f"RD{px}B", LIT, px, 700, 12), (f"RD{px}Z", LITI, px, 700, 12)]
 SPECS.append(("RD40B", LIT, 40, 700, 12))   # chapter titles
@@ -83,13 +82,29 @@ def emit(name, px, ascent, descent, cap, glyphs, bits, note, kp=()):
     print(f"{name:6s} {note:44s} {len(glyphs):3d} glyphs  {len(bits):7d} bytes  {len(kp):4d} kerns")
     return L, len(bits) + len(glyphs) * 16 + len(kp) * 6
 
+# Display sizes (72 px and up) are drawn antialiased at four times the size, reduced and cut at half ink, which keeps
+# curves and diagonals even where the hinted 1-bit rasteriser leaves notches and stairs; the colon becomes two round dots.
+def display(font4, ch, px, pad, base):
+    img = Image.new("L", (px * 16, px * 16), 0); d = ImageDraw.Draw(img)
+    d.text((pad * 4, base * 4), ch, font=font4, fill=255, anchor="ls")
+    if ch == ":":   # each dot as a circle as wide as the original dot
+        box = img.getbbox(); col = img.crop(box); rows = [y for y in range(col.height) if col.crop((0, y, col.width, y + 1)).getbbox()]
+        gaps = [i for i in range(1, len(rows)) if rows[i] != rows[i - 1] + 1]; spans = [(rows[0], rows[gaps[0] - 1]), (rows[gaps[0]], rows[-1])] if gaps else [(rows[0], rows[-1])]
+        img = Image.new("L", img.size, 0); d = ImageDraw.Draw(img); r = (box[2] - box[0]) / 2; cx = (box[0] + box[2]) / 2
+        for a, b in spans: cy = box[1] + (a + b) / 2; d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
+    return img.reduce(4).point(lambda v: 255 if v >= 128 else 0)
+
 def build(name, file, px, weight, opsz, chars=CHARS):
     font = load(file, px, weight, opsz); pad = px * 2; base = int(pad * 1.5); glyphs, bits = [], bytearray()
+    big = load(file, px * 4, weight, opsz) if px >= 72 else None   # display figures: drawn smooth at 4x, then thresholded
     for ch in sorted(set(chars)):
         adv = max(1, round(font.getlength(ch)))
         if ch == " ": adv = max(adv, -(-px * 27 // 100))
-        img = Image.new("L", (px * 4, px * 4), 0); d = ImageDraw.Draw(img); d.fontmode = "1"
-        d.text((pad, base), ch, font=font, fill=255, anchor="ls"); box = img.getbbox()
+        if big: img = display(big, ch, px, pad, base)
+        else:
+            img = Image.new("L", (px * 4, px * 4), 0); d = ImageDraw.Draw(img); d.fontmode = "1"
+            d.text((pad, base), ch, font=font, fill=255, anchor="ls")
+        box = img.getbbox()
         if not box: glyphs.append((ord(ch), adv, 0, 0, 0, 0, 0)); continue
         glyphs.append((ord(ch), adv, box[0] - pad, base - box[1], box[2] - box[0], box[3] - box[1], len(bits))); bits += pack(img.crop(box))
     by = {g[0]: g for g in glyphs}; ascent, descent = font.getmetrics()   # the line box CSS centres text in
