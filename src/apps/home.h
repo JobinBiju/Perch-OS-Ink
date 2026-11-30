@@ -48,35 +48,34 @@ struct Home : Paged {
   void weatherCard(const Rect &r) {
     bool p = portrait(); char b[48]; card(r);
     int x0 = r.x + 22, x1 = r.x + r.w - 22, top = r.y + (p ? 16 : 12), rowH = p ? 60 : 52, cy = top + rowH / 2, bot = r.y + r.h - (p ? 16 : 12) - 14;
-    if (!wx.valid) { text(F22, r.x + r.w / 2, r.y + r.h / 2, "Weather appears once Wi-Fi is set up", CENTER); return; }
+    if (!wx.valid) { text(F22M, r.x + r.w / 2, r.y + r.h / 2, "Weather appears once Wi-Fi is set up", CENTER); return; }
     icon(p ? IC56 : IC48, x0 + (p ? 28 : 24), cy, weatherIcon(wx.code));
     snprintf(b, sizeof b, "%d°", shownTemp(wx.temp)); text(p ? F52B : F44B, x0 + (p ? 56 : 48) + 14, cy, b);
     text(F24S, x1, cy - 14, wx.cond, RIGHT);
-    snprintf(b, sizeof b, "H %d° · L %d°", shownTemp(wx.hi), shownTemp(wx.lo)); text(F22, x1, cy + 14, b, RIGHT);
+    snprintf(b, sizeof b, "H %d°   L %d°", shownTemp(wx.hi), shownTemp(wx.lo)); text(F22M, x1, cy + 14, b, RIGHT);
     rule(x0, (top + rowH + bot - 14) / 2, x1 - x0);
-    icon(IC22, x0 + 11, bot, IC_MAP_PIN); text(F22, x0 + 30, bot, fit(F22, cfg.city, 150));
+    icon(IC22, x0 + 11, bot, IC_MAP_PIN); text(F22M, x0 + 30, bot, fit(F22M, cfg.city, 150));
     if (st.envValid) {   // boards with a sensor show the room as well
-      snprintf(b, sizeof b, "%d%%", (int)(st.inHum + 0.5f)); int x = x1 - text(F22, x1, bot, b, RIGHT) - 8;
+      snprintf(b, sizeof b, "%d%%", (int)(st.inHum + 0.5f)); int x = x1 - text(F22M, x1, bot, b, RIGHT) - 8;
       icon(IC22, x - 11, bot, IC_DROPLETS); x -= 22 + 22;
       float t = cfg.fahrenheit ? st.inTemp * 9 / 5 + 32 : st.inTemp; snprintf(b, sizeof b, "%.1f°", t);
-      x -= text(F22, x, bot, b, RIGHT) + 8; icon(IC22, x - 11, bot, IC_THERMOMETER);
+      x -= text(F22M, x, bot, b, RIGHT) + 8; icon(IC22, x - 11, bot, IC_HOUSE);   // the room, not the forecast
     }
   }
   void continueCard(const Rect &r) {
     bool p = portrait(); char b[32]; card(r);
-    int cw = p ? 64 : 44, ch = p ? 96 : 66, x = r.x + 22, cy = r.y + r.h / 2, tx = x + cw + 18, right = r.x + r.w - 18 - 28 - 18, tw = right - tx;
-    icon(IC28, r.x + r.w - 18 - 14, cy, IC_CHEVRON_RIGHT);
+    int cw = p ? 64 : 44, ch = p ? 96 : 66, x = r.x + 22, cy = r.y + r.h / 2, tx = x + cw + 18, right = r.x + r.w - 22, tw = right - tx;   // the text and the bar run to the same inset as the weather card
     const Font &tf = p ? F26S : F24S; int lh = p ? 32 : 30; std::string lines[2];
     if (!last.valid) {
       icon(IC44, x + cw / 2, cy, IC_BOOK_OPEN);
-      text(tf, tx, cy - 14, "Nothing open yet"); text(F22, tx, cy + 16, "Pick a book from Books"); return;
+      text(tf, tx, cy - 14, "Nothing open yet"); text(F22M, tx, cy + 16, "Pick a book from Books"); return;
     }
     cover({x, cy - ch / 2, cw, ch}, last.title, F20B, last.path);
     int n = wrap(tf, last.title, tw, 2, lines), h = (p ? 24 + 4 : 0) + n * lh + 4 + 28, y = cy - h / 2;
     if (p) { caption(tx, y + 12, "CONTINUE READING"); y += 28; }
     for (int i = 0; i < n; i++, y += lh) text(tf, tx, y + lh / 2, lines[i]);
-    y += 4; snprintf(b, sizeof b, "Ch %d · %d%%", last.chapter, last.pct);
-    int lw = text(F22, right, y + 14, b, RIGHT); bar(tx, y + 14, tw - lw - 12, last.pct);
+    y += 4; snprintf(b, sizeof b, "%d%%", last.pct); int lw = text(F22S, right, y + 14, b, RIGHT);   // chapter, the bar, then the percent at its end
+    snprintf(b, sizeof b, "Ch %d", last.chapter); int cwid = text(F22M, tx, y + 14, b); bar(tx + cwid + 12, y + 14, tw - cwid - lw - 24, last.pct);
   }
   void draw() override {
     bool p = portrait(); char d[40];
@@ -88,11 +87,11 @@ struct Home : Paged {
       int x = p ? (W() - tw - aw) / 2 : 20, base = cy + (f.ascent - f.descent + 1) / 2;
       cv.text(f, x, base, t.c_str(), BLACK, LEFT, -3); if (*ap) cv.text(F32S, x + tw + 12, base, ap);
     }
-    if (p) text(F30, W() / 2, 210, d, CENTER); else text(F28, 24, 194, d);
+    if (p) text(F30M, W() / 2, 210, d, CENTER); else text(F28M, 24, 194, d);
     weatherCard(slot(0)); continueCard(slot(1));
     for (int i = 0; i < NAPPS; i++) {
       Rect r = slot(2 + i); card(r);
-      if (p) { icon(IC44, r.x + 46, r.y + r.h / 2, APPS[i].icon); text(F26S, r.x + 86, r.y + r.h / 2, APPS[i].name); }
+      if (p) { icon(IC40, r.x + 24 + 20, r.y + r.h / 2, APPS[i].icon); text(F26S, r.x + 24 + 40 + 14, r.y + r.h / 2, APPS[i].name); }   // a 40 px glyph box and one label edge, 24 in from the border
       else { icon(IC56, r.x + r.w / 2, r.y + 68, APPS[i].icon); text(F26S, r.x + r.w / 2, r.y + 131, APPS[i].name, CENTER); }
     }
     drawPaging();
