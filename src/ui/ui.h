@@ -246,7 +246,7 @@ struct Paged : Screen {
   void drawPaging() {
     int n = pages(), cy = dotsY(), x = dotsX() - (n * 14 + (n - 1) * 10) / 2;
     if (n > 1) for (int i = 0; i < n; i++, x += 24) { if (i == page) cv.fillCircle(x + 7, cy, 7, BLACK); else outline(x, cy - 7, 14, 14, 7); }
-    if (focus >= 0 && focus / perPage() == page) { Rect r = focusRect(focus % perPage()); if (r.w > 0) outline(r.x, r.y, r.w, r.h, 16, 4); }   // an empty rect: the screen shows focus itself
+    if (focus >= 0 && focus / perPage() == page) { Rect r = focusRect(focus % perPage()); outline(r.x, r.y, r.w, r.h, 16, 4); }
   }
   void moveFocus(int d) {
     int per = perPage(), n = count(); if (!n) return;

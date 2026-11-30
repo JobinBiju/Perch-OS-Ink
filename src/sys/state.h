@@ -41,7 +41,7 @@ std::vector<Network> networks;
 std::vector<std::string> places;   // cities chosen before, most recent first
 
 // the book the Home card offers to continue
-struct LastBook { bool valid = false; std::string title, path; int chapter = 0, pct = 0; std::string author; int chapters = 0; };
+struct LastBook { bool valid = false; std::string title, path; int chapter = 0, pct = 0; };
 
 void (*radiosChanged)();   // set by the board's network service: act on cfg.wifiOn, cfg.bluetooth, cfg.airplane
 void (*sleepNow)();        // set by the power manager
