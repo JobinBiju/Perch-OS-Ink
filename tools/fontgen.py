@@ -25,7 +25,7 @@ for px, weights in ((20, "MSB"), (22, ["", "M", "S", "B"]), (24, ["", "M", "S", 
     for w in weights: SPECS.append((f"F{px}{w}", JAKARTA, px, W[w], 14))
 SPECS += [("F44B", JAKARTA, 44, 700, 24, ASCII + ["°"]), ("F52B", JAKARTA, 52, 700, 24, DIGITS)]
 SPECS += [(f"F{px}X", JAKARTA, px, 800, 32, DIGITS) for px in (72, 84, 104, 112)]
-SPECS += [("F144M", JAKARTA, 144, 500, 32, DIGITS), ("F184M", JAKARTA, 184, 500, 32, DIGITS), ("F52M", JAKARTA, 52, 500, 24, DIGITS)]   # the Home clock and temperature at medium weight
+SPECS += [("F144M", JAKARTA, 144, 500, 32, DIGITS), ("F184M", JAKARTA, 184, 500, 32, DIGITS), ("F168M", JAKARTA, 168, 500, 32, DIGITS), ("F52M", JAKARTA, 52, 500, 24, DIGITS)]   # the Home clock and temperature at medium weight
 for px in (22, 26, 32):   # reader text: small, medium, large
     SPECS += [(f"RD{px}", LIT, px, 400, 12), (f"RD{px}I", LITI, px, 400, 12), (f"RD{px}B", LIT, px, 700, 12), (f"RD{px}Z", LITI, px, 700, 12)]
 SPECS.append(("RD40B", LIT, 40, 700, 12))   # chapter titles
@@ -90,7 +90,7 @@ def display(font4, ch, px, pad, base):
     if ch == ":":   # each dot as a circle as wide as the original dot
         box = img.getbbox(); col = img.crop(box); rows = [y for y in range(col.height) if col.crop((0, y, col.width, y + 1)).getbbox()]
         gaps = [i for i in range(1, len(rows)) if rows[i] != rows[i - 1] + 1]; spans = [(rows[0], rows[gaps[0] - 1]), (rows[gaps[0]], rows[-1])] if gaps else [(rows[0], rows[-1])]
-        img = Image.new("L", img.size, 0); d = ImageDraw.Draw(img); r = (box[2] - box[0]) / 2; cx = (box[0] + box[2]) / 2
+        img = Image.new("L", img.size, 0); d = ImageDraw.Draw(img); r = (box[2] - box[0]) * .4; cx = (box[0] + box[2]) / 2
         for a, b in spans: cy = box[1] + (a + b) / 2; d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
     return img.reduce(4).point(lambda v: 255 if v >= 128 else 0)
 

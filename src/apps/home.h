@@ -41,15 +41,16 @@ struct Home : Paged {
   // items, in focus order: weather, the book, then the keys
   int count() override { return 2 + NKEYS; }
   int perPage() override { return 2 + NKEYS; }
-  const Font &clockFont() { return portrait() ? F144M : F184M; }
-  int clockCy() { return portrait() ? 180 : 150; }
-  int capTop() { return clockCy() - clockFont().cap / 2; }
-  int baseLine() { return clockCy() + clockFont().cap / 2; }
+  // portrait: the clock fills the measure in 24-hour mode; with AM or PM after it, a size down
+  const Font &clockFont() { return !portrait() ? F184M : cfg.h24 ? F168M : F144M; }
+  int capTop() { return portrait() ? 76 : 150 - clockFont().cap / 2; }
+  int baseLine() { return capTop() + clockFont().cap; }
+  int rule() { return baseLine() + 44; }   // portrait: the heavy rule under the clock
   Rect keys() { return portrait() ? Rect{24, 700, 432, 76} : Rect{24, 416, 752, 56}; }
   Rect slot(int k) override {
     bool p = portrait();
-    if (k == 0) return p ? Rect{24, 290, 432, 136} : Rect{528, capTop(), 248, baseLine() - capTop()};
-    if (k == 1) return p ? Rect{24, 476, 432, 152} : Rect{24, baseLine() + 36, 752, 128};
+    if (k == 0) return p ? Rect{24, rule() + 44, 432, 92} : Rect{528, capTop(), 248, baseLine() - capTop()};
+    if (k == 1) return p ? Rect{24, rule() + 44 + 92 + 80, 432, 700 - 44 - (rule() + 44 + 92 + 80)} : Rect{24, baseLine() + 36, 752, 128};
     Rect b = keys(); int i = k - 2; return {b.x + b.w * i / NKEYS, b.y, b.w / NKEYS, b.h};
   }
   Rect focusRect(int k) override { Rect r = slot(k); return k < 2 ? Rect{r.x - 8, r.y - 8, r.w + 16, r.h + 16} : Rect{0, 0, 0, 0}; }   // keys show focus by inverting
@@ -64,12 +65,14 @@ struct Home : Paged {
     if (!wx.valid) { text(F22M, x0, r.y + 20, "Weather appears once Wi-Fi is set up"); return; }
     snprintf(b, sizeof b, "%d°", shownTemp(wx.temp));
     int tw = cv.text(F52M, x0, r.y + F52M.cap, b); icon(IC44, x0 + tw + 14 + 22, r.y + F52M.cap / 2, weatherIcon(wx.code));
-    if (p) {   // the temperature and its sky; then the sky in words with high and low set right; then the room
-      int cy = r.y + F52M.cap + 40, hx = x1; snprintf(b, sizeof b, "%d°", shownTemp(wx.lo)); hx -= text(F24M, hx, cy, b, RIGHT) + 6; hx -= caption(hx, cy, "L", RIGHT) + 18;
-      snprintf(b, sizeof b, "%d°", shownTemp(wx.hi)); hx -= text(F24M, hx, cy, b, RIGHT) + 6; hx -= caption(hx, cy, "H", RIGHT);
-      text(F24M, x0, cy, fit(F24M, wx.cond, hx - 16 - x0));
-      if (st.envValid) { float t = cfg.fahrenheit ? st.inTemp * 9 / 5 + 32 : st.inTemp; int y = r.y + r.h - 14;
-        caption(x0, y, "INSIDE"); snprintf(b, sizeof b, "%.1f°  ·  %d%% humidity", t, (int)(st.inHum + 0.5f)); text(F22M, x0 + 96, y, b); }
+    if (p) {   // quiet labels, heavier figures in two fixed columns: high and low on the temperature's line, the room below
+      int c2 = x1, c1 = x1 - 116, y = r.y + F52M.cap / 2;
+      auto cell = [&](int right, int cy, const char *label, const char *v) { int w = text(F24S, right, cy, v, RIGHT); text(F20M, right - w - 8, cy + 1, label, RIGHT, BLACK, 2); };
+      snprintf(b, sizeof b, "%d°", shownTemp(wx.hi)); cell(c1, y, "H", b); snprintf(b, sizeof b, "%d°", shownTemp(wx.lo)); cell(c2, y, "L", b);
+      y = r.y + r.h - 12; std::string u = wx.cond; for (auto &c : u) if (c >= 'a' && c <= 'z') c -= 32;
+      if (st.envValid) { float t = cfg.fahrenheit ? st.inTemp * 9 / 5 + 32 : st.inTemp;
+        snprintf(b, sizeof b, "%.1f°", t); cell(c1, y, "IN", b); snprintf(b, sizeof b, "%d%%", (int)(st.inHum + 0.5f)); cell(c2, y, "RH", b); }
+      text(F20M, x0, y + 1, fit(F20M, u, c1 - 150 - x0), LEFT, BLACK, 2);
       return;
     }
     if (!p && width(F22M, wx.cond) <= r.w - tw - 90) text(F22M, x1, r.y + F52M.cap / 2, wx.cond, RIGHT);   // landscape: the sky in words only if it fits
@@ -80,7 +83,20 @@ struct Home : Paged {
     if (st.envValid) { float t = cfg.fahrenheit ? st.inTemp * 9 / 5 + 32 : st.inTemp; snprintf(b, sizeof b, "%.1f° · %d%% RH", t, (int)(st.inHum + 0.5f)); row("INSIDE", b); }
   }
   void book(const Rect &r) {   // one compact line: the small cover, then the book and how far
-    char b[48]; int ch = r.h, cw = ch * 2 / 3, tx = r.x + cw + 20, tw = r.x + r.w - tx;
+    char b[48];
+    if (portrait() && last.valid) {   // the cover and the book's lines over one full-width progress rule with a tick a chapter
+      int by = r.y + r.h - 5, chh = r.h - 28, cw = chh * 2 / 3, tx = r.x + cw + 20, tw = r.x + r.w - tx;
+      Rect c{r.x, r.y, cw, chh}; if (!coverImage(c, last.path, 2, 0)) cover(c, last.title, F22B, last.path);
+      text(F20M, tx, r.y + 9, "CONTINUE READING", LEFT, BLACK, 2);
+      std::string lines[2]; int n = wrap(RD32, last.title, tw, 2, lines);
+      for (int i = 0; i < n; i++) text(RD32, tx, r.y + 46 + i * 36, lines[i]);
+      if (!last.author.empty()) text(RD22I, tx, r.y + 46 + n * 36 - 4, fit(RD22I, last.author, tw));
+      if (last.chapters > 0) snprintf(b, sizeof b, "CHAPTER %d OF %d", last.chapter, last.chapters); else snprintf(b, sizeof b, "CHAPTER %d", last.chapter);
+      text(F20M, tx, r.y + chh - 9, b, LEFT, BLACK, 2); snprintf(b, sizeof b, "%d%%", last.pct); text(F24S, r.x + r.w, r.y + chh - 10, b, RIGHT);
+      fill(r.x, by, r.w, 1); int f = r.w * std::max(0, std::min(100, last.pct)) / 100; if (f > 0) fill(r.x, by - 4, std::max(f, 6), 8);
+      for (int i = 1; i < last.chapters && last.chapters <= 60; i++) { int x = r.x + r.w * i / last.chapters; fill(x, by - 6, 1, 13, x < r.x + f ? WHITE : BLACK); }
+      return;
+    } int ch = r.h, cw = ch * 2 / 3, tx = r.x + cw + 20, tw = r.x + r.w - tx;
     if (!last.valid) {
       icon(IC44, r.x + cw / 2, r.y + ch / 2, IC_BOOK_OPEN); caption(tx, r.y + 14, "NOTHING OPEN YET");
       text(RD26B, tx, r.y + 52, "Choose a book in Books"); return;
@@ -91,8 +107,9 @@ struct Home : Paged {
     if (!last.author.empty()) text(F22M, tx, r.y + 74, fit(F22M, last.author, tw));
     int by = r.y + r.h - 3;
     if (last.chapters > 0) snprintf(b, sizeof b, "Chapter %d of %d", last.chapter, last.chapters); else snprintf(b, sizeof b, "Chapter %d", last.chapter);
-    text(F22M, tx, by - 22, b); snprintf(b, sizeof b, "%d%%", last.pct); text(F22M, tx + tw, by - 22, b, RIGHT);
-    fill(tx, by, tw, 1); int f = tw * std::max(0, std::min(100, last.pct)) / 100; if (f > 0) fill(tx, by - 3, std::max(f, 6), 6);
+    { std::string u = b; for (auto &c : u) if (c >= 'a' && c <= 'z') c -= 32; caption(tx, by - 24, u.c_str()); }
+    snprintf(b, sizeof b, "%d%%", last.pct); caption(tx + tw, by - 24, b, RIGHT);
+    fill(tx, by, tw, 1); int f = tw * std::max(0, std::min(100, last.pct)) / 100; if (f > 0) { fill(tx, by - 4, std::max(f, 6), 8); fill(tx + std::max(f, 6), by - 8, 2, 16); }
   }
   void status(int right, int cy) {   // landscape: Wi-Fi, and the battery drawn at its level; the figure only when it is low
     char b[8]; int x = right, bw = 30, bh = 14;
@@ -106,27 +123,25 @@ struct Home : Paged {
     cv.clear(); if (p) statusBar(false); else status(W() - 24, 28);
     {   // the clock, medium weight, with AM or PM after it on the same baseline (none in 24-hour mode); centred in portrait
       const Font &f = clockFont(); std::string t = timeText(); const char *ap = cfg.h24 ? "" : st.hour < 12 ? "AM" : "PM";
-      int tw = cv.textWidth(f, t.c_str(), -3), aw = *ap ? 12 + cv.textWidth(F32S, ap) : 0;
-      int x = 24 - inkLeft(f, t[0]); (void)aw;   // hung so the first figure's ink sits on the margin
-      cv.text(f, x, baseLine(), t.c_str(), BLACK, LEFT, -3); if (*ap) cv.text(F32S, x + tw + 12, baseLine(), ap);
+      int tr = -3, x = 24 - inkLeft(f, t[0]);   // hung so the first figure's ink sits on the margin
+      if (p && !*ap && t.size() > 1) { int ink = cv.textWidth(f, t.c_str(), 0) - 2 * inkLeft(f, t[0]); tr = std::max(-8, std::min(6, (W() - 48 - ink) / (int)(t.size() - 1))); }   // portrait: tracked to end on the right margin
+      int tw = cv.textWidth(f, t.c_str(), tr);
+      cv.text(f, x, baseLine(), t.c_str(), BLACK, LEFT, tr); if (*ap) cv.text(F32S, x + tw + 12, baseLine(), ap);
     }
-    if (p) { snprintf(d, sizeof d, "%s %d %s", WDAYS[st.wday % 7], st.day, MONTHS[(st.month + 11) % 12]); std::string u = d; for (auto &c : u) if (c >= 'a' && c <= 'z') c -= 32; caption(24, 88, u.c_str()); }
+    if (p) { snprintf(d, sizeof d, "%s %d %s", WDAYS[st.wday % 7], st.day, MONTHS[(st.month + 11) % 12]); std::string u = d; for (auto &c : u) if (c >= 'a' && c <= 'z') c -= 32; caption(24, SB_H / 2, u.c_str()); }
     else {   // the dated line: day, date and place, tracked
       snprintf(d, sizeof d, "%s %d %s · %s", WDAYS[st.wday % 7], st.day, MONTHS[(st.month + 11) % 12], cfg.city);
       std::string u = d; for (auto &c : u) if (c >= 'a' && c <= 'z') c -= 32; caption(24, 28, u.c_str());
     }
     Rect wr = slot(0), br = slot(1), kb = keys();
-    if (p) { fill(24, 262, W() - 48, 3); fill(24, br.y - 24, W() - 48, 1); } else fill(24, br.y - 18, W() - 48, 2);
+    if (p) { fill(24, rule(), W() - 48, 3); fill(24, br.y - 40, W() - 48, 1); } else fill(24, br.y - 18, W() - 48, 2);
     weather(wr); book(br);
-    fill(kb.x, kb.y, kb.w, p ? 1 : 1);
+    fill(kb.x, kb.y, kb.w, p ? 3 : 1);
     for (int i = 0; i < NKEYS; i++) {   // equal cells between hairlines; the focused one inverted
       Rect r = slot(2 + i); const char *name = APPS[KEYS[i]].name; bool on = focus == 2 + i; Ink k = on ? WHITE : BLACK;
       std::string u = name; for (auto &c : u) if (c >= 'a' && c <= 'z') c -= 32;
-      if (p) {   // text only, on one baseline: first set left, last set right
-        Align al = i == 0 ? LEFT : i == NKEYS - 1 ? RIGHT : CENTER; int tx = i == 0 ? r.x : i == NKEYS - 1 ? r.x + r.w : r.x + r.w / 2, lw = width(F26M, name);
-        if (on) { int bx = al == LEFT ? tx - 10 : al == RIGHT ? tx - lw - 10 : tx - lw / 2 - 10; fill(bx, r.y + 14, lw + 20, r.h - 28); }
-        text(F26M, tx, r.y + r.h / 2, name, al, k); continue; }
-      if (on) fill(r.x, r.y + 1, r.w, r.h - 1); else if (i) fill(r.x, r.y + 16, 1, r.h - 32);
+      if (on) fill(r.x, r.y + 1, r.w, r.h - 1); else if (i) { if (p) fill(r.x, r.y, 1, r.h); else fill(r.x, r.y + 20, 1, r.h - 40); }
+      if (p) caption(r.x + r.w / 2, r.y + r.h / 2, u.c_str(), CENTER, k);   // three equal cells of small capitals
       else { int lw = width(F20S, u, 2); int gx = r.x + (r.w - 28 - 12 - lw) / 2; icon(IC28, gx + 14, r.y + r.h / 2, APPS[KEYS[i]].icon, k); caption(gx + 40, r.y + r.h / 2, u.c_str(), LEFT, k); }
     }
     drawPaging();
