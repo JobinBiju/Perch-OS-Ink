@@ -207,6 +207,7 @@ struct Screen {
 Refresher refresher;
 Screen *stack[8]; int depth = 0; bool invalid = false;
 Screen *overlay = nullptr;       // drawn over the top screen and given every event while it is up
+void (*powerKey)() = nullptr;   // set by a board: a short press of Select that no screen used (no outline to open, nothing to cancel) sleeps instead of going back
 Screen *statusSheet = nullptr;   // the overlay a swipe down from the status bar, or holding Select, brings up
 inline Screen *top() { return depth ? stack[depth - 1] : nullptr; }
 inline void invalidate() { invalid = true; }
@@ -223,6 +224,7 @@ inline void dispatch(const Event &e) {
   Screen *s = top(); if (!s) return;
   if (depth >= 2 && edgeSwipe(e)) { s->onBack(); pop(); return; }   // from the edge: back, whatever the screen does with swipes
   if (s->onEvent(e) || depth < 2) return;
+  if (powerKey && e.type == Ev::Key && e.arg == hal::ACT_SELECT) { powerKey(); return; }   // on a board whose Select is also its power button
   bool back = (e.type == Ev::Swipe && e.arg == DIR_RIGHT) || (e.type == Ev::Key && e.arg == hal::ACT_SELECT);
   if (back) { s->onBack(); pop(); }
 }
