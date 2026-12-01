@@ -1,7 +1,8 @@
 // Perch OS on the Seeed reTerminal Sticky: the drivers behind the hal interfaces, and the loop that feeds the UI.
 // Native landscape is with the three buttons along the bottom edge and USB-C on the left.
-// Working: the panel (SSD1677), touch (GT911), buttons, battery gauge, clock, room sensor, buzzer, books on the flash.
-// Not yet: Wi-Fi and the services on it, sleep, the microSD card, auto-rotation, the SSD2677 panel some units carry.
+// Working: the panel (SSD1677), touch (GT911), buttons, battery gauge, clock, room sensor, buzzer, books on the flash,
+// Wi-Fi with the time, cloud sync and the cloud shelf (net.h).
+// Not yet: weather, Spotify, the portal's web server, sleep, the microSD card, auto-rotation, the SSD2677 panel.
 #include <Arduino.h>
 #include <SPI.h>
 #include <Wire.h>
@@ -19,6 +20,7 @@
 #include "../../apps/weather.h"
 #include "../../apps/spotify.h"
 #include "../../apps/sleep.h"
+#include "net.h"
 using namespace pin;
 
 // ---- the panel: SSD1677, 800 x 480. Its columns run right to left as the device is held, so rows are sent mirrored.
@@ -173,6 +175,12 @@ struct StickyEnv : hal::Env {   // SHT40
     c = -45 + 175.0f * (b[0] << 8 | b[1]) / 65535; h = -6 + 125.0f * (b[3] << 8 | b[4]) / 65535; return true;
   }
 };
+// LSM6DS3TR-C. Its axes are not mapped to the panel's yet: for now the loop only logs which way gravity points.
+static bool imuRaw(float &x, float &y, float &z) {
+  static bool on = false; if (!on) { uint8_t v = 0x40; wr1(0x6A, 0x10, &v, 1); on = true; delay(20); }   // accelerometer at 104 Hz, 2 g
+  uint8_t b[6]; if (!rd1(0x6A, 0x28, b, 6)) return false;
+  x = (int16_t)(b[0] | b[1] << 8) * 0.000061f; y = (int16_t)(b[2] | b[3] << 8) * 0.000061f; z = (int16_t)(b[4] | b[5] << 8) * 0.000061f; return true;
+}
 struct StickyBuzzer : hal::Buzzer { void tone(int hz, int ms) override { ::tone(BUZZER, hz, ms); } };
 struct StickyFlash : hal::Storage {
   bool up = false;
@@ -219,6 +227,29 @@ static void readStatus() {
   float c, h; if (env.read(c, h)) { st.envValid = true; st.inTemp = c; st.inHum = h; }
 }
 
+// a line typed over serial. Secrets are never echoed back.
+static void command() {
+  static std::string line;
+  while (Serial.available()) {
+    char c = Serial.read(); if (c != '\n' && c != '\r') { if (line.size() < 400) line += c; continue; }
+    std::string l = line; line.clear(); if (l.empty()) continue;
+    auto arg = [&](size_t &i) { while (i < l.size() && l[i] == ' ') i++; size_t s = i; while (i < l.size() && l[i] != ' ') i++; return l.substr(s, i - s); };
+    size_t i = 0; std::string w = arg(i);
+    if (w == "r") ui::setRotation((cfg.rot + 1) & 3);
+    else if (w == "f") { ui::refresher.forceFull = true; ui::invalidate(); }
+    else if (w == "t") touch.log = !touch.log;
+    else if (w == "shelf") { shelf::check(); Serial.printf("shelf: checking (last error: %s)\n", shelf::err.c_str()); }
+    else if (w == "tz") { store::set("tz", arg(i)); store::save(); Serial.println("tz: saved"); }
+    else if (w == "wifi") { std::string ssid = arg(i); while (i < l.size() && l[i] == ' ') i++; net::connect(ssid, l.substr(i)); }   // a name without spaces; the rest is the password
+    else if (w == "sync") {
+      std::string url = arg(i), key = arg(i); if (url == "off") url = key = "";
+      Serial.println(cloud::configure(url, key) ? (url.empty() ? "sync: off" : "sync: saved") : "sync: needs an https address and a key of 24 to 128 characters");
+      shelf::check();
+    }
+    else Serial.println("unknown command");
+  }
+}
+
 void setup() {
   power.begin();
   Serial.begin(115200); delay(200);
@@ -233,13 +264,13 @@ void setup() {
   cv.setRotation(cfg.rot); readStatus(); st.bootPct = st.batPct; lastMin = st.min;
 
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
-  radiosChanged = [] { st.wifi = false; };   // no radio yet
   home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen;
   home::openLastBook = reader::openLast; book::shelfSetup();
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
+  net::setup(&rtc);
   ui::push(&homeScreen); ui::flush();
-  Serial.println("ready. serial: r turn, f full refresh, t touch log on/off");
+  Serial.println("ready. serial lines: r (turn), f (full refresh), t (touch log), wifi <name> <password>, sync <address> <key>, sync off, tz <minutes east>, shelf");
 }
 
 void loop() {
@@ -253,11 +284,14 @@ void loop() {
     statusAt = now; readStatus();
     if (st.min != lastMin) { lastMin = st.min; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
   }
-  switch (Serial.read()) {
-    case 'r': ui::setRotation((cfg.rot + 1) & 3); break;
-    case 'f': ui::refresher.forceFull = true; ui::invalidate(); break;
-    case 't': touch.log = !touch.log; break;
+  static uint32_t imuAt = 0; static int lastWay = -1;
+  if (now - imuAt >= 500) {   // which sensor axis gravity lies along, logged when it changes
+    imuAt = now; float x, y, z;
+    if (imuRaw(x, y, z)) { float ax = fabsf(x), ay = fabsf(y), az = fabsf(z); int way = ax > ay && ax > az ? (x > 0 ? 0 : 1) : ay > az ? (y > 0 ? 2 : 3) : (z > 0 ? 4 : 5);
+      if (way != lastWay) { lastWay = way; Serial.printf("imu: %s (x %.2f y %.2f z %.2f)\n", (const char *[]){"+x", "-x", "+y", "-y", "+z", "-z"}[way], x, y, z); } }
   }
+  if (net::service()) ui::dispatch({ui::Ev::Tick, 0, 0, 0});
+  command();
   ui::flush();
   delay(8);
 }

@@ -495,7 +495,7 @@ struct Library : Paged {
   void draw() override {
     clamp(); bool p = portrait(); int n = count(), per = perPage();
     cv.clear(); statusBar(); navHeader("Library");
-    if (!n) { text(F28S, W() / 2, H() / 2 - 8, "No books yet", CENTER); text(F22, W() / 2, H() / 2 + 32, "Add books from a browser at perch.local", CENTER); return; }
+    if (!n) { text(F28S, W() / 2, H() / 2, "No books yet", CENTER); return; }
     for (int k = 0; k < per && page * per + k < n; k++) {
       const book::Entry &b = book::lib[page * per + k]; Rect r = slot(k); int cy = r.y + r.h / 2;
       int cw = p ? 80 : 72, ch = p ? 120 : 108, x = r.x + (p ? 24 : 18), tx = x + cw + 20, tw = r.x + r.w - (p ? 24 : 18) - tx;
