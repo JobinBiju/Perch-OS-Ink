@@ -193,10 +193,11 @@ the two panel controllers this unit has (SSD1677 or SSD2677) from how BUSY rests
 one-letter command over serial (listed at the top of `src/boards/sticky/probe.cpp`); nothing is drawn until asked.
 
 ```bash
-pio run -e sticky-probe -t upload && pio device monitor
+pio run -e sticky-probe -t upload --upload-port /dev/cu.<sticky> && pio device monitor --port /dev/cu.<sticky>
 ```
 
-If the upload cannot reach the chip, hold the AI button, press reset with a pin, and release.
+Always name the port: with two ESP32 boards connected, PlatformIO may pick the wrong one. Uploading replaces the
+factory firmware, so read it out first (`esptool read_flash`) if you may want it back. If the upload cannot reach the chip, hold the AI button, press reset with a pin, and release.
 
 ## Books
 

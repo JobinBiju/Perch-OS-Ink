@@ -3,6 +3,8 @@
 //   SSD1677: BUSY is high while busy, refresh is 0x22 + 0x20      SSD2677: BUSY is low while busy, refresh is 0x12
 // Commands (one letter, 115200 baud): ? report again   i I2C scan   k keys and inputs   t touch for 10 s
 //   s sensors   b beep   e panel: reset and guess the controller   1 draw a test frame as SSD1677   2 as SSD2677
+//   0 power off (on battery; with USB connected the board stays up)
+// The SSD2677 frame is taken from one third-party driver and has not been checked against a datasheet.
 #include <Arduino.h>
 #include <SPI.h>
 #include <Wire.h>
@@ -10,23 +12,13 @@
 #include "pins.h"
 using namespace pin;
 
-#if ARDUINO_USB_MODE && !ARDUINO_USB_CDC_ON_BOOT
-#include <HWCDC.h>
-static HWCDC usbPort;
-#define USB_PORT usbPort   // the chip's own USB port, in case the connector is wired to it and not to the bridge
-#endif
+// Serial is UART0 through the board's CH343 bridge. The chip's own USB pins (19, 20) carry the microphone here.
 static void out(const char *fmt, ...) {
   char b[256]; va_list a; va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a);
   Serial.print(b);
-#ifdef USB_PORT
-  USB_PORT.print(b);
-#endif
 }
 static int readCmd() {
   if (Serial.available()) return Serial.read();
-#ifdef USB_PORT
-  if (USB_PORT.available()) return USB_PORT.read();
-#endif
   return -1;
 }
 
@@ -139,9 +131,6 @@ void setup() {
   pinMode(PWR_HOLD, OUTPUT); digitalWrite(PWR_HOLD, HIGH);   // stay on, before anything else
   pinMode(PWR_LOCK, OUTPUT); digitalWrite(PWR_LOCK, LOW); delayMicroseconds(10); digitalWrite(PWR_LOCK, HIGH); delayMicroseconds(10); digitalWrite(PWR_LOCK, LOW);
   Serial.begin(115200);
-#ifdef USB_PORT
-  USB_PORT.begin();
-#endif
   for (int p : {KEY_OK, KEY_UP, KEY_DOWN, SD_DETECT, CHG_STATE}) pinMode(p, INPUT_PULLUP);
   pinMode(EXT_POWER, INPUT); pinMode(IMU_INT, INPUT); pinMode(EPD_BUSY, INPUT);
   for (int p : {EPD_CS, SD_CS}) { pinMode(p, OUTPUT); digitalWrite(p, HIGH); }   // the card shares the panel's bus: keep it deselected
@@ -152,7 +141,7 @@ void setup() {
   tpReset(); Wire.begin(TP_SDA, TP_SCL, 100000); Wire1.begin(I2C_SDA, I2C_SCL, 100000);
   scan(Wire, "touch bus (expect 0x5D)"); scan(Wire1, "sensor bus (expect 0x44 0x51 0x55 0x6A)");
   tpFind(); sensors(); epdGuess();
-  out("commands: ? i k t s b e 1 2\n");
+  out("commands: ? i k t s b e 1 2 0\n");
 }
 void loop() {
   static int last = -1; int keys = digitalRead(KEY_OK) | digitalRead(KEY_UP) << 1 | digitalRead(KEY_DOWN) << 2;
@@ -167,6 +156,8 @@ void loop() {
     case 'e': epdGuess(); break;
     case '1': draw1677(); break;
     case '2': draw2677(); break;
+    case '0': out("power off: hold low, then a pulse on lock\n"); Serial.flush(); digitalWrite(EPD_EN, LOW); digitalWrite(TP_EN, LOW);
+      digitalWrite(PWR_HOLD, LOW); digitalWrite(PWR_LOCK, HIGH); delayMicroseconds(10); digitalWrite(PWR_LOCK, LOW); delay(500); out("still running: USB is powering the board\n"); break;
   }
   delay(10);
 }
