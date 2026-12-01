@@ -439,6 +439,7 @@ void setup() {
     uint32_t e = 0; rtc.now(e); uint32_t at = strtoul(store::get("cardat", "0").c_str(), nullptr, 10);
     if (at && e && e - at < 86400) { cardVol.used = (uint64_t)strtoul(store::get("cardused", "0").c_str(), nullptr, 10) << 10; cardVol.counted = true; }
   }
+  if (fs) net::recallWeather();   // the last forecast, until a new one arrives
   cv.setRotation(cfg.rot); readStatus(); st.bootPct = st.batPct; lastMin = st.min;
 
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;

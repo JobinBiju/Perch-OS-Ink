@@ -132,6 +132,22 @@ inline bool locate() {   // coordinates for cfg.city
   double la, lo; size_t r = out.find("\"results\""); if (r == std::string::npos || !numAfter(out, r, "latitude", la) || !numAfter(out, r, "longitude", lo)) { wxErr = "city not found"; return false; }
   wxLat = la; wxLon = lo; return true;
 }
+// The last forecast is kept with the settings, so Home has weather to show from the moment the device starts or
+// wakes; a fresh one replaces it once Wi-Fi is up. It is shown only for the city it was fetched for.
+inline void keepWeather() {
+  char b[200]; int n = snprintf(b, sizeof b, "%d %d %d %d %d %d", wx.code, wx.temp, wx.hi, wx.lo, wx.humidity, wx.wind);
+  for (auto &d : wx.days) n += snprintf(b + n, sizeof b - n, " %d %d %d %d", d.wday, d.code, d.lo, d.hi);
+  store::set("wx", b); store::set("wxcity", cfg.city); store::save();
+}
+inline void recallWeather() {
+  std::string v = store::get("wx"); if (v.empty() || store::get("wxcity") != cfg.city) return;
+  int a[26] = {0}, n = 0; const char *p = v.c_str(); char *e;
+  while (n < 26) { long x = strtol(p, &e, 10); if (e == p) break; a[n++] = (int)x; p = e; }
+  if (n < 6) return;
+  wx.code = a[0]; wx.temp = a[1]; wx.hi = a[2]; wx.lo = a[3]; wx.humidity = a[4]; wx.wind = a[5]; snprintf(wx.cond, sizeof wx.cond, "%s", condition(wx.code));
+  for (int i = 0; i < 5 && 6 + i * 4 + 3 < n; i++) wx.days[i] = {a[6 + i * 4], a[7 + i * 4], a[8 + i * 4], a[9 + i * 4]};
+  wx.valid = true;
+}
 inline bool weather() {
   wxAt = millis(); wxTried = true; if (!locate()) { Serial.printf("weather: %s\n", wxErr.c_str()); return false; }
   char url[320]; snprintf(url, sizeof url, "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
@@ -144,7 +160,7 @@ inline bool weather() {
   auto r = [](double v) { return (int)(v < 0 ? v - 0.5 : v + 0.5); };
   wx.temp = r(t); wx.code = (int)code; wx.humidity = r(hum); wx.wind = r(wind); wx.hi = r(hi[0]); wx.lo = r(lo[0]); snprintf(wx.cond, sizeof wx.cond, "%s", condition(wx.code));
   for (int i = 0; i < 5; i++) { int k = i < n ? i : n - 1; wx.days[i] = {(st.wday + i) % 7, (int)wc[k], r(lo[k]), r(hi[k])}; }
-  wx.valid = true; wxErr.clear(); Serial.printf("weather: %s %d C, %s, %d to %d\n", wxCity.c_str(), wx.temp, wx.cond, wx.lo, wx.hi); return true;
+  wx.valid = true; wxErr.clear(); keepWeather(); Serial.printf("weather: %s %d C, %s, %d to %d\n", wxCity.c_str(), wx.temp, wx.cond, wx.lo, wx.hi); return true;
 }
 
 // ---- the setup page. While Settings > Portal is open the device answers at its address with one small form: the
