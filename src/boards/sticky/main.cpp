@@ -37,6 +37,7 @@ struct StickyPanel : hal::Panel {
   // The controller picks its partial waveform by temperature: 718 ms at 0 C down to 470 ms from 25 C up (timed on a
   // device). Its own reading chose slower ones than the room called for, so the board's room sensor supplies it.
   int roomTemp = -1, fastTemp = -1;   // degrees from the room sensor; a fixed value for experiments (the "fast" serial line)
+  bool optAwake = true, optTemp = true, optRows = true;   // the three ways a partial update was made faster, switchable while they are being proven ("opt" serial line)
   int oldY0 = 0, oldY1 = Canvas::PH;   // rows whose "shown" copy in the controller is out of date: those of the update before
   uint32_t lastMs = 0, lastAt = 0; bool awake = false;   // awake: set up for partial updates with its drive voltages left on
   void (*idle)() = nullptr;   // called while the glass is busy, so the board can keep listening for touches
@@ -80,16 +81,17 @@ struct StickyPanel : hal::Panel {
     } else if (mode == hal::Refresh::Full) {
       init(0x01, true); plane(0x26, next); plane(0x24, next); cd(0x22, {0xF7});
     } else {   // a partial update leaves the controller awake and its voltages up, which saves most of a second on the next one
-      if (!awake) { init(0x80, false); awake = true; oldY0 = 0; oldY1 = Canvas::PH; }
+      if (!awake || !optAwake) { init(0x80, false); awake = true; oldY0 = 0; oldY1 = Canvas::PH; }
+      if (!optRows) { area.y = 0; area.h = Canvas::PH; oldY0 = 0; oldY1 = Canvas::PH; }
       // the new rows that changed; and the shown copy for those rows and for the rows of the update before, which the
       // controller still holds from two frames back
       int a = area.y < oldY0 ? area.y : oldY0, b = area.y + area.h > oldY1 ? area.y + area.h : oldY1;
       rows(0x26, glass, a, b - a); rows(0x24, next, area.y, area.h); oldY0 = area.y; oldY1 = area.y + area.h;
-      int t = fastTemp >= 0 ? fastTemp : roomTemp;
-      if (t >= 0) { cd(0x1A, {(uint8_t)t, 0x00}); cd(0x22, {0xDC}); } else cd(0x22, {0xFC});   // 0xDC: as 0xFC, without reading the controller's own sensor
+      int t = fastTemp >= 0 ? fastTemp : optTemp ? roomTemp : -1;
+      if (!optAwake) cd(0x22, {0xFF}); else if (t >= 0) { cd(0x1A, {(uint8_t)t, 0x00}); cd(0x22, {0xDC}); } else cd(0x22, {0xFC});   // 0xDC: as 0xFC, without reading the controller's own sensor
     }
     uint32_t t2 = millis(); cmd(0x20); wait(20000);
-    if (mode == hal::Refresh::Grey || mode == hal::Refresh::Full) { cd(0x10, {0x03}); awake = false; }
+    if (mode == hal::Refresh::Grey || mode == hal::Refresh::Full || !optAwake) { cd(0x10, {0x03}); awake = false; }
     memcpy(glass, next, N); lastMs = millis() - t0; lastAt = millis();
     Serial.printf("panel: %s refresh, %lu ms (%lu preparing, %lu sending, %lu drawing)\n", mode == hal::Refresh::Grey ? "grey" : mode == hal::Refresh::Full ? "full" : mode == hal::Refresh::Text ? "partial" : "fast", (unsigned long)lastMs, (unsigned long)(t1 - t0), (unsigned long)(t2 - t1), (unsigned long)(millis() - t2));
   }
@@ -321,6 +323,11 @@ static void command() {
     else if (w == "tap") { int x = atoi(arg(i).c_str()), y = atoi(arg(i).c_str()); ui::dispatch({ui::Ev::Tap, (int16_t)x, (int16_t)y, 0}); lastActive = millis(); }   // a tap at screen coordinates, for testing
     else if (w == "wave") { int a = atoi(arg(i).c_str()), b = atoi(arg(i).c_str()); if (b < a) b = a; for (int t = a; t <= b; t += 5) Serial.printf("wave: %d C -> %lu ms\n", t, (unsigned long)panel.timeWave(t)); }
     else if (w == "fast") { panel.fastTemp = atoi(arg(i).c_str()); store::set("fasttemp", std::to_string(panel.fastTemp)); store::save(); Serial.printf("fast: partial updates use %d\n", panel.fastTemp); }
+    else if (w == "opt") {   // opt awake|temp|rows 0|1
+      std::string n = arg(i); bool v = atoi(arg(i).c_str()); bool *o = n == "awake" ? &panel.optAwake : n == "temp" ? &panel.optTemp : n == "rows" ? &panel.optRows : nullptr;
+      if (o) { *o = v; store::set("opt" + n, v ? "1" : "0"); store::save(); }
+      Serial.printf("opt: awake %d, temp %d, rows %d\n", panel.optAwake, panel.optTemp, panel.optRows); ui::refresher.forceFull = true; ui::invalidate();
+    }
     else if (w == "sleep") goToSleep();
     else if (w == "state") {
       float x = 0, y = 0, z = 0; imuRaw(x, y, z);
@@ -351,7 +358,7 @@ void setup() {
   keys.begin(); if (!panel.begin()) Serial.println("panel: no memory"); if (!touch.begin()) Serial.println("touch: not found");
   uint32_t t0 = millis(); bool fs = flashVol.mount(); Serial.printf("flash: %s in %lu ms, %u KB free\n", fs ? "mounted" : "FAILED", (unsigned long)(millis() - t0), fs ? (unsigned)((LittleFS.totalBytes() - LittleFS.usedBytes()) >> 10) : 0);
   if (fs) { firstBooks(); store::begin("/flash"); store::loadSettings(); pairing::load(); cloud::load(); book::loadLast(); }
-  if (fs) panel.fastTemp = atoi(store::get("fasttemp", "-1").c_str());
+  if (fs) { panel.fastTemp = atoi(store::get("fasttemp", "-1").c_str()); panel.optAwake = store::get("optawake", "1") == "1"; panel.optTemp = store::get("opttemp", "1") == "1"; panel.optRows = store::get("optrows", "1") == "1"; }
   cv.setRotation(cfg.rot); readStatus(); st.bootPct = st.batPct; lastMin = st.min;
 
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
