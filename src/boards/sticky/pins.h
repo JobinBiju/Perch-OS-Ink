@@ -1,6 +1,7 @@
 #pragma once
 // reTerminal Sticky pins, as Seeed's hardware overview and three independent firmwares agree on them.
-// Not yet confirmed on a device: how GPIO 46 is used (held high or pulsed), and whether GPIO 7 is the IMU's interrupt.
+// Confirmed on a device by the probe: both I2C buses and every address below, the keys' idle level, and the panel's
+// SPI pins with an SSD1677 (BUSY high while busy). Not confirmed: how GPIO 46 is used, and GPIO 7 as the IMU's interrupt.
 namespace pin {
 constexpr int PWR_HOLD = 45, PWR_LOCK = 46;                       // drive HOLD high first thing to stay on
 constexpr int EPD_SCK = 13, EPD_MOSI = 14, EPD_MISO = 12, EPD_CS = 15, EPD_DC = 16, EPD_RST = 17, EPD_BUSY = 18, EPD_EN = 47;   // EN high: panel supply on
