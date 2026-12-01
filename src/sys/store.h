@@ -47,9 +47,10 @@ inline void loadSettings() {
   std::string c = get("city", cfg.city); snprintf(cfg.city, sizeof cfg.city, "%s", c.c_str());
   cfg.autoLocation = getInt("autoloc", cfg.autoLocation); places.clear();
   for (int i = 0; i < 4; i++) { std::string p = get("place" + std::to_string(i)); if (!p.empty()) places.push_back(p); }
-  if (places.empty()) {   // nothing chosen yet: the current city, then the known places
-    if (cfg.city[0]) places.push_back(cfg.city);
-    for (const KnownPlace &k : KNOWN_PLACES) if (places.size() < 4 && (places.empty() || places[0] != k.name)) places.push_back(k.name);
+  if (places.empty() && cfg.city[0]) places.push_back(cfg.city);   // the current city is always one of the choices
+  for (const KnownPlace &k : KNOWN_PLACES) {   // the known places fill whatever room the chosen ones leave
+    bool have = false; for (auto &p : places) if (p == k.name) have = true;
+    if (!have && places.size() < 4) places.push_back(k.name);
   }
 }
 inline void saveSettings() {
