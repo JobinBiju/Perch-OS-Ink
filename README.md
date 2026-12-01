@@ -185,6 +185,19 @@ build/sim log tap:350,180 key:next tap:380,108 shot:dark.png
 That opens Settings, turns to page 2, switches dark mode on and saves what the glass shows, printing each refresh.
 The commands are listed at the top of `src/boards/sim/main.cpp`.
 
+## Sticky bring-up
+
+`platformio.ini` builds for the real board; `src/boards/sticky/pins.h` holds its pins. The first tool is a probe that
+keeps the board on, reports the chip, flash and PSRAM, scans both I2C buses, reads the sensors, and guesses which of
+the two panel controllers this unit has (SSD1677 or SSD2677) from how BUSY rests. Each part is then tested by a
+one-letter command over serial (listed at the top of `src/boards/sticky/probe.cpp`); nothing is drawn until asked.
+
+```bash
+pio run -e sticky-probe -t upload && pio device monitor
+```
+
+If the upload cannot reach the chip, hold the AI button, press reset with a pin, and release.
+
 ## Books
 
 A book is a UTF-8 text file in the `books` folder of a volume: a title and author line, chapters, one paragraph per
