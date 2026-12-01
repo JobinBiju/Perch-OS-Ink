@@ -48,7 +48,11 @@ struct Home : Paged {
   void weatherCard(const Rect &r) {
     bool p = portrait(); char b[48]; card(r);
     int x0 = r.x + 22, x1 = r.x + r.w - 22, top = r.y + (p ? 16 : 12), rowH = p ? 60 : 52, cy = top + rowH / 2, bot = r.y + r.h - (p ? 16 : 12) - 14;
-    if (!wx.valid) { text(F22M, r.x + r.w / 2, r.y + r.h / 2, "Weather appears once Wi-Fi is set up", CENTER); return; }
+    if (!wx.valid) {   // two lines where one would run past the card
+      std::string l[2]; int n = wrap(F22M, "Weather appears once Wi-Fi is set up", r.w - 44, 2, l);
+      for (int i = 0; i < n; i++) text(F22M, r.x + r.w / 2, r.y + r.h / 2 + (2 * i - n + 1) * 14, l[i], CENTER);
+      return;
+    }
     icon(p ? IC56 : IC48, x0 + (p ? 28 : 24), cy, weatherIcon(wx.code));
     snprintf(b, sizeof b, "%d°", shownTemp(wx.temp)); text(p ? F52B : F44B, x0 + (p ? 56 : 48) + 14, cy, b);
     text(F24S, x1, cy - 14, wx.cond, RIGHT);
