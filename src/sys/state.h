@@ -40,6 +40,10 @@ struct Status {
 struct Network { std::string ssid; int rssi = 0; bool secured = true, saved = false; };
 std::vector<Network> networks;
 std::vector<std::string> places;   // cities chosen before, most recent first
+// Places that carry their own coordinates, so they never depend on a geocoder ("Kochi" alone is Kochi, Japan there).
+// A new device offers them in Settings > Location; the weather service looks a chosen city up here first.
+struct KnownPlace { const char *name; float lat, lon; };
+static const KnownPlace KNOWN_PLACES[] = {{"Kalamassery", 10.0614f, 76.3263f}, {"Kochi", 9.9399f, 76.2602f}, {"Kanjiramkulam", 8.3598f, 77.0525f}, {"Kumarapuram", 8.5241f, 76.9366f}};
 
 // the book the Home card offers to continue
 struct LastBook { bool valid = false; std::string title, path; int chapter = 0, pct = 0; };

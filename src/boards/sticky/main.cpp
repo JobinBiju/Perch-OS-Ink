@@ -2,12 +2,16 @@
 // Native landscape is with the three buttons along the bottom edge and USB-C on the left.
 // Working: the panel (SSD1677), touch (GT911), buttons, battery gauge, clock, room sensor, buzzer, books on the flash,
 // Wi-Fi with the time, cloud sync and the cloud shelf (net.h), auto-rotation.
-// Not yet: weather, Spotify, the portal's web server, sleep, the microSD card, tilt to turn, the SSD2677 panel.
+// Sleep after the idle time in Settings, waking on a button to the page that was open.
+// Not yet: weather, Spotify, the portal's web server, the microSD card, tilt to turn, the SSD2677 panel.
 #include <Arduino.h>
 #include <SPI.h>
 #include <Wire.h>
 #include <LittleFS.h>
 #include <esp_random.h>
+#include <esp_sleep.h>
+#include <driver/rtc_io.h>
+#include <driver/gpio.h>
 #include <time.h>
 #include "pins.h"
 #include "../../ui/ui.h"
@@ -144,15 +148,27 @@ static int gauge(uint8_t reg) { uint8_t b[2]; return rd1(0x55, reg, b, 2) ? (int
 struct StickyPower : hal::Power {
   void begin() override {   // hold the supply, as the first thing after reset
     pinMode(PWR_HOLD, OUTPUT); digitalWrite(PWR_HOLD, HIGH);
+    gpio_deep_sleep_hold_dis(); for (int p : {PWR_HOLD, EPD_EN, TP_EN}) gpio_hold_dis((gpio_num_t)p);   // pins frozen through a deep sleep follow the program again (the supply's is already high)
     pinMode(PWR_LOCK, OUTPUT); digitalWrite(PWR_LOCK, LOW); delayMicroseconds(10); digitalWrite(PWR_LOCK, HIGH); delayMicroseconds(10); digitalWrite(PWR_LOCK, LOW);
     pinMode(EXT_POWER, INPUT); pinMode(CHG_STATE, INPUT_PULLUP);
   }
   int percent() override { int v = gauge(0x2C); return v < 0 ? 0 : v > 100 ? 100 : v; }
   int millivolts() override { int v = gauge(0x08); return v < 0 ? 0 : v; }
   bool external() override { return digitalRead(EXT_POWER); }
-  uint8_t wakeSources() override { return 0; }                 // sleep is not written yet
-  void deepSleep(uint8_t, uint32_t) override {}
-  uint8_t wokeBy() override { return 0; }
+  uint8_t wakeSources() override { return hal::WAKE_KEY | hal::WAKE_TIMER; }
+  // Deep sleep: the chip is off but for its wake logic, and wakes as from a reset. The supply latch and the two
+  // power switches are frozen as they are, and any of the three buttons (low when pressed) wakes it.
+  void deepSleep(uint8_t, uint32_t seconds) override {
+    uint64_t mask = 0;
+    for (int p : {KEY_OK, KEY_UP, KEY_DOWN}) { mask |= 1ULL << p; rtc_gpio_init((gpio_num_t)p); rtc_gpio_set_direction((gpio_num_t)p, RTC_GPIO_MODE_INPUT_ONLY); rtc_gpio_pullup_en((gpio_num_t)p); rtc_gpio_pulldown_dis((gpio_num_t)p); }
+    esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);   // keeps those pull-ups alive
+    esp_sleep_enable_ext1_wakeup(mask, ESP_EXT1_WAKEUP_ANY_LOW);
+    if (seconds) esp_sleep_enable_timer_wakeup((uint64_t)seconds * 1000000ULL);
+    digitalWrite(EPD_EN, LOW); digitalWrite(TP_EN, LOW);
+    for (int p : {PWR_HOLD, EPD_EN, TP_EN}) gpio_hold_en((gpio_num_t)p);
+    gpio_deep_sleep_hold_en(); Serial.flush(); esp_deep_sleep_start();
+  }
+  uint8_t wokeBy() override { auto c = esp_sleep_get_wakeup_cause(); return c == ESP_SLEEP_WAKEUP_EXT1 ? hal::WAKE_KEY : c == ESP_SLEEP_WAKEUP_TIMER ? hal::WAKE_TIMER : 0; }
 };
 
 // PCF8563, kept in UTC
@@ -249,6 +265,21 @@ static void readStatus() {
   float c, h; if (env.read(c, h)) { st.envValid = true; st.inTemp = c; st.inHum = h; }
 }
 
+// ---- sleep. After cfg.sleepMin idle minutes the place is saved and pushed, the glass gets the sleep screen (the
+// cover of the book being read), and the chip goes into deep sleep until a button is pressed. Waking is a restart:
+// it comes back to the book that was open, or to Home.
+static uint32_t lastActive = 0; static bool stayAwake = false;
+static void goToSleep() {
+  bool reading = book::bk.isOpen();
+  Serial.printf("sleep: after %lu s idle%s\n", (unsigned long)((millis() - lastActive) / 1000), reading ? ", in a book" : "");
+  if (reading) { book::savePlace(); book::syncPush(); }
+  store::set("resume", reading ? "1" : "0"); store::save();
+  if (net::up()) cloud::service();   // the place goes to the cloud before the radio stops
+  asleep::show(); ui::flush();
+  ::WiFi.disconnect(true); ::WiFi.mode(WIFI_OFF);
+  power.deepSleep(hal::WAKE_KEY, 0);
+}
+
 // a line typed over serial. Secrets are never echoed back.
 static void command() {
   static std::string line;
@@ -260,6 +291,8 @@ static void command() {
     if (w == "r") ui::setRotation((cfg.rot + 1) & 3);
     else if (w == "f") { ui::refresher.forceFull = true; ui::invalidate(); }
     else if (w == "t") touch.log = !touch.log;
+    else if (w == "sleep") goToSleep();
+    else if (w == "stay") { stayAwake = !stayAwake; Serial.println(stayAwake ? "staying awake until restart" : "sleeping when idle again"); }
     else if (w == "shelf") { shelf::check(); Serial.printf("shelf: checking (last error: %s)\n", shelf::err.c_str()); }
     else if (w == "tz") { store::set("tz", arg(i)); store::save(); Serial.println("tz: saved"); }
     else if (w == "wifi") { std::string ssid = arg(i); while (i < l.size() && l[i] == ' ') i++; net::connect(ssid, l.substr(i)); }   // a name without spaces; the rest is the password
@@ -291,8 +324,13 @@ void setup() {
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
   net::setup(&rtc); panel.idle = listen;
-  ui::push(&homeScreen); ui::flush();
-  Serial.println("ready. serial lines: r (turn), f (full refresh), t (touch log), wifi <name> <password>, sync <address> <key>, sync off, tz <minutes east>, shelf");
+  ui::push(&homeScreen);
+  bool woke = power.wokeBy() != 0;
+  if (woke && store::get("resume") == "1" && last.valid) reader::openLast();   // back to the page that was open
+  ui::flush();
+  if (woke) { uint32_t t0 = millis(); while (keys.held() && millis() - t0 < 3000) delay(10); Serial.println("woke from sleep"); }   // the press that woke it is not also a command
+  lastActive = millis();
+  Serial.println("ready. serial lines: r (turn), f (full refresh), t (touch log), sleep, stay, wifi <name> <password>, sync <address> <key>, sync off, tz <minutes east>, shelf");
 }
 
 void loop() {
@@ -300,6 +338,7 @@ void loop() {
   for (int i = 0; i < nWaiting; i++) { Sample q = waiting[i]; if (input.touch(cv, q.down, q.x, q.y, q.t, e)) { nWaiting -= i + 1; memmove(waiting, waiting + i + 1, nWaiting * sizeof(Sample)); i = -1; ui::dispatch(e); ui::flush(); } }   // what was touched during the last refresh, one event (and its redraw) at a time
   nWaiting = 0;
   bool down = touch.read(px, py); heldDown = down;
+  if (down || nWaiting || keys.held() || shelf::want || Serial.available()) lastActive = now;
   if (input.touch(cv, down, px, py, now, e)) ui::dispatch(e);
   static uint8_t lastKeys = 0; uint8_t k = keys.held(); if (k != lastKeys) { lastKeys = k; Serial.printf("keys: %s%s%s\n", k & hal::ACT_PREV ? "Up " : "", k & hal::ACT_NEXT ? "Down " : "", k & hal::ACT_SELECT ? "OK" : k ? "" : "released"); }
   if (input.keys(k, now, e)) ui::dispatch(e);
@@ -317,5 +356,9 @@ void loop() {
   if (net::service()) ui::dispatch({ui::Ev::Tick, 0, 0, 0});
   command();
   ui::flush();
-  delay(8);
+  if (!stayAwake && cfg.sleepMin > 0 && millis() - lastActive > (uint32_t)cfg.sleepMin * 60000UL) goToSleep();
+  // between touches the chip has little to do: a slower clock once nothing has happened for a few seconds
+  static bool slow = false; bool idle = millis() - lastActive > 3000;
+  if (idle != slow) { slow = idle; setCpuFrequencyMhz(idle ? 80 : 240); }
+  delay(slow ? 25 : 8);
 }
