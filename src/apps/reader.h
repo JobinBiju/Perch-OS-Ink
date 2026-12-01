@@ -487,7 +487,11 @@ struct Library : Paged {
   int dotsY() override { return portrait() ? H() - 45 : H() - 17; }
   Rect slot(int k) override { return portrait() ? Rect{0, CONTENT_Y + k * 148, W(), 148} : Rect{24 + (k % 2) * 384, 128 + (k / 2) * 156, 368, 140}; }
   Rect focusRect(int k) override { Rect r = slot(k); return portrait() ? Rect{8, r.y + 4, r.w - 16, r.h - 8} : r; }
-  void enter() override { book::scan(); page = 0; focus = -1; }
+  void enter() override { book::scan(); page = 0; focus = -1; shelf::check(); }   // and see what the cloud shelf holds
+  bool onEvent(const Event &e) override {   // books that arrived from the shelf, or left
+    if (e.type == Ev::Tick && shelf::changed) { shelf::changed = false; book::scan(); invalidate(); }
+    return Paged::onEvent(e);
+  }
   void draw() override {
     clamp(); bool p = portrait(); int n = count(), per = perPage();
     cv.clear(); statusBar(); navHeader("Library");

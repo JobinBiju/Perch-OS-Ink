@@ -168,4 +168,26 @@ is "$(field "$($SIM $OPEN book)" face)" 0 "Literata is the default typeface"
 is "$(field "$($SIM $OPEN tap:400,240 tap:680,140 tap:600,312 key:next book)" face)" 6 "the list sets the typeface (Lexend)"
 is "$(field "$($SIM -root $T/base -keep $OPEN tap:400,240 tap:680,140 tap:600,312 key:next key:select $OPEN book)" face)" 6 "the typeface is remembered"
 rm -f "$T/base/perch.cfg"
+# the cloud shelf (-cloud: <dir>/shelf holds the files and index.json the list): books arrive when the library is opened
+mkdir -p "$T/sh/books" "$T/shc/shelf"; SB=sim-data/flash/books; SH="$SIM -root $T/sh -keep -cloud $T/shc"
+for e in txt img cov; do cp $SB/welcome.$e "$T/shc/shelf/"; done
+sz() { wc -c < "$1" | tr -d ' '; }
+index() { printf '{"items":[{"f":"welcome.txt","size":%s,"t":%s},{"f":"welcome.img","size":%s,"t":%s},{"f":"welcome.cov","size":%s,"t":%s},{"f":"x.exe","size":3,"t":5},{"f":"../evil.txt","size":3,"t":5}%s]}' "$(sz $SB/welcome.txt)" "$1" "$(sz $SB/welcome.img)" "$1" "$(sz $SB/welcome.cov)" "$1" "$2" > "$T/shc/shelf/index.json"; }
+index 100; echo old > "$T/sh/books/gone.txt"; echo c > "$T/sh/books/gone.cov"
+index 100 ',{"f":"gone.txt","del":1,"t":7}'; $SH open:books >/dev/null
+cmp -s "$T/sh/books/welcome.txt" $SB/welcome.txt && cmp -s "$T/sh/books/welcome.img" $SB/welcome.img || { echo "reader test: a shelf book is downloaded with its sidecars"; exit 1; }
+[ ! -e "$T/sh/books/gone.txt" ] && [ ! -e "$T/sh/books/gone.cov" ] || { echo "reader test: a book removed on the shelf is removed here, with its sidecars"; exit 1; }
+[ ! -e "$T/sh/books/x.exe" ] && [ ! -e "$T/sh/evil.txt" ] || { echo "reader test: only book files with plain names are taken"; exit 1; }
+grep -q '"f":"welcome.txt","pct":-1' "$T/shc/dev.json" || { echo "reader test: the device reports its books"; exit 1; }
+rm "$T/sh/books/welcome.txt"; $SH open:books >/dev/null
+[ ! -e "$T/sh/books/welcome.txt" ] || { echo "reader test: a book deleted on the device is not fetched again"; exit 1; }
+index 101; $SH open:books >/dev/null
+[ -e "$T/sh/books/welcome.txt" ] || { echo "reader test: uploading a book again brings it back"; exit 1; }
+echo short > "$T/shc/shelf/welcome.txt"; index 102; $SH open:books >/dev/null   # the list promises more bytes than arrive
+cmp -s "$T/sh/books/welcome.txt" $SB/welcome.txt && [ ! -e "$T/sh/books/welcome.txt.part" ] || { echo "reader test: a download of the wrong size is thrown away"; exit 1; }
+$SH $OPEN key:next >/dev/null   # read a page, so Home's card opens the book without passing the library
+cp $SB/welcome.txt "$T/shc/shelf/"; printf '\n' >> "$T/shc/shelf/welcome.txt"
+printf '{"items":[{"f":"welcome.txt","size":%s,"t":103}]}' "$(sz "$T/shc/shelf/welcome.txt")" > "$T/shc/shelf/index.json"
+$SH tap:200,400 shelf >/dev/null; cmp -s "$T/sh/books/welcome.txt" $SB/welcome.txt || { echo "reader test: the open book is not replaced under the reader"; exit 1; }
+$SH open:books >/dev/null; cmp -s "$T/sh/books/welcome.txt" "$T/shc/shelf/welcome.txt" || { echo "reader test: a replaced book arrives once it is closed"; exit 1; }
 echo "reader tests passed"

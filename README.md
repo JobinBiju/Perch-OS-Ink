@@ -76,6 +76,9 @@ Nothing here has run on a device yet. What exists:
   the same home key; the portal's Cloud sync dialog will set it. Without the time, nothing is pushed or applied.
   Bookmarks and highlights sync the same way: the book's whole set goes up when it opens and after each change, and
   the merged set comes back; a removal travels as a tombstone
+- the cloud shelf: books added in the portal served by Perch Cloud wait on the Worker, and the device downloads them
+  (with covers and pictures) when the library is opened, removes the ones deleted there, and reports its battery,
+  free space and books for the portal to show. A book deleted on the device is not fetched again (`src/sys/shelf.h`)
 - pairing for the portal, the same scheme as Perch on the LCD board: Settings > Portal shows a 6-digit code that
   changes every minute, a browser that sends it gets a token (kept 30 days on request), Unpair all revokes them
 
@@ -83,7 +86,8 @@ The screens are ahead of the services behind them. In the simulator the weather,
 and the battery figures are fixed sample values; connecting, forgetting a network and the Spotify controls change
 only what is shown. Album art is a placeholder on grey. Pairing and cloud sync work in code, but the web server and
 the HTTPS transport come with Wi-Fi; in the simulator `-cloud <dir>` stands in for the Worker, and
-`-sync <address> <key>` talks to a real one through curl (use a throwaway key for testing).
+`-sync <address> <key>` talks to a real one through curl (use a throwaway key for testing). The shelf's download needs the
+board's network service too: until Wi-Fi exists it runs only in the simulator.
 
 Still to come, in order: Sticky bring-up (panel driver, touch, buttons), power and auto-rotation from the IMU, then
 the services: Wi-Fi, time, weather, Spotify and the web portal for uploading books (the same API as the LCD

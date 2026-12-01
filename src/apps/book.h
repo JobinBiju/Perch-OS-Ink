@@ -26,6 +26,7 @@
 #include "../hal/hal.h"
 #include "../sys/store.h"
 #include "../sys/sync.h"
+#include "../sys/shelf.h"
 
 namespace book {
 
@@ -294,9 +295,21 @@ inline void touched() { if (uint32_t e = epoch()) { bk.posT = e; bk.moved = true
 inline void syncPush() {
   // opening is not reading: a place nobody turned from is never pushed, or it could walk a synced place backwards
   if (!bk.isOpen() || !bk.moved || !epoch()) return; const Chapter &c = bk.chapters[bk.ch]; bk.moved = false;
-  cloud::push(bk.path, {bk.ch, (int)(bk.pageStart(bk.page) - c.text), (int)(c.end - c.text), bk.percent(), bk.posT, store::get("name", "Perch E-Paper")});
+  cloud::push(bk.path, {bk.ch, (int)(bk.pageStart(bk.page) - c.text), (int)(c.end - c.text), bk.percent(), bk.posT, store::get("name", "Perch Ink")});
 }
 inline void syncPull() { if (bk.isOpen()) cloud::pull(bk.path); }
+// the cloud shelf: which book must not be replaced under the reader, and what this device tells the portal about itself
+inline void shelfSetup() {
+  shelf::openBook = [] { return bk.isOpen() ? cloud::nameOf(bk.path) : std::string(); };
+  shelf::report = [] {
+    scan(); hal::Board &b = hal::board(); uint64_t used = 0, total = 0; hal::Storage *v = b.card && b.card->usage(used, total) && total ? b.card : b.storage;
+    if (v != b.card) v->usage(used, total);
+    char n[96]; std::string o = "{\"name\":" + cloud::jsonStr(store::get("name", "Perch Ink")) + ",\"kind\":" + cloud::jsonStr(b.name) + ",\"type\":\"epaper\"";
+    snprintf(n, sizeof n, ",\"free\":%llu,\"books\":[", (unsigned long long)(total > used ? total - used : 0)); o += n;
+    for (size_t i = 0; i < lib.size(); i++) { snprintf(n, sizeof n, "%s{\"f\":%s,\"pct\":%d}", i ? "," : "", cloud::jsonStr(cloud::nameOf(lib[i].path)).c_str(), lib[i].stamp ? lib[i].pct : -1); o += n; }
+    snprintf(n, sizeof n, "],\"charging\":%d,\"bat\":%d}", st.external ? 1 : 0, st.batPct); return o + n;
+  };
+}
 // a pulled position newer than ours moves the reader; returns the device it came from, or "" when nothing moved
 inline std::string syncApply(const Canvas &cv) {
   if (!cloud::pullDone || !bk.isOpen() || cloud::pullFile != cloud::nameOf(bk.path)) return "";
@@ -630,7 +643,7 @@ inline std::string notesBody() {
   for (auto &m : marks) { snprintf(b, sizeof b, "{\"id\":%lu,\"k\":\"m\",\"ch\":%d,\"rel\":%d,\"len\":%d,\"pct\":%d,\"t\":%lu}", (unsigned long)m.id, m.ch, m.rel, m.len, m.pct, (unsigned long)m.t); add(withQ(cutUtf8(markText(m, 240), 200)).c_str()); }
   for (auto &n : notes) { snprintf(b, sizeof b, "{\"id\":%lu,\"k\":\"h\",\"ch\":%d,\"rel\":%d,\"end\":%d,\"len\":%d,\"pct\":%d,\"t\":%lu}", (unsigned long)n.id, n.ch, n.rel, n.end, n.len, n.pct, (unsigned long)n.t); Range r = rangeOf(n); add(withQ(cutUtf8(plain(r.a, r.b, 540), 500)).c_str()); }
   for (auto &x : tombs) { snprintf(b, sizeof b, "{\"id\":%lu,\"del\":1,\"t\":%lu}", (unsigned long)x.id, (unsigned long)x.t); add(b); }
-  return o + "],\"dev\":" + cloud::jsonStr(store::get("name", "Perch E-Paper")) + "}";
+  return o + "],\"dev\":" + cloud::jsonStr(store::get("name", "Perch Ink")) + "}";
 }
 // send the book's notes (when it opens, and after every change)
 inline void notesSync() { if (bk.isOpen() && epoch()) cloud::notes(bk.path, notesBody(), cloud::notesGen); }

@@ -7,6 +7,7 @@
 //   pull                     swipe down from the status bar: the control centre
 //   key:prev|next|select     keylong:...
 //   tick[:n]                 n minutes pass
+//   shelf                    check the cloud shelf now, as opening the library does
 //   rot:n                    the device is turned to rotation n (0..3), as the IMU would report
 //   open:settings|books      jump to a screen
 //   shot:file.png            save what the glass shows, as the device is held
@@ -151,7 +152,7 @@ bool SimClock::now(uint32_t &e) { e = 1795400000u + fakeMs / 1000; return true; 
 // the stand-in Worker: PUT keeps a position only if it is newer, GET returns it or {}
 static std::string cloudDir, syncUrl, syncKey;
 static int curlHttp(const char *method, const std::string &url, const std::string &key, const std::string &body, std::string &out) {
-  std::string cmd = std::string("curl -s -m 10 -w '\\n%{http_code}' -X ") + method + " -H 'Authorization: Bearer " + key + "'";
+  std::string cmd = std::string("curl -s -m 10 ") + (url.compare(0, 18, "https://localhost:") ? "" : "-k ") + "-w '\\n%{http_code}' -X " + method + " -H 'Authorization: Bearer " + key + "'";   // -k: a local dev Worker's own certificate
   std::string q; for (char c : body) { if (c == '\'') q += "'\\''"; else q += c; }   // the body in single quotes, its own quotes kept
   if (!body.empty()) cmd += " -H 'Content-Type: application/json' --data-raw '" + q + "'";
   FILE *p = popen((cmd + " '" + url + "'").c_str(), "r"); if (!p) return -1;
@@ -159,7 +160,22 @@ static int curlHttp(const char *method, const std::string &url, const std::strin
   size_t nl = all.find_last_of('\n'); if (nl == std::string::npos) return -1;
   out = all.substr(0, nl); return atoi(all.c_str() + nl + 1);
 }
+// GET into a file: through curl for a real Worker, a copy from <dir>/shelf/ for the stand-in
+static int curlFetch(const std::string &url, const std::string &key, const std::string &path) {
+  std::string cmd = "curl -s -m 120 " + std::string(url.compare(0, 18, "https://localhost:") ? "" : "-k ") + "-w '%{http_code}' -H 'Authorization: Bearer " + key + "' -o '" + path + "' '" + url + "'";
+  FILE *p = popen(cmd.c_str(), "r"); if (!p) return -1; char b[16] = ""; if (!fgets(b, sizeof b, p)) b[0] = 0; pclose(p); return atoi(b);
+}
+static int simFetch(const std::string &url, const std::string &, const std::string &path) {
+  FILE *in = fopen((cloudDir + "/shelf/" + url.substr(url.find_last_of('/') + 1)).c_str(), "rb"); if (!in) return 404;
+  FILE *o = fopen(path.c_str(), "wb"); if (!o) { fclose(in); return 500; }
+  char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) fwrite(b, 1, n, o); fclose(in); fclose(o); return 200;
+}
 static int simHttp(const char *method, const std::string &url, const std::string &, const std::string &body, std::string &out) {
+  if (url.find("/v1/shelf") != std::string::npos) {   // the shelf's list as a test wrote it: <dir>/shelf/index.json
+    FILE *in = fopen((cloudDir + "/shelf/index.json").c_str(), "r"); out = "{\"items\":[]}"; if (!in) return 200;
+    out.clear(); char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) out.append(b, n); fclose(in); return 200;
+  }
+  if (url.find("/v1/dev/") != std::string::npos) { if (FILE *o = fopen((cloudDir + "/dev.json").c_str(), "w")) { fputs(body.c_str(), o); fclose(o); } out = "{}"; return 200; }
   std::string f = cloudDir + "/" + url.substr(url.find_last_of('/') + 1) + ".json", cur;
   if (url.find("/v1/notes/") != std::string::npos) f = cloudDir + "/" + url.substr(url.find_last_of('/') + 1) + ".notes.json";
   if (FILE *in = fopen(f.c_str(), "r")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) cur.append(b, n); fclose(in); }
@@ -262,10 +278,12 @@ static void run(const char *c, const char *prev) {
   else if (is("sleep")) asleep::show();
   else if (is("tilt")) tiltGesture(v);
   else if (is("rot")) { panel.held = atoi(v) & 3; ui::dispatch({ui::Ev::Rotate, 0, 0, (uint8_t)panel.held}); }
+  else if (is("shelf")) { shelf::check(); if (*v) printf("shelf err=%s\n", shelf::err.c_str()); }
   else if (is("open") && !strcmp(v, "settings")) ui::push(&settingsScreen);
   else if (is("open") && !strcmp(v, "books")) ui::push(&reader::libraryScreen);
   else fail("unknown command", c);
-  cloud::service(); if (cloud::pullDone || cloud::notesDone) ui::dispatch({ui::Ev::Tick, 0, 0, 0});   // the network service, after each command
+  cloud::service(); for (int i = 0; i < 64 && shelf::want; i++) shelf::service();   // the shelf: a file a call on a device, all of them here
+  if (cloud::pullDone || cloud::notesDone || shelf::changed) ui::dispatch({ui::Ev::Tick, 0, 0, 0});   // the network service, after each command
   ui::flush();
 }
 
@@ -294,6 +312,7 @@ int main(int argc, char **argv) {
   network::connect = [](const std::string &ssid, const std::string &) { st.wifi = true; snprintf(st.ssid, sizeof st.ssid, "%s", ssid.c_str()); };
   network::forget = [] { st.wifi = false; st.ssid[0] = 0; };
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
+  book::shelfSetup(); shelf::fetch = syncUrl.empty() ? simFetch : curlFetch;
   if (!syncUrl.empty()) { cloud::http = curlHttp; if (!cloud::configure(syncUrl, syncKey)) { fprintf(stderr, "sim: -sync needs an https address and a key of 24-128 characters\n"); return 2; } }
   else if (!cloudDir.empty()) { cloud::http = simHttp; cloud::configure("https://sim.cloud", "simulated-home-key-0123456789"); }
   ui::push(&homeScreen); ui::flush();
