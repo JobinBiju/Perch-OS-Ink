@@ -1,7 +1,8 @@
 #pragma once
 // The sleep screen: what the glass keeps showing while the device sleeps, since e-paper holds an image without power.
-// The book being read fills it, its cover in the panel's four greys from the large sidecar (name.cvl), with the title
-// and how far in; without a book, the time and date. The power code pushes it and refreshes in full just before deep
+// The cover of the book being read fills it edge to edge, in the panel's four greys from the large sidecar (name.cvl),
+// scaled to cover the glass and cropped evenly, as CSS object-fit: cover does. A book without a cover shows its
+// initials, title and how far in; without a book, the time and date. The power code pushes it and refreshes in full just before deep
 // sleep; on waking, any touch or button takes it away (the simulator's "sleep" command does the same).
 #include "../ui/ui.h"
 #include "book.h"
@@ -22,15 +23,16 @@ struct Sleep : Screen {
       text(F84X, W() / 2, H() / 2 - 40, timeText(), CENTER); text(F28, W() / 2, H() / 2 + 40, d, CENTER);
       text(F22, W() / 2, H() - 40, wake, CENTER); return;
     }
+    if (coverImage({0, 0, W(), H()}, b.path, 4, 0, false)) return;   // the cover alone, edge to edge
     char pc[24]; snprintf(pc, sizeof pc, "Chapter %d \xc2\xb7 %d%%", b.chapter, b.pct);
-    if (p) {   // the cover across the width, the title and progress under it
+    if (p) {   // no cover: the stand-in across the width, the title and progress under it
       Rect c{24, 24, 432, 648};
-      if (!coverImage(c, b.path, 4, 12)) cover(c, b.title, F84X, "");
+      cover(c, b.title, F84X, "");
       text(F28B, 24, 704, fit(F28B, b.title, 432));
       text(F22, 24, 744, pc); text(F22, 456, 744, "Asleep", RIGHT);
     } else {   // the cover full height on the left, the book beside it
       Rect c{24, 24, 288, 432};
-      if (!coverImage(c, b.path, 4, 12)) cover(c, b.title, F84X, "");
+      cover(c, b.title, F84X, "");
       int x = 344, w = W() - x - 24, y = 72; std::string lines[3]; int n = wrap(F30B, b.title, w, 3, lines);
       for (int i = 0; i < n; i++, y += 40) text(F30B, x, y, lines[i]);
       y += 16; bar(x, y, w, b.pct); y += 40; text(F24, x, y, pc);

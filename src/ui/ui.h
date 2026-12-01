@@ -126,23 +126,27 @@ inline bool coverPixels(const std::string &book, int wantW, int wantH, std::vect
   for (size_t i = 0; i < px.size(); i++) { uint16_t c = px[i]; lum[i] = c == 0xF81F ? 255 : ((c >> 11) * 527 * 77 + ((c >> 5) & 63) * 259 * 150 + (c & 31) * 527 * 29) >> 14; }   // 0xF81F: the old keyed corners
   return true;
 }
-// The cover scaled into r (averaging when shrinking, bilinear when enlarging), then Atkinson-dithered: each pixel's error
-// goes, an eighth at a time, to six neighbours ahead of it. It passes on only three quarters of the error, which keeps
-// thin lines and type crisp and flat areas clean. levels 2 dithers to ink and paper; 4 to the panel's four greys, for
-// screens that are grey() and refresh in full. Corners outside the radius stay paper.
-inline bool coverImage(const Rect &r, const std::string &book, int levels = 2, int rad = 6) {
-  std::vector<uint8_t> src; int sw, sh; if (!coverPixels(book, r.w, r.h, src, sw, sh)) return false;
+// Grey pixels (sw x sh, luminance 0..255) drawn to fill r the way CSS object-fit: cover does: scaled by one factor so
+// both sides are covered, the overflow cropped evenly (averaging when shrinking, bilinear when enlarging). Then
+// Atkinson-dithered: each pixel's error goes, an eighth at a time, to six neighbours ahead of it. It passes on only
+// three quarters of the error, which keeps thin lines and type crisp and flat areas clean. levels 2 dithers to ink and
+// paper; 4 to the panel's four greys, for screens that are grey() and refresh in full. Corners outside the radius stay
+// paper; `edge` draws the outline.
+inline void greyImage(const Rect &r, const std::vector<uint8_t> &full, int fw, int fh, int levels = 2, int rad = 6, bool edge = true) {
+  int sw = fw, sh = fh, ox = 0, oy = 0;   // the part of the source that is shown
+  if ((long long)fw * r.h > (long long)fh * r.w) { sw = std::max(1, fh * r.w / r.h); ox = (fw - sw) / 2; } else { sh = std::max(1, fw * r.h / r.w); oy = (fh - sh) / 2; }
+  const uint8_t *src = full.data() + oy * fw + ox; int st = fw;
   std::vector<int16_t> lum(r.w * r.h);
   for (int y = 0; y < r.h; y++) for (int x = 0; x < r.w; x++) {
     int v;
     if (sw >= r.w && sh >= r.h) {
       int x0 = x * sw / r.w, x1 = std::max(x0 + 1, (x + 1) * sw / r.w), y0 = y * sh / r.h, y1 = std::max(y0 + 1, (y + 1) * sh / r.h), sum = 0;
-      for (int q = y0; q < y1; q++) for (int u = x0; u < x1; u++) sum += src[q * sw + u];
+      for (int q = y0; q < y1; q++) for (int u = x0; u < x1; u++) sum += src[q * st + u];
       v = sum / ((x1 - x0) * (y1 - y0));
     } else {   // bilinear, in 1/256ths
       int fx = std::max(0, (2 * x + 1) * sw * 128 / r.w - 128), fy = std::max(0, (2 * y + 1) * sh * 128 / r.h - 128);
       int u = std::min(fx >> 8, sw - 1), q = std::min(fy >> 8, sh - 1), u1 = std::min(u + 1, sw - 1), q1 = std::min(q + 1, sh - 1), ax = fx & 255, ay = fy & 255;
-      int top = src[q * sw + u] * (256 - ax) + src[q * sw + u1] * ax, bot = src[q1 * sw + u] * (256 - ax) + src[q1 * sw + u1] * ax;
+      int top = src[q * st + u] * (256 - ax) + src[q * st + u1] * ax, bot = src[q1 * st + u] * (256 - ax) + src[q1 * st + u1] * ax;
       v = (top * (256 - ay) + bot * ay) >> 16;
     }
     lum[y * r.w + x] = v;
@@ -155,8 +159,12 @@ inline bool coverImage(const Rect &r, const std::string &book, int levels = 2, i
     float ex = x < rad ? rad - 0.5f - x : x >= r.w - rad ? x - (r.w - rad - 0.5f) : 0, ey = y < rad ? rad - 0.5f - y : y >= r.h - rad ? y - (r.h - rad - 0.5f) : 0;
     if (ex * ex + ey * ey <= rad * rad) cv.set(r.x + x, r.y + y, levels == 2 ? (k ? WHITE : BLACK) : (Ink)k);
   }
-  outline(r.x, r.y, r.w, r.h, rad);
-  return true;
+  if (edge) outline(r.x, r.y, r.w, r.h, rad);
+}
+// a book's cover filling r
+inline bool coverImage(const Rect &r, const std::string &book, int levels = 2, int rad = 6, bool edge = true) {
+  std::vector<uint8_t> src; int sw, sh; if (!coverPixels(book, r.w, r.h, src, sw, sh)) return false;
+  greyImage(r, src, sw, sh, levels, rad, edge); return true;
 }
 // the cover, or a stand-in: the title's initials on light grey
 inline void cover(const Rect &r, const std::string &title, const Font &f, const std::string &book = "") {

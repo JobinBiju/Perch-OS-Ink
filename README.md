@@ -62,7 +62,7 @@ Nothing here has run on a device yet. What exists:
 - tilt to turn pages (off by default): a quick dip of the right or left edge and back. It ignores slow leans, a held
   tilt, putting the device down, small movements, walking about and anything during a touch (`src/sys/tilt.h`)
 - kerning, from the fonts' own kerning tables, in the interface and in book pages
-- a sleep screen: the book being read, its cover in four greys with the title and progress, or the time without one
+- a sleep screen: the cover of the book being read, edge to edge in four greys, or the time without one
 - cloud sync of reading positions with the LCD Perch, through [Perch Cloud](https://github.com/JobinBiju/Perch-Cloud)
   (its README is the contract): the place is pushed when you leave a book after turning a page, and pulled when one
   opens; the most recently read wins and the footer says "Synced from …" until the next page turn. Every device holds
