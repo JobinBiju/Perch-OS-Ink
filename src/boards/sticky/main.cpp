@@ -1,8 +1,8 @@
 // Perch OS on the Seeed reTerminal Sticky: the drivers behind the hal interfaces, and the loop that feeds the UI.
 // Native landscape is with the three buttons along the bottom edge and USB-C on the left.
 // Working: the panel (SSD1677), touch (GT911), buttons, battery gauge, clock, room sensor, buzzer, books on the flash,
-// Wi-Fi with the time, cloud sync and the cloud shelf (net.h).
-// Not yet: weather, Spotify, the portal's web server, sleep, the microSD card, auto-rotation, the SSD2677 panel.
+// Wi-Fi with the time, cloud sync and the cloud shelf (net.h), auto-rotation.
+// Not yet: weather, Spotify, the portal's web server, sleep, the microSD card, tilt to turn, the SSD2677 panel.
 #include <Arduino.h>
 #include <SPI.h>
 #include <Wire.h>
@@ -31,11 +31,12 @@ struct StickyPanel : hal::Panel {
   uint8_t *glass = nullptr, *next = nullptr, *low = nullptr;   // 1 bit a pixel as sent: what is shown, the new frame, the low grey bit
   SPISettings spi{10000000, MSBFIRST, SPI_MODE0};
   uint32_t lastMs = 0;
+  void (*idle)() = nullptr;   // called while the glass is busy, so the board can keep listening for touches
 
   void cmd(uint8_t c) { SPI.beginTransaction(spi); digitalWrite(EPD_DC, LOW); digitalWrite(EPD_CS, LOW); SPI.transfer(c); digitalWrite(EPD_CS, HIGH); SPI.endTransaction(); }
   void data(const uint8_t *d, size_t n) { SPI.beginTransaction(spi); digitalWrite(EPD_DC, HIGH); digitalWrite(EPD_CS, LOW); SPI.writeBytes(d, n); digitalWrite(EPD_CS, HIGH); SPI.endTransaction(); }
   void cd(uint8_t c, std::initializer_list<uint8_t> d) { cmd(c); data(d.begin(), d.size()); }
-  bool wait(uint32_t ms) { delay(2); uint32_t t0 = millis(); while (digitalRead(EPD_BUSY)) { if (millis() - t0 > ms) { Serial.println("panel: busy timeout"); return false; } delay(2); } return true; }
+  bool wait(uint32_t ms) { delay(2); uint32_t t0 = millis(); while (digitalRead(EPD_BUSY)) { if (millis() - t0 > ms) { Serial.println("panel: busy timeout"); return false; } if (idle) idle(); delay(4); } return true; }
   void plane(uint8_t reg, const uint8_t *p) { cd(0x4E, {0, 0}); cd(0x4F, {0, 0}); cmd(reg); data(p, N); }
   void init(uint8_t border, bool soft) {
     digitalWrite(EPD_RST, LOW); delay(10); digitalWrite(EPD_RST, HIGH); delay(10); wait(5000);
@@ -175,12 +176,22 @@ struct StickyEnv : hal::Env {   // SHT40
     c = -45 + 175.0f * (b[0] << 8 | b[1]) / 65535; h = -6 + 125.0f * (b[3] << 8 | b[4]) / 65535; return true;
   }
 };
-// LSM6DS3TR-C. Its axes are not mapped to the panel's yet: for now the loop only logs which way gravity points.
+// LSM6DS3TR-C. Its axes are the panel's: x to the right, y down, z out of the glass (checked by holding the device
+// each way up: flat reads z +1, upright with the buttons at the bottom y -0.9, the right edge up x +0.9).
 static bool imuRaw(float &x, float &y, float &z) {
   static bool on = false; if (!on) { uint8_t v = 0x40; wr1(0x6A, 0x10, &v, 1); on = true; delay(20); }   // accelerometer at 104 Hz, 2 g
   uint8_t b[6]; if (!rd1(0x6A, 0x28, b, 6)) return false;
   x = (int16_t)(b[0] | b[1] << 8) * 0.000061f; y = (int16_t)(b[2] | b[3] << 8) * 0.000061f; z = (int16_t)(b[4] | b[5] << 8) * 0.000061f; return true;
 }
+struct StickyMotion : hal::Motion {
+  bool accel(float &x, float &y, float &z) override { return imuRaw(x, y, z); }
+  int orientation() override {   // which edge is up; -1 lying flat or in between
+    float x, y, z; if (!imuRaw(x, y, z)) return -1;
+    if (fabsf(x) < 0.55f && fabsf(y) < 0.55f) return -1;
+    return fabsf(y) > fabsf(x) ? (y < 0 ? 0 : 2) : (x > 0 ? 3 : 1);
+  }
+  void armWake(bool) override {}
+};
 struct StickyBuzzer : hal::Buzzer { void tone(int hz, int ms) override { ::tone(BUZZER, hz, ms); } };
 struct StickyFlash : hal::Storage {
   bool up = false;
@@ -191,8 +202,8 @@ struct StickyFlash : hal::Storage {
 };
 
 static StickyPanel panel; static StickyTouch touch; static StickyKeys keys; static StickyPower power; static StickyClock rtc;
-static StickyEnv env; static StickyBuzzer buzzer; static StickyFlash flashVol;
-static hal::Board sticky = {"reTerminal Sticky", 20, &panel, &touch, &keys, &power, &rtc, nullptr, &flashVol, &buzzer, nullptr, &env, nullptr};
+static StickyEnv env; static StickyBuzzer buzzer; static StickyFlash flashVol; static StickyMotion motion;
+static hal::Board sticky = {"reTerminal Sticky", 20, &panel, &touch, &keys, &power, &rtc, &motion, &flashVol, &buzzer, nullptr, &env, nullptr};
 hal::Board &hal::board() { return sticky; }
 uint32_t hal::ms() { return millis(); }
 uint32_t hal::entropy() { return esp_random(); }
@@ -208,6 +219,17 @@ static void firstBooks() {
   mkdir("/flash/books", 0755);
   put("/flash/books/welcome.txt", wtxt0, wtxt1); put("/flash/books/welcome.cov", wcov0, wcov1); put("/flash/books/welcome.cvl", wcvl0, wcvl1); put("/flash/books/welcome.img", wimg0, wimg1);
   Serial.println("flash: sample book written");
+}
+
+// Touches made while the panel is refreshing (0.8 to 2 s) are kept and played back afterwards: each change of state,
+// with its time, so a tap typed during a refresh is still a tap.
+struct Sample { bool down; int16_t x, y; uint32_t t; };
+static Sample waiting[48]; static int nWaiting = 0; static bool heldDown = false;
+static void listen() {
+  static uint32_t at = 0; if (millis() - at < 8) return; at = millis();
+  int px, py; bool d = touch.read(px, py);
+  if (d == heldDown && !(d && nWaiting && (abs(px - waiting[nWaiting - 1].x) > 12 || abs(py - waiting[nWaiting - 1].y) > 12))) return;   // only changes, and moves worth keeping
+  heldDown = d; if (nWaiting < 48) waiting[nWaiting++] = {d, (int16_t)px, (int16_t)py, millis()};
 }
 
 static home::Home homeScreen;
@@ -268,14 +290,16 @@ void setup() {
   home::openLastBook = reader::openLast; book::shelfSetup();
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
-  net::setup(&rtc);
+  net::setup(&rtc); panel.idle = listen;
   ui::push(&homeScreen); ui::flush();
   Serial.println("ready. serial lines: r (turn), f (full refresh), t (touch log), wifi <name> <password>, sync <address> <key>, sync off, tz <minutes east>, shelf");
 }
 
 void loop() {
   ui::Event e; int px, py; uint32_t now = millis();
-  bool down = touch.read(px, py);
+  for (int i = 0; i < nWaiting; i++) { Sample q = waiting[i]; if (input.touch(cv, q.down, q.x, q.y, q.t, e)) { nWaiting -= i + 1; memmove(waiting, waiting + i + 1, nWaiting * sizeof(Sample)); i = -1; ui::dispatch(e); ui::flush(); } }   // what was touched during the last refresh, one event (and its redraw) at a time
+  nWaiting = 0;
+  bool down = touch.read(px, py); heldDown = down;
   if (input.touch(cv, down, px, py, now, e)) ui::dispatch(e);
   static uint8_t lastKeys = 0; uint8_t k = keys.held(); if (k != lastKeys) { lastKeys = k; Serial.printf("keys: %s%s%s\n", k & hal::ACT_PREV ? "Up " : "", k & hal::ACT_NEXT ? "Down " : "", k & hal::ACT_SELECT ? "OK" : k ? "" : "released"); }
   if (input.keys(k, now, e)) ui::dispatch(e);
@@ -284,11 +308,11 @@ void loop() {
     statusAt = now; readStatus();
     if (st.min != lastMin) { lastMin = st.min; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
   }
-  static uint32_t imuAt = 0; static int lastWay = -1;
-  if (now - imuAt >= 500) {   // which sensor axis gravity lies along, logged when it changes
-    imuAt = now; float x, y, z;
-    if (imuRaw(x, y, z)) { float ax = fabsf(x), ay = fabsf(y), az = fabsf(z); int way = ax > ay && ax > az ? (x > 0 ? 0 : 1) : ay > az ? (y > 0 ? 2 : 3) : (z > 0 ? 4 : 5);
-      if (way != lastWay) { lastWay = way; Serial.printf("imu: %s (x %.2f y %.2f z %.2f)\n", (const char *[]){"+x", "-x", "+y", "-y", "+z", "-z"}[way], x, y, z); } }
+  static uint32_t imuAt = 0; static int seenWay = -1, sentWay = -1;
+  if (now - imuAt >= 400) {   // the same edge up for two looks in a row turns the screen
+    imuAt = now; int way = motion.orientation();
+    if (way >= 0 && way == seenWay && way != sentWay) { sentWay = way; ui::dispatch({ui::Ev::Rotate, 0, 0, (uint8_t)way}); }
+    seenWay = way;
   }
   if (net::service()) ui::dispatch({ui::Ev::Tick, 0, 0, 0});
   command();
