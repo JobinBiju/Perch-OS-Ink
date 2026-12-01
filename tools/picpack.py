@@ -19,7 +19,7 @@ def pack(im, max_w, max_h):
     if im.mode in ("RGBA", "LA", "P"): im = im.convert("RGBA"); bg = Image.new("RGBA", im.size, "white"); bg.alpha_composite(im); im = bg
     im = im.convert("L"); w, h = im.size
     k = min(1, max_w / w, max_h / h)
-    if k < 1: w, h = max(1, round(w * k)), max(1, round(h * k)); im = im.resize((w, h), Image.LANCZOS)
+    if k < 1: w, h = max(1, int(w * k + 0.5)), max(1, int(h * k + 0.5)); im = im.resize((w, h), Image.LANCZOS)
     im = im.point(lambda v: max(0, min(255, (v - 16) * 255 // 216)))   # scans: near-white to paper, near-black to ink
     pal = Image.new("P", (1, 1)); pal.putpalette([v for g in (0, 85, 170, 255) for v in (g, g, g)] + [0] * (252 * 3))
     px = im.convert("RGB").quantize(palette=pal, dither=Image.Dither.FLOYDSTEINBERG).tobytes()

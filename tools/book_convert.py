@@ -156,7 +156,8 @@ PIC_W, PIC_H, PIC_MIN = 416, 672, 32
 def picture(path):   # (width, height, packed rows) or None for one that is missing, unreadable or too small to matter
     from PIL import Image
     import io
-    try: im = Image.open(io.BytesIO(z.read(path))); im.load()
+    import urllib.parse
+    try: im = Image.open(io.BytesIO(z.read(path if path in z.namelist() else urllib.parse.unquote(path)))); im.load()
     except Exception: return None
     if im.width < PIC_MIN or im.height < PIC_MIN: return None
     return picpack.pack(im, PIC_W, PIC_H)
