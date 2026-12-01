@@ -107,8 +107,8 @@ struct StickyTouch : hal::Touch {
     }
     Serial.printf("touch: GT911 at 0x%02X, id %02x %02x %02x %02x (%s), grid %d x %d (%s)\n", addr, id[0], id[1], id[2], id[3], a ? "read" : "no answer", r[0] | r[1] << 8, r[2] | r[3] << 8, b ? "read" : "no answer"); wr(0x814E, 0); return true;
   }
-  // raw (0..479, 0..799) to panel pixels; the corners were found by tapping them
-  static void toPanel(int rx, int ry, int &px, int &py) { px = ry; py = Canvas::PH - 1 - rx; }
+  // raw (0..479, 0..799) to panel pixels: the chip's long axis runs along the panel's width. Checked by tapping a tile.
+  static void toPanel(int rx, int ry, int &px, int &py) { px = ry; py = rx; }
   bool read(int &px, int &py) override {
     if (!addr) return false; uint8_t s = 0, p[4]; bool ok = rd(0x814E, &s, 1);
     static uint32_t said = 0; static uint8_t lastS = 0xEE; static int fails = 0; if (!ok) fails++;
