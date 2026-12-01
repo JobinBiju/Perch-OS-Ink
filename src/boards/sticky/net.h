@@ -128,8 +128,9 @@ inline void setup(hal::Clock *clock) {
   radiosChanged = [] { begin(); if (!wanted) { st.wifi = false; ui::invalidate(); } };
   cloud::http = http; shelf::fetch = fetch; begin();
 }
-// from the main loop; true when something the screens show has changed
-inline bool service() {
+// from the main loop; true when something the screens show has changed. A request holds the loop for a second or two,
+// so they are made only while `quiet`: when nobody has touched the device for a moment.
+inline bool service(bool quiet) {
   bool news = false, now = up();
   if (scanning) takeScan();
   if (now != wasUp) {
@@ -139,7 +140,7 @@ inline bool service() {
       Serial.printf("wifi: connected to %s, %s\n", st.ssid, st.ip); configTime(0, 0, "pool.ntp.org", "time.cloudflare.com"); timeSet = false; shelf::check();
     } else Serial.println("wifi: disconnected");
   }
-  if (!now) return news;
+  if (!now || !quiet) return news;
   if (millis() - statAt > 10000) { statAt = millis(); int r = ::WiFi.RSSI(); if (r != st.rssi) st.rssi = r; shelf::check(false); }
   if (!timeSet) { time_t t = time(nullptr); if (t > 1700000000) { timeSet = true; if (rtc) rtc->set((uint32_t)t); Serial.printf("time: set from the network (%lu)\n", (unsigned long)t); news = true; } }
   if (!wxTried || wxCity != cfg.city || millis() - wxAt > (wx.valid ? 30 * 60000UL : 60000UL)) { if (weather()) news = true; }

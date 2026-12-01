@@ -305,15 +305,24 @@ static void firstBooks() {
   Serial.println("flash: sample book written");
 }
 
-// Touches made while the panel is refreshing (0.8 to 2 s) are kept and played back afterwards: each change of state,
-// with its time, so a tap typed during a refresh is still a tap.
+// Touch is read by its own small task, every 10 ms whatever the main loop is doing: a refresh takes half a second
+// and a network request up to three, and a tap made meanwhile must still count. The task keeps each change of state
+// with its time; the loop plays them back in order.
 struct Sample { bool down; int16_t x, y; uint32_t t; };
-static Sample waiting[48]; static int nWaiting = 0; static bool heldDown = false;
-static void listen() {
-  static uint32_t at = 0; if (millis() - at < 8) return; at = millis();
-  int px, py; bool d = touch.read(px, py);
-  if (d == heldDown && !(d && nWaiting && (abs(px - waiting[nWaiting - 1].x) > 12 || abs(py - waiting[nWaiting - 1].y) > 12))) return;   // only changes, and moves worth keeping
-  heldDown = d; if (nWaiting < 48) waiting[nWaiting++] = {d, (int16_t)px, (int16_t)py, millis()};
+static Sample waiting[48]; static int nWaiting = 0; static Sample finger = {false, 0, 0, 0};
+static SemaphoreHandle_t touchLock; static volatile bool touchOn = false;
+static void touchTask(void *) {
+  if (!touch.begin()) Serial.println("touch: not found");   // its reset takes a fifth of a second: done here, beside the rest of start-up
+  for (;;) {
+    if (touchOn) {
+      int px, py; bool d = touch.read(px, py);
+      xSemaphoreTake(touchLock, portMAX_DELAY);
+      bool moved = d && finger.down && (abs(px - finger.x) > 12 || abs(py - finger.y) > 12);
+      if (d != finger.down || moved) { finger = {d, (int16_t)px, (int16_t)py, millis()}; if (nWaiting < 48) waiting[nWaiting++] = finger; }   // only changes, and moves worth keeping
+      xSemaphoreGive(touchLock);
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
 }
 
 static void cardTest(const char *when) {
@@ -353,7 +362,7 @@ static void goToSleep() {
   store::set("resume", reading ? "1" : "0"); store::save();
   if (net::up()) cloud::service();   // the place goes to the cloud before the radio stops
   if (sticky.card) cardVol.mount();   // the sleep screen's cover may be on the card
-  asleep::show(); ui::flush(); cardVol.unmount(); panel.sleep();
+  asleep::show(); ui::flush(); cardVol.unmount(); panel.sleep(); touchOn = false; delay(30);
   ::WiFi.disconnect(true); ::WiFi.mode(WIFI_OFF);
   power.deepSleep(hal::WAKE_KEY, 0);
 }
@@ -402,13 +411,14 @@ static void command() {
 
 void setup() {
   power.begin();
-  Serial.begin(115200); delay(200);
+  Serial.begin(115200);
   Serial.printf("\nPerch OS Ink on %s: psram %u KB, heap %u KB\n", sticky.name, (unsigned)(ESP.getPsramSize() >> 10), (unsigned)(ESP.getFreeHeap() >> 10));
   cv.attach((uint8_t *)ps_malloc(Canvas::FB)); ui::refresher.attach((uint8_t *)ps_malloc(Canvas::FB), (uint8_t *)ps_malloc(Canvas::FB));
   for (int p : {EPD_CS, SD_CS}) { pinMode(p, OUTPUT); digitalWrite(p, HIGH); }   // the card shares the panel's bus: keep it deselected
   SPI.begin(EPD_SCK, EPD_MISO, EPD_MOSI, -1);
   Wire1.begin(I2C_SDA, I2C_SCL, 100000);
-  keys.begin(); if (!panel.begin()) Serial.println("panel: no memory"); if (!touch.begin()) Serial.println("touch: not found");
+  keys.begin(); if (!panel.begin()) Serial.println("panel: no memory");
+  touchLock = xSemaphoreCreateMutex(); touchOn = true; xTaskCreatePinnedToCore(touchTask, "touch", 4096, nullptr, 2, nullptr, 0);
   uint32_t t0 = millis(); bool fs = flashVol.mount(); Serial.printf("flash: %s in %lu ms, %u KB free\n", fs ? "mounted" : "FAILED", (unsigned long)(millis() - t0), fs ? (unsigned)((LittleFS.totalBytes() - LittleFS.usedBytes()) >> 10) : 0);
   if (cardVol.mount()) sticky.card = &cardVol;   // a second library, and where new books go
   if (fs) { firstBooks(); store::begin("/flash"); store::loadSettings(); pairing::load(); cloud::load(); book::loadLast(); }
@@ -420,12 +430,13 @@ void setup() {
   home::openLastBook = reader::openLast; book::shelfSetup();
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
-  net::setup(&rtc); panel.idle = listen; panel.bus = [] { if (cardVol.up) cardVol.unmount(); }; ui::powerKey = goToSleep; sleepNow = goToSleep;   // the top button, pressed with nothing to select, puts the device to sleep
+  net::setup(&rtc); panel.bus = [] { if (cardVol.up) cardVol.unmount(); }; ui::powerKey = goToSleep; sleepNow = goToSleep;   // the top button, pressed with nothing to select, puts the device to sleep
   ui::push(&homeScreen);
   bool woke = power.wokeBy() != 0;
   if (woke && store::get("resume") == "1" && last.valid) reader::openLast();   // back to the page that was open
   ui::flush();
   if (woke) { uint32_t t0 = millis(); while (keys.held() && millis() - t0 < 3000) delay(10); Serial.println("woke from sleep"); }   // the press that woke it is not also a command
+  Serial.printf("up %lu ms after reset\n", (unsigned long)millis());
   lastActive = millis();
   Serial.println("ready. serial lines: r (turn), f (full refresh), t (touch log), sleep, stay, wifi <name> <password>, sync <address> <key>, sync off, tz <minutes east>, shelf");
 }
@@ -434,12 +445,13 @@ void loop() {
   ui::Event e; int px, py; uint32_t now = millis();
   bool busy = now - lastActive < 6000 || shelf::want || !cardVol.counted;
   if (sticky.card && busy) cardVol.mount(); else if (cardVol.up && !busy) cardVol.unmount();   // on for whatever this pass does with files; off again once the device is left alone
-  for (int i = 0; i < nWaiting; i++) { Sample q = waiting[i]; if (sticky.card) cardVol.mount(); if (input.touch(cv, q.down, q.x, q.y, q.t, e)) { nWaiting -= i + 1; memmove(waiting, waiting + i + 1, nWaiting * sizeof(Sample)); i = -1; ui::dispatch(e); ui::flush(); } }   // what was touched during the last refresh, one event (and its redraw) at a time
-  nWaiting = 0;
-  bool down = touch.read(px, py); heldDown = down;
+  static uint32_t lastUser = 0; Sample got[48]; int n; Sample cur;
+  xSemaphoreTake(touchLock, portMAX_DELAY); n = nWaiting; memcpy(got, waiting, n * sizeof(Sample)); nWaiting = 0; cur = finger; xSemaphoreGive(touchLock);
   static bool slow = false;
-  if (down || nWaiting || keys.held() || shelf::want || Serial.available()) { lastActive = now; if (slow) { slow = false; setCpuFrequencyMhz(240); } if (sticky.card) cardVol.mount(); }   // full speed, and the card, as soon as something happens
-  if (input.touch(cv, down, px, py, now, e)) { files(); ui::dispatch(e); }
+  if (n || cur.down || keys.held() || Serial.available()) { lastUser = lastActive = now; if (slow) { slow = false; setCpuFrequencyMhz(240); } files(); }   // full speed, and the card, as soon as something happens
+  if (shelf::want) lastActive = now;   // a download keeps the device awake, but is not the user
+  for (int i = 0; i < n; i++) if (input.touch(cv, got[i].down, got[i].x, got[i].y, got[i].t, e)) { files(); ui::dispatch(e); ui::flush(); }   // what was touched since the last pass, one event (and its redraw) at a time
+  if (input.touch(cv, cur.down, cur.x, cur.y, now, e)) { files(); ui::dispatch(e); }   // and the finger as it is now, for a hold
   static uint8_t lastKeys = 0; uint8_t k = keys.held(); if (k != lastKeys) { lastKeys = k; Serial.printf("keys: %s%s%s\n", k & hal::ACT_PREV ? "Up " : "", k & hal::ACT_NEXT ? "Down " : "", k & hal::ACT_SELECT ? "OK" : k ? "" : "released"); }
   if (input.keys(k, now, e)) { files(); ui::dispatch(e); }
   static uint32_t statusAt = 0;
@@ -455,7 +467,7 @@ void loop() {
   }
   if (panel.awake && now - panel.lastAt > 4000) panel.rest();
   if (sticky.card && !cardVol.counted && now - lastActive > 20000) { cardVol.count(); ui::invalidate(); }   // while nobody is using it
-  if (net::service()) { files(); ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
+  if (net::service(now - lastUser > 2500)) { files(); ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }   // requests wait for a pause in use
   if (Serial.available()) files();
   command();
   if (ui::invalid) files();   // a screen about to be drawn may read covers or pictures
