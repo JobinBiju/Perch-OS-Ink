@@ -95,14 +95,17 @@ inline std::string jsonStr(const std::string &s) {
   std::string o = "\""; for (char c : s) { if (c == '"' || c == '\\') o += '\\'; if ((uint8_t)c >= 0x20) o += c; } return o + "\"";
 }
 
-// run what is waiting; the board calls this from its network service while it is connected
-inline void service() {
-  if (!http || !on()) return;
+// run what is waiting; the board calls this from its network service while it is connected. With `one`, a single
+// request a call, so a board whose requests hold up its screen can look for a touch between them; true if one was made.
+inline bool service(bool one = false) {
+  if (!http || !on()) return false;
+  bool did = false;
   if (pushWant) {
     pushWant = false; const Pos &p = pushPos; std::string out; char b[96];
     snprintf(b, sizeof b, "{\"ch\":%d,\"rel\":%d,\"len\":%d,\"pct\":%d,\"t\":%lu,\"dev\":", p.ch, p.rel, p.len, p.pct, (unsigned long)p.t);
     int code = http("PUT", url + "/v1/pos/" + pushFile, key, b + jsonStr(p.dev) + "}", out);
     if (code == 200) err.clear(); else { err = "push " + std::to_string(code); lastPushed.clear(); }   // try again at the next chance
+    did = true; if (one) return true;
   }
   if (pullWant) {
     pullWant = false; std::string out; int code = http("GET", url + "/v1/pos/" + pullFile, key, "", out);
@@ -110,11 +113,14 @@ inline void service() {
     gotOk = code == 200 && num(out, "t", t) && t > 0 && num(out, "ch", ch);
     if (gotOk) { num(out, "rel", rel); num(out, "len", len); num(out, "pct", pct); got = {(int)ch, (int)rel, (int)len, (int)pct, (uint32_t)t, str(out, "dev")}; }
     err = code == 200 ? "" : "pull " + std::to_string(code); pullDone = true;
+    did = true; if (one) return true;
   }
   if (notesWant) {
     notesWant = false; std::string out; int code = http("POST", url + "/v1/notes/" + notesFile, key, notesBody, out);
     if (code == 200) { notesGot = out; notesDone = true; err.clear(); } else err = "notes " + std::to_string(code);
+    did = true;
   }
+  return did;
 }
 
 }  // namespace cloud

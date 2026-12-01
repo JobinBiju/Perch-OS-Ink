@@ -89,7 +89,11 @@ struct StickyPanel : hal::Panel {
   void refresh(const uint8_t *fb, Rect area, hal::Refresh mode) override {
     uint32_t t0 = millis(); digitalWrite(EPD_EN, HIGH); bits(fb, next, 1); uint32_t t1 = millis();
     if (mode == hal::Refresh::Grey) {
-      bits(fb, low, 0); init(0x00, false); plane(0x24, next); plane(0x26, low); cd(0x1A, {0x67, 0x00}); cd(0x22, {0xD7});
+      // The four-grey waveform reads its two planes the other way up from the mono ones: 0 is the light end. (Sent as
+      // they stand, covers and picture pages came out as negatives.) The mono plane is put back for the next update.
+      bits(fb, low, 0); for (int k = 0; k < N; k++) { next[k] = ~next[k]; low[k] = ~low[k]; }
+      init(0x00, false); plane(0x24, next); plane(0x26, low); cd(0x1A, {0x67, 0x00}); cd(0x22, {0xD7});
+      for (int k = 0; k < N; k++) next[k] = ~next[k];
     } else if (mode == hal::Refresh::Full) {
       init(0x01, true); plane(0x26, next); plane(0x24, next);
       cd(0x22, {0xF7});   // (supplying the room's temperature, as partial updates do, makes no difference to how long this takes: 1.7 s either way)
@@ -431,6 +435,10 @@ void setup() {
   if (cardVol.mount()) sticky.card = &cardVol;   // a second library, and where new books go
   if (fs) { firstBooks(); store::begin("/flash"); store::loadSettings(); pairing::load(); cloud::load(); book::loadLast(); }
   if (fs) { panel.fastTemp = atoi(store::get("fasttemp", "-1").c_str()); panel.optAwake = store::get("optawake", "1") == "1"; panel.optTemp = store::get("opttemp", "1") == "1"; panel.optRows = store::get("optrows", "1") == "1"; panel.optBooster = store::get("optbooster", "1") == "1"; }
+  if (fs && sticky.card) {   // the free space as last counted, if that was within a day
+    uint32_t e = 0; rtc.now(e); uint32_t at = strtoul(store::get("cardat", "0").c_str(), nullptr, 10);
+    if (at && e && e - at < 86400) { cardVol.used = (uint64_t)strtoul(store::get("cardused", "0").c_str(), nullptr, 10) << 10; cardVol.counted = true; }
+  }
   cv.setRotation(cfg.rot); readStatus(); st.bootPct = st.batPct; lastMin = st.min;
 
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
@@ -452,9 +460,9 @@ void setup() {
 
 void loop() {
   ui::Event e; int px, py; uint32_t now = millis();
-  bool busy = now - lastActive < 6000 || shelf::want || !cardVol.counted;
+  bool busy = now - lastActive < 6000 || shelf::want;
   if (sticky.card && busy) cardVol.mount(); else if (cardVol.up && !busy) cardVol.unmount();   // on for whatever this pass does with files; off again once the device is left alone
-  static uint32_t lastUser = 0; Sample got[48]; int n; Sample cur;
+  static uint32_t lastUser = millis(); Sample got[48]; int n; Sample cur;   // starting up (waking) counts as use: requests wait for the first pause after it
   xSemaphoreTake(touchLock, portMAX_DELAY); n = nWaiting; memcpy(got, waiting, n * sizeof(Sample)); nWaiting = 0; cur = finger; xSemaphoreGive(touchLock);
   static bool slow = false;
   if (n || cur.down || keys.held() || Serial.available()) { lastUser = lastActive = now; if (slow) { slow = false; setCpuFrequencyMhz(240); } files(); }   // full speed, and the card, as soon as something happens
@@ -475,14 +483,18 @@ void loop() {
     seenWay = way;
   }
   if (panel.awake && now - panel.lastAt > 4000) panel.rest();
-  if (sticky.card && !cardVol.counted && now - lastActive > 20000) { cardVol.count(); ui::invalidate(); }   // while nobody is using it
-  if (net::service(now - lastUser > 2500)) { files(); ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }   // requests wait for a pause in use
+  // The card's free space takes seconds to count, during which nothing else happens, so it is counted rarely: when
+  // the figure kept with the settings is a day old (or absent), and only after a minute untouched on external power.
+  if (sticky.card && !cardVol.counted && now - lastActive > 60000 && st.external) {
+    uint32_t e = 0; rtc.now(e); cardVol.count(); store::set("cardused", std::to_string((unsigned long)(cardVol.used >> 10))); store::set("cardat", std::to_string((unsigned long)e)); store::save(); ui::invalidate();
+  }
+  if (net::service(millis() - lastUser > 4000 && !nWaiting && !finger.down)) { files(); ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }   // requests wait for a pause in use
   if (Serial.available()) files();
   command();
   if (ui::invalid) files();   // a screen about to be drawn may read covers or pictures
   ui::flush();
   if (!stayAwake && cfg.sleepMin > 0 && millis() - lastActive > (uint32_t)cfg.sleepMin * 60000UL) goToSleep();
   // between touches the chip has little to do: a slower clock once nothing has happened for a few seconds
-  if (!slow && millis() - lastActive > 3000) { slow = true; setCpuFrequencyMhz(80); }
+  if (!slow && millis() - lastActive > 15000) { slow = true; setCpuFrequencyMhz(80); }   // not at once: the requests that follow a pause in use run at full speed
   delay(slow ? 25 : 8);
 }

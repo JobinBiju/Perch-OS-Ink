@@ -214,8 +214,11 @@ inline bool service(bool quiet) {
   if (!now || !quiet) return news;
   if (millis() - statAt > 10000) { statAt = millis(); int r = ::WiFi.RSSI(); if (r != st.rssi) st.rssi = r; shelf::check(false); }
   if (!timeSet) { time_t t = time(nullptr); if (t > 1700000000) { timeSet = true; if (rtc) rtc->set((uint32_t)t); Serial.printf("time: set from the network (%lu)\n", (unsigned long)t); news = true; } }
-  if (!wxTried || wxCity != cfg.city || millis() - wxAt > (wx.valid ? 30 * 60000UL : 60000UL)) { if (weather()) news = true; }
-  cloud::service(); shelf::service();
+  // one request a pass, so the loop can look for a touch before the next: the book's place and notes first, then
+  // the shelf, the weather last
+  if (cloud::service(true)) {}
+  else if (shelf::want) shelf::service();
+  else if (!wxTried || wxCity != cfg.city || millis() - wxAt > (wx.valid ? 30 * 60000UL : 60000UL)) { if (weather()) news = true; }
   if (cloud::pullDone || cloud::notesDone || shelf::changed) news = true;
   return news;
 }
