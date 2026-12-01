@@ -91,7 +91,8 @@ struct StickyPanel : hal::Panel {
     if (mode == hal::Refresh::Grey) {
       bits(fb, low, 0); init(0x00, false); plane(0x24, next); plane(0x26, low); cd(0x1A, {0x67, 0x00}); cd(0x22, {0xD7});
     } else if (mode == hal::Refresh::Full) {
-      init(0x01, true); plane(0x26, next); plane(0x24, next); cd(0x22, {0xF7});
+      init(0x01, true); plane(0x26, next); plane(0x24, next);
+      cd(0x22, {0xF7});   // (supplying the room's temperature, as partial updates do, makes no difference to how long this takes: 1.7 s either way)
     } else {   // a partial update leaves the controller awake and its voltages up, which saves most of a second on the next one
       if (!awake || !optAwake) { init(0x80, false); awake = true; ramValid = false; }
       if (!optRows || !ramValid) { area.y = 0; area.h = Canvas::PH; oldY0 = 0; oldY1 = Canvas::PH; }   // everything, after a reset
@@ -364,9 +365,9 @@ static void goToSleep() {
   Serial.printf("sleep: after %lu s idle%s\n", (unsigned long)((millis() - lastActive) / 1000), reading ? ", in a book" : "");
   if (reading) { book::savePlace(); book::syncPush(); }
   store::set("resume", reading ? "1" : "0"); store::save();
-  if (net::up()) cloud::service();   // the place goes to the cloud before the radio stops
   if (sticky.card) cardVol.mount();   // the sleep screen's cover may be on the card
-  asleep::show(); ui::flush(); cardVol.unmount(); panel.sleep(); touchOn = false; delay(30);
+  asleep::show(); ui::flush(); cardVol.unmount(); panel.sleep(); touchOn = false; delay(30);   // the cover first, so the press is answered at once
+  if (net::up()) cloud::service();   // then the place goes to the cloud, before the radio stops
   ::WiFi.disconnect(true); ::WiFi.mode(WIFI_OFF);
   power.deepSleep(hal::WAKE_KEY, 0);
 }
@@ -392,6 +393,7 @@ static void command() {
     }
     else if (w == "card") cardTest("on request");
     else if (w == "key") { std::string k = arg(i); ui::dispatch({ui::Ev::Key, 0, 0, (uint8_t)(k == "up" ? hal::ACT_PREV : k == "down" ? hal::ACT_NEXT : hal::ACT_SELECT)}); lastActive = millis(); }   // a button press, for testing
+    else if (w == "portal") ui::push(&info::portalScreen);   // open Settings > Portal, for testing the setup page
     else if (w == "sleep") goToSleep();
     else if (w == "bat") Serial.printf("bat: gauge %d %%, %d mV, %d mA, usb %d, charge pin %d (0 = charging), shown %d %%\n", gauge(0x2C), gauge(0x08), gauge(0x0C), power.external(), digitalRead(CHG_STATE), power.percent());
     else if (w == "state") {
@@ -413,8 +415,10 @@ static void command() {
   }
 }
 
+bool testSPIRAM(void) { return true; }   // the core's start-up test of all 8 MB of PSRAM is skipped: it costs most of a second on every wake
+
 void setup() {
-  power.begin();
+  power.begin(); uint32_t began = millis();
   Serial.begin(115200);
   Serial.printf("\nPerch OS Ink on %s: psram %u KB, heap %u KB\n", sticky.name, (unsigned)(ESP.getPsramSize() >> 10), (unsigned)(ESP.getFreeHeap() >> 10));
   cv.attach((uint8_t *)ps_malloc(Canvas::FB)); ui::refresher.attach((uint8_t *)ps_malloc(Canvas::FB), (uint8_t *)ps_malloc(Canvas::FB));
@@ -434,13 +438,14 @@ void setup() {
   home::openLastBook = reader::openLast; book::shelfSetup();
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
-  net::setup(&rtc); panel.bus = [] { if (cardVol.up) cardVol.unmount(); }; cardVol.switched = [] { panel.disturbed(); }; ui::powerKey = goToSleep; sleepNow = goToSleep;   // the top button, pressed with nothing to select, puts the device to sleep
+  panel.bus = [] { if (cardVol.up) cardVol.unmount(); }; cardVol.switched = [] { panel.disturbed(); }; ui::powerKey = goToSleep; sleepNow = goToSleep;   // the top button, pressed with nothing to select, puts the device to sleep
   ui::push(&homeScreen);
   bool woke = power.wokeBy() != 0;
   if (woke && store::get("resume") == "1" && last.valid) reader::openLast();   // back to the page that was open
-  ui::flush();
+  uint32_t drawAt = millis(); ui::flush();
+  net::setup(&rtc);   // the radio after the first screen: it takes a few tenths of a second to start, and nothing on the screen waits for it
   if (woke) { uint32_t t0 = millis(); while (keys.held() && millis() - t0 < 3000) delay(10); Serial.println("woke from sleep"); }   // the press that woke it is not also a command
-  Serial.printf("up %lu ms after reset\n", (unsigned long)millis());
+  Serial.printf("up %lu ms after reset (setup began at %lu, first screen sent at %lu)\n", (unsigned long)millis(), (unsigned long)began, (unsigned long)drawAt);
   lastActive = millis();
   Serial.println("ready. serial lines: r (turn), f (full refresh), t (touch log), sleep, stay, wifi <name> <password>, sync <address> <key>, sync off, tz <minutes east>, shelf");
 }
@@ -453,7 +458,7 @@ void loop() {
   xSemaphoreTake(touchLock, portMAX_DELAY); n = nWaiting; memcpy(got, waiting, n * sizeof(Sample)); nWaiting = 0; cur = finger; xSemaphoreGive(touchLock);
   static bool slow = false;
   if (n || cur.down || keys.held() || Serial.available()) { lastUser = lastActive = now; if (slow) { slow = false; setCpuFrequencyMhz(240); } files(); }   // full speed, and the card, as soon as something happens
-  if (shelf::want) lastActive = now;   // a download keeps the device awake, but is not the user
+  if (shelf::want || net::portal()) lastActive = now;   // a download keeps the device awake, and so does the setup page while it is being used; neither is the user
   for (int i = 0; i < n; i++) if (input.touch(cv, got[i].down, got[i].x, got[i].y, got[i].t, e)) { files(); ui::dispatch(e); ui::flush(); }   // what was touched since the last pass, one event (and its redraw) at a time
   if (input.touch(cv, cur.down, cur.x, cur.y, now, e)) { files(); ui::dispatch(e); }   // and the finger as it is now, for a hold
   static uint8_t lastKeys = 0; uint8_t k = keys.held(); if (k != lastKeys) { lastKeys = k; Serial.printf("keys: %s%s%s\n", k & hal::ACT_PREV ? "Up " : "", k & hal::ACT_NEXT ? "Down " : "", k & hal::ACT_SELECT ? "OK" : k ? "" : "released"); }

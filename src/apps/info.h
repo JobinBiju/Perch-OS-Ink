@@ -86,7 +86,7 @@ struct Portal : Screen {
     cv.clear(); statusBar(); navHeader("Portal");
     Rect u = {24, 132, p ? W() - 48 : 368, 96}; card(u);
     if (!st.wifi) text(F24S, u.x + 24, u.y + 48, "Connect Wi-Fi first");
-    else { text(F28S, u.x + 24, u.y + 34, "http://perch.local"); text(F22, u.x + 24, u.y + 66, std::string("or http://") + st.ip); }
+    else { text(F28S, u.x + 24, u.y + 34, fit(F28S, std::string("http://") + st.host, u.w - 48)); text(F22, u.x + 24, u.y + 66, std::string("or http://") + st.ip); }
     int cx = p ? W() / 2 : 600, cy = p ? 412 : 272;
     snprintf(c, sizeof c, "%03lu %03lu", (unsigned long)(pairing::code / 1000), (unsigned long)(pairing::code % 1000));
     caption(cx, cy - 76, "PAIRING CODE", CENTER);

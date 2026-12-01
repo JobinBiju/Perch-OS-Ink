@@ -32,7 +32,7 @@ struct Status {
   bool wifi = false; char ssid[33] = "";
   int batPct = 0; bool external = false;
   int batMv = 0, trendMv = 0, bootPct = 0, upMin = 0;   // cell voltage, change over the last 5 minutes, level at boot, minutes since boot
-  char ip[16] = ""; int rssi = 0;
+  char ip[16] = ""; int rssi = 0; char host[24] = "perch.local";   // host: the name the board answers to on the network
   bool envValid = false; float inTemp = 0, inHum = 0;
 };
 

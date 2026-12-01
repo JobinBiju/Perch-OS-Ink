@@ -5,6 +5,9 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
+#include <WebServer.h>
+#include <ESPmDNS.h>
+#include "../../sys/pairing.h"
 #include <time.h>
 #include "../../apps/network.h"
 #include "../../sys/shelf.h"
@@ -144,8 +147,54 @@ inline bool weather() {
   wx.valid = true; wxErr.clear(); Serial.printf("weather: %s %d C, %s, %d to %d\n", wxCity.c_str(), wx.temp, wx.cond, wx.lo, wx.hi); return true;
 }
 
+// ---- the setup page. While Settings > Portal is open the device answers at its address with one small form: the
+// code on its screen, the sync service's address and the home key. That is all it does: books come from the shelf.
+// The code is the same one-minute pairing code, with the same lock after five wrong tries. Plain HTTP on the local
+// network, as the LCD Perch's portal is. The key is never sent back or logged.
+WebServer web(80); bool serving = false, named = false; uint32_t servedAt = 0;
+static const char SETUP_PAGE[] = R"HTML(<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perch setup</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;background:#f4f2ee;color:#1d1b18;margin:0;padding:32px 16px}form{max-width:420px;margin:auto;background:#fff;border:1px solid #d9d5cc;border-radius:20px;padding:28px;display:flex;flex-direction:column;gap:16px}
+h1{font-size:24px;margin:0}p{margin:0;color:#6b665e}label{display:flex;flex-direction:column;gap:6px;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:#6b665e}
+input{font:inherit;height:44px;border:1px solid #c9c6bf;border-radius:12px;padding:0 14px;color:#1d1b18;text-transform:none;letter-spacing:0}button{font:inherit;font-weight:600;height:48px;border:0;border-radius:12px;background:#1d1b18;color:#fff}
+#msg{min-height:24px;font-weight:600}</style>
+<form id="f"><h1>Set up this Perch</h1><p>Enter the code shown on the device under Settings, then Portal, and your sync details. Every Perch you own uses the same address and home key.</p>
+<label>Code on the device<input name="code" inputmode="numeric" autocomplete="off" maxlength="7" required></label>
+<label>Service address<input name="url" type="url" placeholder="https://perch-sync.example.workers.dev" required></label>
+<label>Home key<input name="key" type="password" autocomplete="off" spellcheck="false" minlength="24" maxlength="128" required></label>
+<button>Save to this Perch</button><div id="msg"></div></form>
+<script>f.onsubmit=async e=>{e.preventDefault();msg.textContent="Saving...";try{const r=await fetch("/setup",{method:"POST",body:new URLSearchParams(new FormData(f))});msg.textContent=await r.text();if(r.ok)f.key.value=""}catch(x){msg.textContent="Could not reach the device. Is its Portal screen still open?"}}</script></html>)HTML";
+inline void portalStart() {
+  if (!named) { named = MDNS.begin("perch-ink"); if (named) MDNS.addService("http", "tcp", 80); }
+  static bool routed = false; if (routed) { web.begin(); serving = true; servedAt = millis(); Serial.println("setup: page up"); return; } routed = true;
+  web.on("/", HTTP_GET, [] { servedAt = millis(); web.sendHeader("Cache-Control", "no-store"); web.send_P(200, "text/html", SETUP_PAGE); });
+  web.on("/setup", HTTP_POST, [] {
+    servedAt = millis(); std::string code; for (char c : web.arg("code")) if (isdigit((unsigned char)c)) code += c;
+    std::string url = web.arg("url").c_str(), key = web.arg("key").c_str(), token; while (!url.empty() && (url.back() == '/' || url.back() == ' ')) url.pop_back();
+    if (url.compare(0, 8, "https://") != 0 || key.size() < 24 || key.size() > 128) { web.send(400, "text/plain", "Enter an https address and a key of 24 to 128 characters."); return; }
+    switch (pairing::tryPair(code, false, token)) {
+      case pairing::CLOSED: web.send(409, "text/plain", "Open Settings, then Portal on the device first."); return;
+      case pairing::LOCKED: web.send(429, "text/plain", "Too many wrong codes. Wait a minute."); return;
+      case pairing::WRONG: web.send(403, "text/plain", "That is not the code on the device."); return;
+      default: break;
+    }
+    pairing::forget(token);   // the code was only a check that the person holds the device: no browser stays paired
+    if (!cloud::configure(url, key)) { web.send(400, "text/plain", "The device did not accept those values."); return; }
+    Serial.println("setup: sync address and key saved from the setup page"); shelf::check(); ui::invalidate();
+    web.send(200, "text/plain", "Saved. This Perch will now sync and collect books from your shelf.");
+  });
+  web.onNotFound([] { web.send(404, "text/plain", "not found"); });
+  web.begin(); serving = true; servedAt = millis(); Serial.println("setup: page up");
+}
+// from the main loop: true while the page was used lately, so the device stays awake for it
+inline bool portal() {
+  bool want = pairing::showing && up();
+  if (want && !serving) portalStart(); else if (!want && serving) { web.stop(); serving = false; Serial.println("setup: page down"); }
+  if (serving) web.handleClient();
+  return serving && millis() - servedAt < 300000;
+}
+
 inline void setup(hal::Clock *clock) {
-  rtc = clock; network::connect = connect; network::forget = forget; network::rescan = rescan;
+  snprintf(st.host, sizeof st.host, "perch-ink.local"); rtc = clock; network::connect = connect; network::forget = forget; network::rescan = rescan;
   radiosChanged = [] { begin(); if (!wanted) { st.wifi = false; ui::invalidate(); } };
   cloud::http = http; shelf::fetch = fetch; begin();
 }
