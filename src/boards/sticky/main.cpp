@@ -223,20 +223,22 @@ struct StickyEnv : hal::Env {   // SHT40
     c = -45 + 175.0f * (b[0] << 8 | b[1]) / 65535; h = -6 + 125.0f * (b[3] << 8 | b[4]) / 65535; return true;
   }
 };
-// LSM6DS3TR-C. Its axes are the panel's: x to the right, y down, z out of the glass (checked by holding the device
-// each way up: flat reads z +1, upright with the buttons at the bottom y -0.9, the right edge up x +0.9).
+// LSM6DS3TR-C. It sits a quarter turn from the panel: upright with the buttons at the bottom it reads x +0.9, with
+// the panel's right edge up y -0.9, and flat z +1 (found from photos of the screen turning the wrong way).
 static bool imuRaw(float &x, float &y, float &z) {
   static bool on = false; if (!on) { uint8_t v = 0x40; wr1(0x6A, 0x10, &v, 1); on = true; delay(20); }   // accelerometer at 104 Hz, 2 g
   uint8_t b[6]; if (!rd1(0x6A, 0x28, b, 6)) return false;
   x = (int16_t)(b[0] | b[1] << 8) * 0.000061f; y = (int16_t)(b[2] | b[3] << 8) * 0.000061f; z = (int16_t)(b[4] | b[5] << 8) * 0.000061f; return true;
 }
 struct StickyMotion : hal::Motion {
-  bool accel(float &x, float &y, float &z) override { return imuRaw(x, y, z); }
+  bool accel(float &x, float &y, float &z) override {   // into the panel's axes: x to the right, y down, z out of the glass
+    float sx, sy, sz; if (!imuRaw(sx, sy, sz)) return false; x = -sy; y = -sx; z = sz; return true;
+  }
   int orientation() override {   // which edge is up; -1 lying flat or in between
-    float x, y, z; if (!imuRaw(x, y, z)) return -1;
+    float x, y, z; if (!accel(x, y, z)) return -1;
     float ax = fabsf(x), ay = fabsf(y), big = ax > ay ? ax : ay, small = ax > ay ? ay : ax;
     if (big < 0.35f || small > big * 0.6f) return -1;   // leaning back in a hand still counts (about 20 degrees up from flat); near a diagonal does not
-    return ay > ax ? (y < 0 ? 0 : 2) : (x > 0 ? 3 : 1);
+    return ay > ax ? (y < 0 ? 0 : 2) : (x > 0 ? 3 : 1);   // the top edge up, or the bottom; the right edge up, or the left
   }
   void armWake(bool) override {}
 };
