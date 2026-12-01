@@ -39,7 +39,7 @@ PAGE = r"""<!doctype html><meta charset="utf-8"><title>Perch simulator</title>
   @media (prefers-color-scheme: dark) { :root { --bg: #1b1b1d; --fg: #ddd; --case: #2a2a2d; --line: #444; } }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 14px system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px; }
   #case { background: var(--case); border: 1px solid var(--line); border-radius: 20px; padding: 20px; display: inline-flex; flex-direction: column; gap: 12px; align-items: center; }
-  #screen { display: block; width: auto; height: auto; max-width: calc(100vw - 80px); max-height: calc(100vh - 220px); cursor: pointer; user-select: none; -webkit-user-drag: none; border: 1px solid var(--line); }
+  #screen { display: block; image-rendering: pixelated; cursor: pointer; user-select: none; -webkit-user-drag: none; border: 1px solid var(--line); }
   #screen.flash { filter: invert(1); }
   .row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; align-items: center; }
   button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--case); color: inherit; cursor: pointer; }
@@ -52,7 +52,7 @@ PAGE = r"""<!doctype html><meta charset="utf-8"><title>Perch simulator</title>
 </div>
 <div class="row">
   <button id="turnL">Turn left</button><button id="turnR">Turn right</button>
-  <button data-cmd="tick">+1 minute</button><button id="rebuild">Rebuild and restart</button>
+  <button data-cmd="tick">+1 minute</button><button id="zoom"></button><button id="rebuild">Rebuild and restart</button>
 </div>
 <div id="status"></div><pre id="error"></pre>
 <div>Click to tap, hold to long-press, drag to swipe. Keys: <kbd>&larr;</kbd> <kbd>&uarr;</kbd> Prev, <kbd>&rarr;</kbd> <kbd>&darr;</kbd> Next, <kbd>Enter</kbd> Select, <kbd>R</kbd> turn, <kbd>T</kbd> +1 minute.</div>
@@ -63,10 +63,19 @@ const NAMES = {none: "no refresh (nothing changed)", fast: "fast partial refresh
 function show(r, cmd) {
   if (r.error) { errorEl.textContent = r.error; return; }
   errorEl.textContent = ""; size = {w: r.w, h: r.h}; rot = r.rot;
-  img.src = "/screen.png?" + (++n);
+  img.src = "/screen.png?" + (++n); fit();
   statusEl.textContent = (cmd ? cmd + "  →  " : "") + (NAMES[r.refresh] || r.refresh);
   if (r.refresh === "full" || r.refresh === "grey") { img.classList.add("flash"); setTimeout(() => img.classList.remove("flash"), 160); }
 }
+// A panel pixel is drawn on a whole number of screen pixels, never resampled. At 1 the picture is close to the real
+// size of the 3.97" panel on a high-density display, and as sharp as the glass; at 2 it is enlarged, and looks coarser.
+let zoom = 1; try { zoom = +localStorage.getItem("zoom") || 1; } catch (e) {}
+const zoomEl = document.getElementById("zoom");
+function fit() {
+  const k = zoom / devicePixelRatio; img.style.width = size.w * k + "px"; img.style.height = size.h * k + "px";
+  zoomEl.textContent = zoom === 1 ? "Enlarge" : "Actual size";
+}
+zoomEl.onclick = () => { zoom = zoom === 1 ? 2 : 1; try { localStorage.setItem("zoom", zoom); } catch (e) {} fit(); };
 let queue = Promise.resolve();   // commands run one after another, in the order they were made
 function send(cmd, path = "/cmd") {
   queue = queue.then(async () => {

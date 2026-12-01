@@ -156,7 +156,8 @@ make sim
 
 starts the clickable simulator at http://127.0.0.1:8765. Click to tap, hold to long-press, drag to swipe; the three
 buttons are above the screen, and Turn left / Turn right hold the device another way up. Under the screen it says
-which refresh each action caused, and a full refresh flashes as the glass would. Settings and reading places are
+which refresh each action caused, and a full refresh flashes as the glass would. The screen is drawn one panel pixel
+to one screen pixel, close to the panel's real size on a high-density display; Enlarge doubles it. Settings and reading places are
 kept between runs in `sim-data/flash/perch.cfg`; delete that file for a fresh device. After changing code, press
 Rebuild and restart.
 
