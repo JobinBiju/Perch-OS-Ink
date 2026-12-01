@@ -8,6 +8,11 @@
 // A book is loaded whole and one chapter is laid out at a time: each paragraph is split into fragments (words, or
 // word parts at soft hyphens) and its line breaks are chosen to minimise the squared spare space over all its
 // lines, with a penalty for hyphens. Lines are justified when drawn.
+//
+// A book's pictures are in a pack beside it, "name.img" for "name.txt" (tools/book_convert.py has the layout): each
+// already scaled for the portrait page in the panel's four greys, with the byte offset of the paragraph it comes
+// before. The text carries no trace of them. A picture takes whole lines of the column it is in and is never split:
+// when it does not fit in what is left of a column, the rest stays empty and it opens the next.
 #include <dirent.h>
 #include <stdio.h>
 #include <string.h>
@@ -68,10 +73,14 @@ inline void scan() {
 
 // ---- the open book ----
 struct Chapter { const char *title; int titleLen; const char *text, *end; };
-struct Line { const char *s, *e; bool hyph, last, first; uint8_t style; };   // hyph: ends in a drawn '-'; first/last of its paragraph; style at its start
+struct Line {
+  const char *s, *e; bool hyph, last, first; uint8_t style;   // hyph: ends in a drawn '-'; first/last of its paragraph; style at its start
+  int16_t pic = -1, span = 0, pw = 0, ph = 0;   // a picture's lines: which one, and on its first line how many lines it takes and its size as drawn
+};
+struct Pic { uint32_t at; int w, h; uint32_t off, len; };   // at: offset in the book's text; off, len: its pixels in the pack
 
 struct Book {
-  std::string path, title, author; std::vector<char> data; std::vector<Chapter> chapters;
+  std::string path, title, author; std::vector<char> data; std::vector<Chapter> chapters; std::vector<Pic> pics;
   int ch = 0, page = 0, stamp = 0; uint32_t posT = 0; bool moved = false;   // posT: when this place was read, for cloud sync; moved: turned since opened or last pushed
   std::vector<Line> lines; std::vector<int> pages;   // the chapter's lines; index of each page's first line
   // geometry of the current layout, px: `cols` columns of `perCol` lines; the chapter's first column starts lower
@@ -81,6 +90,7 @@ struct Book {
   bool isOpen() const { return !chapters.empty(); }
   int npages() const { return (int)pages.size(); }
   const char *pageStart(int p) const { return lines.empty() ? chapters[ch].text : lines[pages[p]].s; }
+  bool pagePic() const { if (lines.empty()) return false; int a = pages[page], b = page + 1 < npages() ? pages[page + 1] : (int)lines.size(); for (int i = a; i < b; i++) if (lines[i].pic >= 0) return true; return false; }   // a picture on the page being read
   int percent() const { return data.empty() ? 0 : (int)((pageStart(page) - data.data()) * 100LL / (long long)data.size()); }
 } bk;
 
@@ -182,16 +192,31 @@ inline void paginate(const Canvas &cv, int size, int spacing, const char *at = n
   if (bk.perCol < 1) bk.perCol = 1; if (bk.perFirst < 1) bk.perFirst = 1;
   bk.lines.clear(); bk.pages.clear();
   int spaceW = adv(f, ' '), hyphW = adv(f, '-'); std::vector<Frag> fr;
+  // pictures due at or before p: each scaled down to the column if it must be, on whole lines, centred when drawn
+  size_t pic = 0; const char *base = bk.data.data(); while (pic < bk.pics.size() && base + bk.pics[pic].at < c.text) pic++;
+  auto pictures = [&](const char *p) {
+    for (; pic < bk.pics.size() && base + bk.pics[pic].at <= p; pic++) {
+      const Pic &pc = bk.pics[pic]; int n = (int)bk.lines.size(), cap = n < bk.perFirst ? bk.perFirst : bk.perCol, pos = n < bk.perFirst ? n : (n - bk.perFirst) % bk.perCol;
+      int maxH = bk.perCol * bk.lineH - 16, w = pc.w, h = pc.h;
+      if (w > bk.textW) { h = std::max(1, h * bk.textW / w); w = bk.textW; }
+      if (h > maxH) { w = std::max(1, w * maxH / h); h = maxH; }
+      int span = std::min(bk.perCol, (h + 16 + bk.lineH - 1) / bk.lineH);
+      if (span > cap - pos) for (int i = pos; i < cap; i++) bk.lines.push_back({p, p, false, true, false, 0});   // the rest of this column stays empty
+      for (int i = 0; i < span; i++) { Line L{p, p, false, true, false, 0}; L.pic = (int16_t)pic; if (!i) { L.span = span; L.pw = w; L.ph = h; } bk.lines.push_back(L); }
+    }
+  };
   for (const char *p = c.text; p < c.end;) {
     const char *nl = (const char *)memchr(p, '\n', c.end - p), *pe = nl ? nl : c.end;
+    pictures(p);
     if (pe > p) { fragments(fr, p, pe, bk.size, bk.textW); breakParagraph(fr, bk.lines, bk.textW, indentPx(), spaceW, hyphW); }
     p = pe + 1;
   }
+  pictures(c.end);
   int full = bk.cols * bk.perCol, first = bk.perFirst + (bk.cols - 1) * bk.perCol;
   for (int l = 0; l < (int)bk.lines.size(); l += bk.pages.size() == 1 ? first : full) bk.pages.push_back(l);
   if (bk.pages.empty()) bk.pages.push_back(0);
   bk.page = 0;
-  if (at) while (bk.page + 1 < bk.npages() && bk.pageStart(bk.page + 1) <= at) bk.page++;
+  if (at) while (bk.page + 1 < bk.npages() && (bk.pageStart(bk.page + 1) < at || (bk.pageStart(bk.page + 1) == at && bk.pageStart(bk.page) < at))) bk.page++;   // the first page that starts there: a picture's page and the text after it start at the same place
 }
 
 // ---- open, save ----
@@ -213,6 +238,21 @@ inline void openChapter(const Canvas &cv, int ch, const char *at = nullptr) {
   bk.ch = ch < 0 ? 0 : ch >= (int)bk.chapters.size() ? (int)bk.chapters.size() - 1 : ch;
   paginate(cv, cfg.bookFont, cfg.bookSpacing, at);
 }
+// the table of the book's pictures, from name.img; none when the file is missing or not as expected
+inline std::string picsPath() { return bk.path.size() > 4 ? bk.path.substr(0, bk.path.size() - 4) + ".img" : std::string(); }
+inline void loadPics() {
+  bk.pics.clear(); FILE *f = fopen(picsPath().c_str(), "rb"); if (!f) return;
+  uint8_t h[8]; if (fread(h, 1, 8, f) == 8 && h[0] == 'P' && h[1] == 'I' && h[2] == 1 && h[3] == 2) {
+    int n = h[4] | h[5] << 8; auto u32 = [](const uint8_t *b) { return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24; };
+    for (int i = 0; i < n; i++) {
+      uint8_t e[16]; if (fread(e, 1, 16, f) != 16) break;
+      Pic pc{u32(e), e[4] | e[5] << 8, e[6] | e[7] << 8, u32(e + 8), u32(e + 12)};
+      if (pc.w < 1 || pc.h < 1 || pc.w > 2048 || pc.h > 4096 || pc.at > bk.data.size() || (!bk.pics.empty() && pc.at < bk.pics.back().at)) break;
+      bk.pics.push_back(pc);
+    }
+  }
+  fclose(f);
+}
 inline void loadMarks(); inline void loadNotes(); inline void loadTombs(); inline void notesSync();
 inline bool open(const Canvas &cv, const std::string &path) {
   FILE *f = fopen(path.c_str(), "rb"); if (!f) return false;
@@ -231,6 +271,7 @@ inline bool open(const Canvas &cv, const std::string &path) {
     bk.chapters.push_back({p + 1, (int)(nl - p - 1), nl + 1, q ? q : e}); p = q ? q : e;
   }
   if (bk.chapters.empty()) { bk = Book(); return false; }
+  loadPics();
   Place pl; bool had = loadPlace(path, pl); bk.posT = had ? pl.t : 0;
   bk.stamp = store::getInt("bookseq", 0) + 1; store::setInt("bookseq", bk.stamp);
   if (had && pl.ch < (int)bk.chapters.size()) {
@@ -401,6 +442,38 @@ inline void drawLine(Canvas &cv, const Line &L, int x0, int y, const Range &sel)
     for (const char *p = pc.p; p < pc.q;) { uint32_t cp = utf8Next(p, pc.q); if (cp == 0xAD) continue; if (prev) x += f.kern(prev, cp); x += cv.put(f, cp, x, by, ink); prev = cp; }
   }
 }
+// A picture, w x h as laid out, with its top left at (x, y). Its rows are read from the pack one at a time and never
+// held whole. At its own size the greys are drawn as stored; smaller (a landscape column, a short page) the rows and
+// pixels under each drawn pixel are averaged and dithered back to four greys with an ordered pattern.
+inline void drawPic(Canvas &cv, const Pic &pc, int x, int y, int w, int h) {
+  FILE *f = fopen(picsPath().c_str(), "rb"); if (!f) return;
+  if (fseek(f, pc.off, SEEK_SET) != 0) { fclose(f); return; }
+  int stride = (pc.w + 3) / 4; std::vector<uint8_t> row(stride); std::vector<int> sum(w), cnt(w); long left = pc.len;
+  auto readRow = [&]() {   // one PackBits row
+    int n = 0;
+    while (n < stride && left > 0) {
+      int c = fgetc(f); left--; if (c < 0) return false;
+      if (c < 128) { int k = c + 1; if (n + k > stride || fread(row.data() + n, 1, k, f) != (size_t)k) return false; left -= k; n += k; }
+      else if (c > 128) { int k = 257 - c, v = fgetc(f); left--; if (v < 0 || n + k > stride) return false; memset(row.data() + n, v, k); n += k; }
+    }
+    return n == stride;
+  };
+  static const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+  bool same = w == pc.w && h == pc.h; int dy = 0;
+  for (int sy = 0; sy < pc.h; sy++) {
+    if (!readRow()) break;
+    if (same) { for (int i = 0; i < w; i++) cv.set(x + i, y + sy, (Ink)((row[i >> 2] >> ((3 - (i & 3)) * 2)) & 3)); continue; }
+    for (int i = 0; i < pc.w; i++) { int d = i * w / pc.w; sum[d] += (row[i >> 2] >> ((3 - (i & 3)) * 2)) & 3; cnt[d]++; }
+    if ((sy + 1) * h / pc.h > dy || sy == pc.h - 1) {   // the last source row of this drawn row
+      for (int i = 0; i < w; i++) {
+        int v = cnt[i] ? sum[i] * 255 / (cnt[i] * 3) : 255, k = (v + (BAYER[dy & 3][i & 3] - 8) * 5 + 42) / 85;
+        cv.set(x + i, y + dy, (Ink)(k < 0 ? 0 : k > 3 ? 3 : k)); sum[i] = cnt[i] = 0;
+      }
+      dy++;
+    }
+  }
+  fclose(f);
+}
 // every line of the page with where it goes
 template <class F> inline void eachLine(F fn) {
   int y = bk.textY, col = 0, inCol = 0, cap = bk.page == 0 ? bk.perFirst : bk.perCol;
@@ -418,7 +491,10 @@ inline void drawPage(Canvas &cv, const Range &sel = Range()) {
     if (num) { char b[24]; snprintf(b, sizeof b, "CHAPTER %d", num); cv.textMid(F20S, bk.textX, y + 14, b, BLACK, LEFT, 2); y += 36; }
     for (auto &l : wrapTitle(title, RD40B, bk.textW, cv)) { cv.textMid(RD40B, bk.textX, y + 24, l.c_str()); y += 48; }
   }
-  eachLine([&](const Line &L, int x, int ly) { drawLine(cv, L, x, ly, sel); });
+  eachLine([&](const Line &L, int x, int ly) {
+    if (L.pic < 0) { drawLine(cv, L, x, ly, sel); return; }
+    if (L.span) drawPic(cv, bk.pics[L.pic], x + (bk.textW - L.pw) / 2, ly + (L.span * bk.lineH - L.ph) / 2, L.pw, L.ph);
+  });
 }
 // the word under a point of the page (from space to space, markers and all), or an empty range
 inline Range wordAt(int x, int y) {

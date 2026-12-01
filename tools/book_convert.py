@@ -3,6 +3,14 @@
 # Output: "\x02Title\nAuthor\n", then chapters starting with a line "\x01<title>", one paragraph per line.
 # UTF-8 limited to the board's fonts (ASCII, Latin-1, Latin Extended-A, common punctuation); English text gets
 # soft hyphens (U+00AD) at the break points of the hyph-utf8 en-US patterns in tools/hyph-en-us.txt.
+# The book's pictures go into one pack beside it, <name>.img, as the portal's convert.js makes it: each scaled to fit the
+# portrait page (416 x 672) in the panel's four greys, with the place in the text it belongs. The text itself carries
+# no trace of them, so every Perch reads the same bytes and places, bookmarks and highlights mean the same everywhere.
+#   "PI", version 1, bits per pixel 2, count (uint16), 0 (uint16); then count entries of 16 bytes, in reading order:
+#   anchor (uint32: the byte offset in the .txt of the paragraph the picture comes before, or of its chapter's end),
+#   width, height (uint16), offset and length of its pixels in this file (uint32). All little-endian.
+#   Pixels: rows top to bottom, 4 pixels a byte, leftmost in the top two bits, 0 black to 3 white; each row
+#   PackBits-compressed on its own (n < 128: n + 1 bytes follow as they are; n > 128: the next byte 257 - n times).
 import sys, re, html, zipfile, posixpath, unicodedata, os
 
 src = sys.argv[1]
@@ -45,8 +53,10 @@ from hyphen import hyphenate
 lang = (re.search(r"<dc:language[^>]*>(.*?)</dc:language>", opf, re.S) or [None, "en"])[1].strip().lower()
 hyph = hyphenate if lang.startswith("en") else (lambda p: p)
 
-def paragraphs(doc):
+IMG_TAG = re.compile(r'<(?:img|image)\b[^>]*?\b(?:src|xlink:href|href)\s*=\s*"([^"]+)"[^>]*>', re.I)
+def paragraphs(doc, page=""):   # the page's paragraphs in order; a picture is ("img", its path in the zip)
     doc = re.sub(r"<(style|script|head)\b.*?</\1>", "", doc, flags=re.S | re.I)
+    doc = IMG_TAG.sub(lambda m: "\n\x05" + m.group(1) + "\n", doc)
     doc = re.sub(r"<br\s*/?>", "\n", doc, flags=re.I)
     doc = re.sub(r"</?(em|i|cite)\b[^>]*>", "\x03", doc, flags=re.I)                  # italic on/off
     doc = re.sub(r"</?(strong|b)\b[^>]*>", "\x04", doc, flags=re.I)                   # bold on/off
@@ -55,6 +65,7 @@ def paragraphs(doc):
     doc = re.sub(r"<[^>]+>", "", doc)
     out = []
     for p in html.unescape(doc).split("\n"):
+        if p.startswith("\x05"): out.append(("img", posixpath.normpath(posixpath.join(posixpath.dirname(page), p[1:].strip())))); continue
         p = re.sub(r"\s+", " ", clean(p)).strip()
         if not re.sub(r"[\x03\x04]", "", p).strip(): continue
         p = p.replace("\x03\x03", "").replace("\x04\x04", "")
@@ -63,23 +74,35 @@ def paragraphs(doc):
         out.append(p)
     return out
 
-chapters = []   # [title, [paragraphs]]
+def is_text(p): return isinstance(p, str)
+chapters = []   # [title, [paragraphs and pictures]]
 for f in spine:
     if f not in z.namelist(): continue
-    paras = paragraphs(z.read(f).decode("utf-8", "replace"))
-    if f not in toc and paras and re.sub(r"[\x03\x04]", "", paras[0]).lower() in ("contents", "table of contents"): continue  # skip the TOC page
+    paras = paragraphs(z.read(f).decode("utf-8", "replace"), f)
+    first = next((p for p in paras if is_text(p)), "")
+    if f not in toc and re.sub(r"[\x03\x04]", "", first).lower() in ("contents", "table of contents"): continue  # skip the TOC page
     if f in toc: chapters.append([re.sub(r"[\x03\x04]", "", clean(toc[f])), []])
     if not chapters:
         if not paras: continue
         chapters.append([clean(title), []])
-    chapters[-1][1].extend(hyph(p) for p in paras)
-chapters = [c for c in chapters if c[1]]
+    chapters[-1][1].extend(hyph(p) if is_text(p) else p for p in paras)
+# a chapter with no text is dropped; its pictures open the next one (or close the last)
+kept, pending = [], []
+for t, ps in chapters:
+    if not any(is_text(p) for p in ps): pending += ps; continue
+    kept.append([t, pending + ps]); pending = []
+if kept: kept[-1][1] += pending
+chapters = kept
 
-with open(dst, "w", encoding="utf-8") as o:
-    o.write("\x02" + clean(title) + "\n" + clean(author) + "\n")
+pictures = []   # (anchor, zip path)
+with open(dst, "w", encoding="utf-8", newline="") as o:
+    head = "\x02" + clean(title) + "\n" + clean(author) + "\n"; o.write(head); at = len(head.encode())
     for t, ps in chapters:
-        o.write("\x01" + t + "\n")
-        for p in ps: o.write(p + "\n")
+        o.write("\x01" + t + "\n"); at += len(("\x01" + t + "\n").encode())
+        for p in ps:
+            if is_text(p): o.write(p + "\n"); at += len((p + "\n").encode())
+            else: pictures.append((at, p[1]))
+    for c in chapters: c[1] = [p for p in c[1] if is_text(p)]
 # cover sidecar: "PC", width, height, then 160x240 RGB565 little-endian pixels, as the portal's convert.js makes it;
 # the board scales it to each tile and rounds the corners itself. Same lookup as convert.js.
 def first_image(page):
@@ -126,6 +149,32 @@ try:
     else: cov = None
 except Exception as e:
     print(f"cover skipped: {e}"); cov = None
+
+# the pictures: name.img (the layout is at the top of this file)
+import picpack
+PIC_W, PIC_H, PIC_MIN = 416, 672, 32
+def picture(path):   # (width, height, packed rows) or None for one that is missing, unreadable or too small to matter
+    from PIL import Image
+    import io
+    try: im = Image.open(io.BytesIO(z.read(path))); im.load()
+    except Exception: return None
+    if im.width < PIC_MIN or im.height < PIC_MIN: return None
+    return picpack.pack(im, PIC_W, PIC_H)
+def write_pictures(out):
+    done, entries, blob = {}, [], bytearray()
+    for at, path in pictures:
+        if path == cov: continue   # the cover has its own files
+        if path not in done:
+            pic = picture(path); done[path] = None if pic is None else (pic[0], pic[1], len(blob), len(pic[2]))
+            if pic: blob += pic[2]
+        if done[path]: entries.append((at,) + done[path])
+    if not entries:
+        if os.path.exists(out): os.remove(out)
+        return 0
+    picpack.write(out, entries, blob)
+    return len(entries)
+npic = write_pictures(re.sub(r"\.txt$", "", dst) + ".img")
+if npic: print(f"{npic} pictures -> {re.sub(r'.txt$', '', dst)}.img ({os.path.getsize(re.sub(r'.txt$', '', dst) + '.img') // 1024} KB)")
 
 size = sum(len(p) + 1 for _, ps in chapters for p in ps)
 print(f"{title} by {author}: {len(chapters)} chapters, {size} bytes -> {dst}" + (f", cover -> {re.sub(r'.txt$', '', dst)}.cov" if cov else ", no cover"))

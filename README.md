@@ -59,6 +59,10 @@ Nothing here has run on a device yet. What exists:
 - book covers from the portal's sidecar files (`name.cov`: `PC`, width, height, RGB565, 160x240), dithered to ink;
   books without one show their initials. A larger `name.cvl` (`PL`, 16-bit width and height, 8-bit grey, 480x720)
   is used for the sleep screen when it is there
+- pictures in books, from a pack beside the book (`name.img`, made by `tools/book_convert.py`; the layout is at the
+  top of that file): each already scaled for the page in four greys, placed before the paragraph it belongs to and
+  never split across pages. The text holds no trace of them, so it is the same bytes on every Perch. A page with a
+  picture is drawn in greys and refreshed in full; the sample book has one
 - tilt to turn pages (off by default): a quick dip of the right or left edge and back. It ignores slow leans, a held
   tilt, putting the device down, small movements, walking about and anything during a touch (`src/sys/tilt.h`)
 - kerning, from the fonts' own kerning tables, in the interface and in book pages

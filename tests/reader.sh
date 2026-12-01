@@ -7,7 +7,8 @@ SIM=${1:-build/sim}
 set -e
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 # only the sample book, whatever else is in sim-data; a later -root in a command takes over
-mkdir -p "$T/base/books"; cp sim-data/flash/books/welcome.* "$T/base/books/"; SIM="$SIM -root $T/base"
+# (without its picture: these checks count pages and words of text; the picture has its own checks at the end)
+mkdir -p "$T/base/books"; cp sim-data/flash/books/welcome.* "$T/base/books/"; rm -f "$T/base/books/welcome.img"; RAW="$SIM"; SIM="$SIM -root $T/base"
 mkdir -p "$T/flash/books" "$T/card/books" "$T/empty"
 cp sim-data/flash/books/welcome.txt "$T/flash/books/"
 printf '\002Card Book\nSomeone\n\001Only chapter\nA single short paragraph.\n' > "$T/card/books/card.txt"
@@ -147,4 +148,15 @@ is "$(field "$($SIM $CL $OPEN book)" ch)" 2 "an older cloud place is ignored"
 printf '{"ch":1,"rel":0,"len":100,"pct":20,"t":4000000001,"dev":"Perch"}' > "$T/cloud/welcome.txt.json"
 $SIM $CL $OPEN swipe:back >/dev/null; grep -q '"dev":"Perch"' "$T/cloud/welcome.txt.json" || { echo "reader test: synced place pushed back"; exit 1; }
 
+# pictures: the sample book has one before its third paragraph (welcome.img). Its page is drawn in the four greys and
+# refreshed in full; the pages around it turn as text. The text is the same bytes with or without the pack.
+mkdir -p "$T/pic/books"; cp sim-data/flash/books/welcome.* "$T/pic/books/"; PIC="$RAW -root $T/pic"
+# (the page after a grey one is refreshed in full, to clear the greys)
+$PIC $OPEN expect:text key:next expect:grey key:next expect:full key:next expect:text key:prev key:prev expect:grey
+is "$(field "$($PIC $OPEN key:next book)" page | cut -d/ -f1)" 2 "the picture is on page 2"
+# leaving and coming back stays on the picture's page
+is "$(field "$($PIC -keep $OPEN key:next key:select tap:200,200 book)" page | cut -d/ -f1)" 2 "reopens on the picture's page"
+# a pack that is cut short or not a pack is ignored: the book reads as text
+printf 'PI' > "$T/pic/books/welcome.img"; $PIC $OPEN key:next expect:text
+printf 'not a pack at all' > "$T/pic/books/welcome.img"; $PIC $OPEN key:next expect:text
 echo "reader tests passed"

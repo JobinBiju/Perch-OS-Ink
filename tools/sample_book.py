@@ -26,8 +26,13 @@ CHAPTERS = [
     ]),
 ]
 
-out = "\x02" + TITLE + "\n" + AUTHOR + "\n"
-for title, paras in CHAPTERS: out += "\x01" + title + "\n" + "".join(hyphenate(p) + "\n" for p in paras)
+FIGURE = (0, 2)   # a picture before this paragraph of this chapter: where a tap turns the page
+out = "\x02" + TITLE + "\n" + AUTHOR + "\n"; figure_at = 0
+for ci, (title, paras) in enumerate(CHAPTERS):
+    out += "\x01" + title + "\n"
+    for pi, p in enumerate(paras):
+        if (ci, pi) == FIGURE: figure_at = len(out.encode())
+        out += hyphenate(p) + "\n"
 dst = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sim-data", "flash", "books", "welcome.txt")
 with open(dst, "w", encoding="utf-8") as f: f.write(out)
 print("wrote", dst)
@@ -58,3 +63,20 @@ grey = bytes(min(255, (77 * r + 150 * g + 29 * b) >> 8) for y in range(LH) for x
 cvl = dst[:-4] + ".cvl"
 with open(cvl, "wb") as f: f.write(b"PL" + struct.pack("<HH", LW, LH) + grey)
 print("wrote", cvl)
+
+# and one picture, in the pack a converted book's pictures are kept in (name.img): the three parts of the page a tap
+# falls in. Drawn here so the simulator, the tests and the screenshots show a picture without needing an EPUB.
+from PIL import Image, ImageDraw, ImageFont
+import picpack
+FW, FH = 416, 248
+fig = Image.new("L", (FW, FH), 255); d = ImageDraw.Draw(fig); font = ImageFont.load_default(size=20); small = ImageFont.load_default(size=15)
+d.rectangle((120, 8, 295, 239), fill=200)                               # the middle third, shaded
+d.rounded_rectangle((2, 8, FW - 3, 239), radius=10, outline=0, width=2)   # the page
+for x in (120, 295): d.line((x, 8, x, 239), fill=0, width=1)
+for cx, word, hint in ((61, "Back", "tap or swipe right"), (208, "Menu", "tap"), (355, "Next", "tap or swipe left")):
+    d.text((cx, 112), word, fill=0, font=font, anchor="mm")
+    lines = hint.split(" or ") if " or " in hint else [hint]
+    for i, t in enumerate(lines): d.text((cx, 142 + 18 * i), t if i == 0 else "or " + t, fill=80, font=small, anchor="mm")
+w, h, data = picpack.pack(fig, 416, 672)
+img = dst[:-4] + ".img"; picpack.write(img, [(figure_at, w, h, 0, len(data))], data)
+print("wrote", img)

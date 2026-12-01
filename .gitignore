@@ -16,6 +16,7 @@ sim-data/flash/books/*
 !sim-data/flash/books/welcome.txt
 !sim-data/flash/books/welcome.cov
 !sim-data/flash/books/welcome.cvl
+!sim-data/flash/books/welcome.img
 
 # Local tooling
 .claude/

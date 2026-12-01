@@ -145,9 +145,12 @@ struct Define : Screen {
 // ---- the page ----
 Screen *menu();   // the Reading menu, defined below
 struct Page : Screen {
+  static void relay() {   // turned, or restyled from the menu: lay the chapter out again
+    if (bk.isOpen() && (bk.laidW != cv.W || bk.laidH != cv.H || bk.size != cfg.bookFont || bk.spacing != cfg.bookSpacing)) book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page));
+  }
+  bool grey() const override { relay(); return bk.isOpen() && bk.pagePic(); }   // a page with a picture is drawn in the panel's four greys, so it refreshes in full
   void draw() override {
-    if (bk.laidW != cv.W || bk.laidH != cv.H || bk.size != cfg.bookFont || bk.spacing != cfg.bookSpacing)   // turned, or restyled from the menu
-      book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page));
+    relay();
     cv.clear();
     // one quiet line of chrome: the chapter on the left (tap: the Reading menu), clock and battery on the right
     icon(IC26, W() - 24 - 13, 28, batteryIcon());
