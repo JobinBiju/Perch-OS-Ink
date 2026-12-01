@@ -71,6 +71,19 @@ struct StickyPanel : hal::Panel {
 };
 
 // ---- touch: GT911. It reports its own 480 x 800 portrait grid; toPanel() turns that into the panel's 800 x 480.
+// The chip keeps no settings of its own on this board: without the block below it answers but reports a 0 x 0 grid and
+// no touches. These 186 bytes (registers 0x8047 to 0x8100: 480 x 800, five fingers, the sensor's channel order, a
+// checksum and the "apply" flag) are the ones Seeed's factory firmware sends, read out of a device's flash.
+static const uint8_t GT911_CONFIG[186] = {
+  0x63, 0xE0, 0x01, 0x20, 0x03, 0x05, 0x35, 0x00, 0x01, 0x0A, 0x28, 0x0F, 0x50, 0x3C, 0x03, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x17,
+  0x18, 0x1E, 0x14, 0x86, 0x27, 0x08, 0x33, 0x35, 0x02, 0x08, 0x00, 0x00, 0x01, 0x02, 0x42, 0x1C, 0x00, 0x01, 0x00, 0x0F, 0x00, 0x2A, 0xFF, 0x7F,
+  0x00, 0x46, 0x32, 0x28, 0x55, 0x94, 0xD5, 0x02, 0x07, 0x00, 0x00, 0x04, 0x90, 0x2B, 0x00, 0x80, 0x32, 0x00, 0x71, 0x3A, 0x00, 0x65, 0x43, 0x00,
+  0x5B, 0x4F, 0x00, 0x5B, 0x00, 0x00, 0x00, 0x00, 0xF0, 0x4A, 0x3A, 0xFF, 0xFF, 0x27, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x0E, 0x0C, 0x0A, 0x08, 0x06, 0x04, 0x02,
+  0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x24, 0x22,
+  0x21, 0x20, 0x1F, 0x1E, 0x1D, 0x0A, 0x08, 0x06, 0x04, 0x02, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+  0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x0B, 0x01,
+};
 struct StickyTouch : hal::Touch {
   uint8_t addr = 0; uint32_t seen = 0; int lx = 0, ly = 0; bool down = false, log = true;
   bool rd(uint16_t reg, uint8_t *b, int n) {
@@ -81,19 +94,26 @@ struct StickyTouch : hal::Touch {
   void power(bool on) override {
     pinMode(TP_EN, OUTPUT); digitalWrite(TP_EN, on); if (!on) return;
     delay(50); pinMode(TP_INT, OUTPUT); pinMode(TP_RST, OUTPUT); digitalWrite(TP_INT, LOW); digitalWrite(TP_RST, LOW); delay(20);   // INT low through reset: address 0x5D
-    digitalWrite(TP_RST, HIGH); delay(10); pinMode(TP_INT, INPUT); delay(60);
+    digitalWrite(TP_RST, HIGH); delay(65); pinMode(TP_INT, INPUT); delay(60);   // INT stays low for 50 ms or more after reset is released
   }
   bool begin() override {
-    power(true); Wire.begin(TP_SDA, TP_SCL, 400000);
+    power(true); Wire.begin(TP_SDA, TP_SCL, 100000);
     for (uint8_t a : {0x5D, 0x14}) { Wire.beginTransmission(a); if (Wire.endTransmission() == 0) { addr = a; break; } }
     if (!addr) return false;
-    uint8_t r[4] = {0}; rd(0x8146, r, 4); Serial.printf("touch: GT911 at 0x%02X, grid %d x %d\n", addr, r[0] | r[1] << 8, r[2] | r[3] << 8); wr(0x814E, 0); return true;
+    uint8_t id[4] = {0}, r[4] = {0}; bool a = rd(0x8140, id, 4), b = rd(0x8146, r, 4);
+    if (b && !(r[0] | r[1] | r[2] | r[3])) {   // no grid: send the settings, 32 bytes a message
+      for (int i = 0; i < 186; i += 32) { int n = 186 - i < 32 ? 186 - i : 32; uint16_t reg = 0x8047 + i; Wire.beginTransmission(addr); Wire.write(reg >> 8); Wire.write(reg & 255); Wire.write(GT911_CONFIG + i, n); Wire.endTransmission(); }
+      delay(100); b = rd(0x8146, r, 4); Serial.println("touch: settings sent");
+    }
+    Serial.printf("touch: GT911 at 0x%02X, id %02x %02x %02x %02x (%s), grid %d x %d (%s)\n", addr, id[0], id[1], id[2], id[3], a ? "read" : "no answer", r[0] | r[1] << 8, r[2] | r[3] << 8, b ? "read" : "no answer"); wr(0x814E, 0); return true;
   }
   // raw (0..479, 0..799) to panel pixels; the corners were found by tapping them
   static void toPanel(int rx, int ry, int &px, int &py) { px = ry; py = Canvas::PH - 1 - rx; }
   bool read(int &px, int &py) override {
-    if (!addr) return false; uint8_t s = 0, p[4];
-    if (rd(0x814E, &s, 1) && (s & 0x80)) {
+    if (!addr) return false; uint8_t s = 0, p[4]; bool ok = rd(0x814E, &s, 1);
+    static uint32_t said = 0; static uint8_t lastS = 0xEE; static int fails = 0; if (!ok) fails++;
+    if (log && (s != lastS || !ok) && millis() - said > 300) { said = millis(); lastS = s; Serial.printf("touch: status %02x%s, int pin %d, %d failed reads\n", s, ok ? "" : " (no answer)", digitalRead(TP_INT), fails); }
+    if (ok && (s & 0x80)) {
       if ((s & 15) && rd(0x8150, p, 4)) {
         int rx = p[0] | p[1] << 8, ry = p[2] | p[3] << 8; toPanel(rx, ry, lx, ly);
         if (log && !down) Serial.printf("touch: raw %d,%d -> panel %d,%d\n", rx, ry, lx, ly);
@@ -226,7 +246,8 @@ void loop() {
   ui::Event e; int px, py; uint32_t now = millis();
   bool down = touch.read(px, py);
   if (input.touch(cv, down, px, py, now, e)) ui::dispatch(e);
-  if (input.keys(keys.held(), now, e)) ui::dispatch(e);
+  static uint8_t lastKeys = 0; uint8_t k = keys.held(); if (k != lastKeys) { lastKeys = k; Serial.printf("keys: %s%s%s\n", k & hal::ACT_PREV ? "Up " : "", k & hal::ACT_NEXT ? "Down " : "", k & hal::ACT_SELECT ? "OK" : k ? "" : "released"); }
+  if (input.keys(k, now, e)) ui::dispatch(e);
   static uint32_t statusAt = 0;
   if (now - statusAt >= 5000) {   // the minute, the battery and the room
     statusAt = now; readStatus();
