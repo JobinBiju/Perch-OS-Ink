@@ -15,29 +15,50 @@ bool wanted = false, wasUp = false, timeSet = false; uint32_t beganAt = 0, scanA
 hal::Clock *rtc = nullptr;
 
 inline bool up() { return ::WiFi.status() == WL_CONNECTED; }
-inline void begin() {   // connect to the remembered network, if the radio is allowed
-  std::string ssid = store::get("wssid"), pass = store::get("wpass");
-  wanted = cfg.wifiOn && !cfg.airplane && !ssid.empty();
-  if (!wanted) { ::WiFi.disconnect(true); ::WiFi.mode(WIFI_OFF); return; }
-  ::WiFi.mode(WIFI_STA); ::WiFi.setAutoReconnect(true); ::WiFi.begin(ssid.c_str(), pass.c_str()); beganAt = millis();
-  Serial.printf("wifi: joining %s\n", ssid.c_str());
+// Up to five networks are remembered, the most recently joined first ("wssid0".."wssid4" and their passwords). The
+// device scans, then joins the strongest one it knows: at home or at the office without being told which.
+static constexpr int KNOWN = 5; uint32_t triedAt = 0;
+inline std::string kSsid(int i) { return store::get("wssid" + std::to_string(i)); }
+inline std::string kPass(int i) { return store::get("wpass" + std::to_string(i)); }
+inline int known(const std::string &ssid) { for (int i = 0; i < KNOWN; i++) if (!ssid.empty() && kSsid(i) == ssid) return i; return -1; }
+inline void migrate() { std::string o = store::get("wssid"); if (!o.empty() && kSsid(0).empty()) { store::set("wssid0", o); store::set("wpass0", store::get("wpass")); } if (!o.empty()) { store::set("wssid", ""); store::set("wpass", ""); store::save(); } }
+inline void remember(const std::string &ssid, const std::string &pass) {   // to the front
+  std::string s[KNOWN], p[KNOWN]; int n = 0; s[n] = ssid; p[n++] = pass;
+  for (int i = 0; i < KNOWN && n < KNOWN; i++) { std::string k = kSsid(i); if (!k.empty() && k != ssid) { s[n] = k; p[n++] = kPass(i); } }
+  for (int i = 0; i < KNOWN; i++) { store::set("wssid" + std::to_string(i), i < n ? s[i] : ""); store::set("wpass" + std::to_string(i), i < n ? p[i] : ""); }
+  store::save();
+}
+inline void join(const std::string &ssid, const std::string &pass) { ::WiFi.mode(WIFI_STA); ::WiFi.setAutoReconnect(true); ::WiFi.begin(ssid.c_str(), pass.c_str()); beganAt = triedAt = millis(); Serial.printf("wifi: joining %s\n", ssid.c_str()); }
+inline void rescan() {   // a scan cannot run while the radio is trying to join, so that stops first
+  if (cfg.airplane || !cfg.wifiOn) return;
+  ::WiFi.mode(WIFI_STA); if (!up()) { ::WiFi.setAutoReconnect(false); ::WiFi.disconnect(false); delay(50); }
+  ::WiFi.scanDelete(); ::WiFi.scanNetworks(true); scanning = true; scanAt = triedAt = millis();
+}
+inline void begin() {   // the radio on and looking, if it is allowed
+  migrate(); wanted = cfg.wifiOn && !cfg.airplane;
+  if (!wanted) { ::WiFi.disconnect(true); ::WiFi.mode(WIFI_OFF); scanning = false; return; }
+  if (!up()) rescan();
 }
 inline void connect(const std::string &ssid, const std::string &pass) {
-  if (!pass.empty() || ssid != store::get("wssid")) { store::set("wssid", ssid); store::set("wpass", pass); store::save(); }   // an empty password for the saved network keeps the saved one
-  cfg.wifiOn = true; begin();
+  int k = known(ssid); std::string pw = pass.empty() && k >= 0 ? kPass(k) : pass;   // an empty password for a known network means the remembered one
+  remember(ssid, pw); cfg.wifiOn = true; wanted = true; scanning = false; ::WiFi.scanDelete(); join(ssid, pw);
 }
-inline void forget() { store::set("wssid", ""); store::set("wpass", ""); store::save(); ::WiFi.disconnect(true); st.wifi = false; st.ssid[0] = 0; st.ip[0] = 0; wanted = false; }
-inline void rescan() { if (cfg.airplane || !cfg.wifiOn) return; ::WiFi.mode(WIFI_STA); ::WiFi.scanNetworks(true); scanning = true; scanAt = millis(); }
+inline void forget() {   // the network in use
+  int k = known(st.ssid); if (k >= 0) { store::set("wssid" + std::to_string(k), ""); store::set("wpass" + std::to_string(k), ""); store::save(); }
+  ::WiFi.disconnect(true); st.wifi = false; st.ssid[0] = 0; st.ip[0] = 0;
+}
 inline void takeScan() {
   int n = ::WiFi.scanComplete(); if (n == WIFI_SCAN_RUNNING && millis() - scanAt < 15000) return;
-  scanning = false; if (n < 0) return;
-  std::string saved = store::get("wssid"); networks.clear();
+  scanning = false; if (n < 0) { Serial.printf("wifi: scan failed (%d)\n", n); return; }
+  networks.clear(); int best = -1, bestRssi = -200;
   for (int i = 0; i < n && networks.size() < 20; i++) {
     std::string s = ::WiFi.SSID(i).c_str(); if (s.empty()) continue;
     bool dup = false; for (auto &x : networks) if (x.ssid == s) dup = true; if (dup) continue;   // one row a name, the strongest first
-    struct Network w; w.ssid = s; w.rssi = ::WiFi.RSSI(i); w.secured = ::WiFi.encryptionType(i) != WIFI_AUTH_OPEN; w.saved = s == saved; networks.push_back(w);
+    struct Network w; w.ssid = s; w.rssi = ::WiFi.RSSI(i); w.secured = ::WiFi.encryptionType(i) != WIFI_AUTH_OPEN; w.saved = known(s) >= 0; networks.push_back(w);
+    if (w.saved && w.rssi > bestRssi) { bestRssi = w.rssi; best = known(s); }
   }
-  ::WiFi.scanDelete(); ui::invalidate();
+  ::WiFi.scanDelete(); Serial.printf("wifi: %d networks in range%s\n", (int)networks.size(), best >= 0 ? "" : ", none of them known"); ui::invalidate();
+  if (!up() && wanted && best >= 0) join(kSsid(best), kPass(best));
 }
 
 // one HTTPS request with the home key; the certificate is not checked, as on the LCD Perch
@@ -140,6 +161,7 @@ inline bool service(bool quiet) {
       Serial.printf("wifi: connected to %s, %s\n", st.ssid, st.ip); configTime(0, 0, "pool.ntp.org", "time.cloudflare.com"); timeSet = false; shelf::check();
     } else Serial.println("wifi: disconnected");
   }
+  if (!now && wanted && !scanning && millis() - triedAt > 30000) rescan();   // nothing joined: look again every half minute
   if (!now || !quiet) return news;
   if (millis() - statAt > 10000) { statAt = millis(); int r = ::WiFi.RSSI(); if (r != st.rssi) st.rssi = r; shelf::check(false); }
   if (!timeSet) { time_t t = time(nullptr); if (t > 1700000000) { timeSet = true; if (rtc) rtc->set((uint32_t)t); Serial.printf("time: set from the network (%lu)\n", (unsigned long)t); news = true; } }

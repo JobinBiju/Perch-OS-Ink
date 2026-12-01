@@ -20,7 +20,9 @@ inline void save() {
 }
 inline void begin(const char *root) {
   path = std::string(root) + "/perch.cfg"; kv.clear();
-  FILE *f = fopen(path.c_str(), "r"); if (!f) return;
+  FILE *f = fopen(path.c_str(), "r");
+  if (!f) { std::string tmp = path + ".tmp"; if (!rename(tmp.c_str(), path.c_str())) f = fopen(path.c_str(), "r"); }   // a save cut off between removing the old file and renaming the new one: the new one is whole
+  if (!f) return;
   char buf[256]; std::string s;   // lines may be longer than the buffer: bookmarks and highlights of a book are one line
   while (fgets(buf, sizeof buf, f)) {
     s += buf; if (s.back() != '\n' && !feof(f)) continue;

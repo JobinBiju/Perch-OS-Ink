@@ -43,6 +43,9 @@ struct StickyPanel : hal::Panel {
   // The controller forgets both of its frames whenever it is reset or put to sleep: what it wakes with is noise.
   // ramValid is true only while it has stayed awake since both were last sent whole; only then may rows be skipped.
   bool ramValid = false;
+  // The card's supply switching on beside the controller can cost it its settings or part of a frame (seen as bands
+  // of the old picture left on the glass). disturbed() is called at each switch: the next update sends everything again.
+  void disturbed() { awake = false; ramValid = false; }
   int oldY0 = 0, oldY1 = Canvas::PH;   // rows whose "shown" copy in the controller is out of date: those of the update before
   uint32_t lastMs = 0, lastAt = 0; bool awake = false;   // awake: set up for partial updates with its drive voltages left on
   void (*idle)() = nullptr;   // called while the glass is busy, so the board can keep listening for touches
@@ -277,9 +280,10 @@ struct StickyCard : hal::Storage {
     for (int tries = 0; tries < 3 && !up; tries++) { up = SD.begin(SD_CS, SPI, 10000000, "/sd", 8); if (!up) { SD.end(); digitalWrite(SD_EN, LOW); delay(150); digitalWrite(SD_EN, HIGH); delay(250); } }   // a slow card gets a longer second chance
     if (!up) { digitalWrite(SD_EN, LOW); if (!seen) Serial.println("card: could not be read (is it FAT32?)"); return false; }
     if (!seen) { seen = true; mkdir("/sd/books", 0755); total = SD.cardSize(); Serial.printf("card: %llu MB, ready in %lu ms\n", total >> 20, (unsigned long)(millis() - t0)); }
-    mountMs = millis() - t0; return true;
+    mountMs = millis() - t0; if (switched) switched(); return true;
   }
-  void unmount() override { if (up) { SD.end(); up = false; } pinMode(SD_EN, OUTPUT); digitalWrite(SD_EN, LOW); }
+  void unmount() override { if (up) { SD.end(); up = false; if (switched) switched(); } pinMode(SD_EN, OUTPUT); digitalWrite(SD_EN, LOW); }
+  void (*switched)() = nullptr;   // the card's supply went on or off
   const char *root() override { return "/sd"; }
   void count() { if (mount() && !counted) { uint32_t t0 = millis(); total = SD.totalBytes(); used = SD.usedBytes(); if (used > total) used = total; counted = true; Serial.printf("card: %llu MB of %llu MB free (counted in %lu ms)\n", (total - used) >> 20, total >> 20, (unsigned long)(millis() - t0)); } }
   bool usage(uint64_t &u, uint64_t &t) override { if (!seen) return false; u = used; t = total; return true; }   // until counted the card reads as empty: it is far larger than any book
@@ -430,7 +434,7 @@ void setup() {
   home::openLastBook = reader::openLast; book::shelfSetup();
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
-  net::setup(&rtc); panel.bus = [] { if (cardVol.up) cardVol.unmount(); }; ui::powerKey = goToSleep; sleepNow = goToSleep;   // the top button, pressed with nothing to select, puts the device to sleep
+  net::setup(&rtc); panel.bus = [] { if (cardVol.up) cardVol.unmount(); }; cardVol.switched = [] { panel.disturbed(); }; ui::powerKey = goToSleep; sleepNow = goToSleep;   // the top button, pressed with nothing to select, puts the device to sleep
   ui::push(&homeScreen);
   bool woke = power.wokeBy() != 0;
   if (woke && store::get("resume") == "1" && last.valid) reader::openLast();   // back to the page that was open

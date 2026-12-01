@@ -21,7 +21,7 @@ struct WiFi : Paged {
   Rect rescanBtn() { return {W() - 24 - 56, SB_H + 4, 56, 56}; }
   Rect cardRect() { return portrait() ? Rect{24, 132, 432, 112} : Rect{24, 132, 336, 300}; }
   Rect forgetBtn() { Rect c = cardRect(); int w = width(F22S, "Forget") + 40; return portrait() ? Rect{c.x + c.w - 22 - w, c.y + 32, w, 48} : Rect{c.x + 26, c.y + c.h - 26 - 48, w, 48}; }
-  void enter() override { page = 0; focus = -1; }
+  void enter() override { page = 0; focus = -1; if (rescan) rescan(); }   // look for networks on the way in
   void draw() override {
     clamp(); bool p = portrait(); int per = perPage(), n = count();
     cv.clear(); statusBar();
