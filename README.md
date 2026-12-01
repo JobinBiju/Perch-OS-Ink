@@ -36,7 +36,8 @@ These pictures come from the desktop simulator.
 
 ## Status
 
-Nothing here has run on a device yet. What exists:
+Perch OS boots on the reTerminal Sticky (`pio run -e sticky`): the panel, touch, buttons, battery gauge, clock, room
+sensor and books on the flash have drivers; Wi-Fi, sleep, the microSD card and auto-rotation do not yet. What exists:
 
 - the canvas, fonts and icons, all 1-bit and drawn at the sizes the design boards use
 - the hardware interfaces
@@ -187,7 +188,8 @@ The commands are listed at the top of `src/boards/sim/main.cpp`.
 
 ## Sticky bring-up
 
-`platformio.ini` builds for the real board; `src/boards/sticky/pins.h` holds its pins. The first tool is a probe that
+`platformio.ini` builds for the real board: `sticky` is Perch OS (`src/boards/sticky/main.cpp`), `sticky-probe` a
+test tool. `src/boards/sticky/pins.h` holds the pins. The probe
 keeps the board on, reports the chip, flash and PSRAM, scans both I2C buses, reads the sensors, and guesses which of
 the two panel controllers this unit has (SSD1677 or SSD2677) from how BUSY rests. Each part is then tested by a
 one-letter command over serial (listed at the top of `src/boards/sticky/probe.cpp`); nothing is drawn until asked.

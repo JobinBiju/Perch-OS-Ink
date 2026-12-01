@@ -14,8 +14,14 @@
 namespace ui {
 
 struct Refresher {
-  static constexpr int N = sizeof(((Canvas *)0)->fb), STRIDE = Canvas::PW / 4;
-  uint8_t shown[N], out[N];   // what the glass shows; the frame being sent
+  static constexpr int N = Canvas::FB, STRIDE = Canvas::PW / 4;
+  uint8_t *shown = nullptr, *out = nullptr;   // what the glass shows; the frame being sent (attached by the board, as a canvas's frame is)
+  Refresher() {
+#ifndef PERCH_ATTACH_FRAMES
+    attach(new uint8_t[N], new uint8_t[N]);
+#endif
+  }
+  void attach(uint8_t *a, uint8_t *b) { shown = a; out = b; }
   bool have = false, lastGrey = false, forceFull = false;
   int partials = 0;
 

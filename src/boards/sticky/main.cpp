@@ -1,0 +1,242 @@
+// Perch OS on the Seeed reTerminal Sticky: the drivers behind the hal interfaces, and the loop that feeds the UI.
+// Native landscape is with the three buttons along the bottom edge and USB-C on the left.
+// Working: the panel (SSD1677), touch (GT911), buttons, battery gauge, clock, room sensor, buzzer, books on the flash.
+// Not yet: Wi-Fi and the services on it, sleep, the microSD card, auto-rotation, the SSD2677 panel some units carry.
+#include <Arduino.h>
+#include <SPI.h>
+#include <Wire.h>
+#include <LittleFS.h>
+#include <esp_random.h>
+#include <time.h>
+#include "pins.h"
+#include "../../ui/ui.h"
+#include "../../ui/control.h"
+#include "../../apps/home.h"
+#include "../../apps/settings.h"
+#include "../../apps/reader.h"
+#include "../../apps/info.h"
+#include "../../apps/network.h"
+#include "../../apps/weather.h"
+#include "../../apps/spotify.h"
+#include "../../apps/sleep.h"
+using namespace pin;
+
+// ---- the panel: SSD1677, 800 x 480. Its columns run right to left as the device is held, so rows are sent mirrored.
+// Commands as in Seeed's seeed_epaper component. A mono refresh sends the frame the glass shows (0x26) and the new one
+// (0x24); four greys send the two bit planes instead. The controller sleeps between refreshes and a reset wakes it.
+struct StickyPanel : hal::Panel {
+  static constexpr int ROW = Canvas::PW / 8, N = ROW * Canvas::PH;
+  uint8_t *glass = nullptr, *next = nullptr, *low = nullptr;   // 1 bit a pixel as sent: what is shown, the new frame, the low grey bit
+  SPISettings spi{10000000, MSBFIRST, SPI_MODE0};
+  uint32_t lastMs = 0;
+
+  void cmd(uint8_t c) { SPI.beginTransaction(spi); digitalWrite(EPD_DC, LOW); digitalWrite(EPD_CS, LOW); SPI.transfer(c); digitalWrite(EPD_CS, HIGH); SPI.endTransaction(); }
+  void data(const uint8_t *d, size_t n) { SPI.beginTransaction(spi); digitalWrite(EPD_DC, HIGH); digitalWrite(EPD_CS, LOW); SPI.writeBytes(d, n); digitalWrite(EPD_CS, HIGH); SPI.endTransaction(); }
+  void cd(uint8_t c, std::initializer_list<uint8_t> d) { cmd(c); data(d.begin(), d.size()); }
+  bool wait(uint32_t ms) { delay(2); uint32_t t0 = millis(); while (digitalRead(EPD_BUSY)) { if (millis() - t0 > ms) { Serial.println("panel: busy timeout"); return false; } delay(2); } return true; }
+  void plane(uint8_t reg, const uint8_t *p) { cd(0x4E, {0, 0}); cd(0x4F, {0, 0}); cmd(reg); data(p, N); }
+  void init(uint8_t border, bool soft) {
+    digitalWrite(EPD_RST, LOW); delay(10); digitalWrite(EPD_RST, HIGH); delay(10); wait(5000);
+    if (soft) { cmd(0x12); wait(10000); }
+    cd(0x18, {0x80}); cd(0x3C, {border}); cd(0x0C, {0xAE, 0xC7, 0xC3, 0xC0, 0x80}); cd(0x01, {0xDF, 0x01, 0x02}); cd(0x11, {0x03});
+    cd(0x44, {0x00, 0x00, 0x1F, 0x03}); cd(0x45, {0x00, 0x00, 0xDF, 0x01}); wait(10000);
+  }
+  // one bit of each pixel's level (0 black .. 3 white) into a mirrored 1-bit plane; bit 1 alone is the mono picture
+  static void bits(const uint8_t *fb, uint8_t *out, int bit) {
+    memset(out, 0, N);
+    for (int y = 0; y < Canvas::PH; y++) {
+      const uint8_t *s = fb + y * (Canvas::PW / 4); uint8_t *d = out + y * ROW;
+      for (int x = 0; x < Canvas::PW; x++) if ((s[x >> 2] >> ((3 - (x & 3)) * 2 + bit)) & 1) { int m = Canvas::PW - 1 - x; d[m >> 3] |= 0x80 >> (m & 7); }
+    }
+  }
+  bool begin() override {
+    glass = (uint8_t *)ps_malloc(N); next = (uint8_t *)ps_malloc(N); low = (uint8_t *)ps_malloc(N); if (!glass || !next || !low) return false;
+    memset(glass, 0xFF, N); pinMode(EPD_BUSY, INPUT); pinMode(EPD_DC, OUTPUT); pinMode(EPD_RST, OUTPUT); digitalWrite(EPD_RST, HIGH);
+    pinMode(EPD_EN, OUTPUT); digitalWrite(EPD_EN, HIGH); delay(20); return true;
+  }
+  void refresh(const uint8_t *fb, Rect, hal::Refresh mode) override {
+    uint32_t t0 = millis(); digitalWrite(EPD_EN, HIGH); bits(fb, next, 1);
+    if (mode == hal::Refresh::Grey) {
+      bits(fb, low, 0); init(0x00, false); plane(0x24, next); plane(0x26, low); cd(0x1A, {0x67, 0x00}); cd(0x22, {0xD7});
+    } else if (mode == hal::Refresh::Full) {
+      init(0x01, true); plane(0x26, next); plane(0x24, next); cd(0x22, {0xF7});
+    } else {
+      init(0x80, false); plane(0x26, glass); plane(0x24, next); cd(0x22, {0xFF});
+    }
+    cmd(0x20); wait(20000); cd(0x10, {0x03});
+    memcpy(glass, next, N); lastMs = millis() - t0;
+    Serial.printf("panel: %s refresh, %lu ms\n", mode == hal::Refresh::Grey ? "grey" : mode == hal::Refresh::Full ? "full" : mode == hal::Refresh::Text ? "partial" : "fast", (unsigned long)lastMs);
+  }
+  void sleep() override { digitalWrite(EPD_EN, LOW); }
+};
+
+// ---- touch: GT911. It reports its own 480 x 800 portrait grid; toPanel() turns that into the panel's 800 x 480.
+struct StickyTouch : hal::Touch {
+  uint8_t addr = 0; uint32_t seen = 0; int lx = 0, ly = 0; bool down = false, log = true;
+  bool rd(uint16_t reg, uint8_t *b, int n) {
+    Wire.beginTransmission(addr); Wire.write(reg >> 8); Wire.write(reg & 255); if (Wire.endTransmission(false)) return false;
+    if (Wire.requestFrom((int)addr, n) != n) return false; for (int i = 0; i < n; i++) b[i] = Wire.read(); return true;
+  }
+  void wr(uint16_t reg, uint8_t v) { Wire.beginTransmission(addr); Wire.write(reg >> 8); Wire.write(reg & 255); Wire.write(v); Wire.endTransmission(); }
+  void power(bool on) override {
+    pinMode(TP_EN, OUTPUT); digitalWrite(TP_EN, on); if (!on) return;
+    delay(50); pinMode(TP_INT, OUTPUT); pinMode(TP_RST, OUTPUT); digitalWrite(TP_INT, LOW); digitalWrite(TP_RST, LOW); delay(20);   // INT low through reset: address 0x5D
+    digitalWrite(TP_RST, HIGH); delay(10); pinMode(TP_INT, INPUT); delay(60);
+  }
+  bool begin() override {
+    power(true); Wire.begin(TP_SDA, TP_SCL, 400000);
+    for (uint8_t a : {0x5D, 0x14}) { Wire.beginTransmission(a); if (Wire.endTransmission() == 0) { addr = a; break; } }
+    if (!addr) return false;
+    uint8_t r[4] = {0}; rd(0x8146, r, 4); Serial.printf("touch: GT911 at 0x%02X, grid %d x %d\n", addr, r[0] | r[1] << 8, r[2] | r[3] << 8); wr(0x814E, 0); return true;
+  }
+  // raw (0..479, 0..799) to panel pixels; the corners were found by tapping them
+  static void toPanel(int rx, int ry, int &px, int &py) { px = ry; py = Canvas::PH - 1 - rx; }
+  bool read(int &px, int &py) override {
+    if (!addr) return false; uint8_t s = 0, p[4];
+    if (rd(0x814E, &s, 1) && (s & 0x80)) {
+      if ((s & 15) && rd(0x8150, p, 4)) {
+        int rx = p[0] | p[1] << 8, ry = p[2] | p[3] << 8; toPanel(rx, ry, lx, ly);
+        if (log && !down) Serial.printf("touch: raw %d,%d -> panel %d,%d\n", rx, ry, lx, ly);
+        down = true; seen = millis();
+      } else down = false;
+      wr(0x814E, 0);
+    } else if (down && millis() - seen > 80) down = false;   // no report for a while: the finger left
+    lx = constrain(lx, 0, Canvas::PW - 1); ly = constrain(ly, 0, Canvas::PH - 1); px = lx; py = ly; return down;
+  }
+};
+
+struct StickyKeys : hal::Keys {
+  void begin() { for (int p : {KEY_OK, KEY_UP, KEY_DOWN}) pinMode(p, INPUT_PULLUP); }
+  uint8_t held() override { return (digitalRead(KEY_UP) ? 0 : hal::ACT_PREV) | (digitalRead(KEY_DOWN) ? 0 : hal::ACT_NEXT) | (digitalRead(KEY_OK) ? 0 : hal::ACT_SELECT); }
+};
+
+// ---- the second I2C bus: fuel gauge, clock, room sensor, motion sensor
+static bool rd1(uint8_t a, uint8_t reg, uint8_t *b, int n) {
+  Wire1.beginTransmission(a); Wire1.write(reg); if (Wire1.endTransmission(false)) return false;
+  if (Wire1.requestFrom((int)a, n) != n) return false; for (int i = 0; i < n; i++) b[i] = Wire1.read(); return true;
+}
+static void wr1(uint8_t a, uint8_t reg, const uint8_t *b, int n) { Wire1.beginTransmission(a); Wire1.write(reg); Wire1.write(b, n); Wire1.endTransmission(); }
+static int gauge(uint8_t reg) { uint8_t b[2]; return rd1(0x55, reg, b, 2) ? (int16_t)(b[0] | b[1] << 8) : -1; }   // BQ27220
+
+struct StickyPower : hal::Power {
+  void begin() override {   // hold the supply, as the first thing after reset
+    pinMode(PWR_HOLD, OUTPUT); digitalWrite(PWR_HOLD, HIGH);
+    pinMode(PWR_LOCK, OUTPUT); digitalWrite(PWR_LOCK, LOW); delayMicroseconds(10); digitalWrite(PWR_LOCK, HIGH); delayMicroseconds(10); digitalWrite(PWR_LOCK, LOW);
+    pinMode(EXT_POWER, INPUT); pinMode(CHG_STATE, INPUT_PULLUP);
+  }
+  int percent() override { int v = gauge(0x2C); return v < 0 ? 0 : v > 100 ? 100 : v; }
+  int millivolts() override { int v = gauge(0x08); return v < 0 ? 0 : v; }
+  bool external() override { return digitalRead(EXT_POWER); }
+  uint8_t wakeSources() override { return 0; }                 // sleep is not written yet
+  void deepSleep(uint8_t, uint32_t) override {}
+  uint8_t wokeBy() override { return 0; }
+};
+
+// PCF8563, kept in UTC
+static uint8_t bcd(int v) { return (v / 10) << 4 | v % 10; } static int dec(uint8_t v) { return (v >> 4) * 10 + (v & 15); }
+struct StickyClock : hal::Clock {
+  bool now(uint32_t &e) override {
+    uint8_t b[7]; if (!rd1(0x51, 0x02, b, 7) || (b[0] & 0x80)) return false;   // bit 7 of seconds: the clock stopped at some point
+    struct tm t = {}; t.tm_sec = dec(b[0] & 0x7F); t.tm_min = dec(b[1] & 0x7F); t.tm_hour = dec(b[2] & 0x3F); t.tm_mday = dec(b[3] & 0x3F); t.tm_mon = dec(b[5] & 0x1F) - 1; t.tm_year = dec(b[6]) + 100;
+    int64_t days = 0; { int y = t.tm_year + 1900, m = t.tm_mon + 1; if (m <= 2) { y--; m += 12; } days = 365LL * y + y / 4 - y / 100 + y / 400 + (153 * (m - 3) + 2) / 5 + t.tm_mday - 719469; }
+    e = (uint32_t)(days * 86400 + t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec); return true;
+  }
+  void set(uint32_t e) override {
+    time_t t = e; struct tm g; gmtime_r(&t, &g);
+    uint8_t b[7] = {bcd(g.tm_sec), bcd(g.tm_min), bcd(g.tm_hour), bcd(g.tm_mday), (uint8_t)g.tm_wday, bcd(g.tm_mon + 1), bcd(g.tm_year % 100)}; wr1(0x51, 0x02, b, 7);
+  }
+};
+struct StickyEnv : hal::Env {   // SHT40
+  bool read(float &c, float &h) override {
+    Wire1.beginTransmission(0x44); Wire1.write(0xFD); if (Wire1.endTransmission()) return false; delay(10);
+    uint8_t b[6]; if (Wire1.requestFrom(0x44, 6) != 6) return false; for (int i = 0; i < 6; i++) b[i] = Wire1.read();
+    c = -45 + 175.0f * (b[0] << 8 | b[1]) / 65535; h = -6 + 125.0f * (b[3] << 8 | b[4]) / 65535; return true;
+  }
+};
+struct StickyBuzzer : hal::Buzzer { void tone(int hz, int ms) override { ::tone(BUZZER, hz, ms); } };
+struct StickyFlash : hal::Storage {
+  bool up = false;
+  bool mount() override { if (!up) up = LittleFS.begin(true, "/flash", 10, "spiffs"); return up; }   // formats itself the first time
+  void unmount() override {}
+  const char *root() override { return "/flash"; }
+  bool usage(uint64_t &u, uint64_t &t) override { if (!up) return false; u = LittleFS.usedBytes(); t = LittleFS.totalBytes(); return true; }
+};
+
+static StickyPanel panel; static StickyTouch touch; static StickyKeys keys; static StickyPower power; static StickyClock rtc;
+static StickyEnv env; static StickyBuzzer buzzer; static StickyFlash flashVol;
+static hal::Board sticky = {"reTerminal Sticky", 20, &panel, &touch, &keys, &power, &rtc, nullptr, &flashVol, &buzzer, nullptr, &env, nullptr};
+hal::Board &hal::board() { return sticky; }
+uint32_t hal::ms() { return millis(); }
+uint32_t hal::entropy() { return esp_random(); }
+
+// the sample book, put on a new device's flash
+extern const uint8_t wtxt0[] asm("_binary_sim_data_flash_books_welcome_txt_start"), wtxt1[] asm("_binary_sim_data_flash_books_welcome_txt_end");
+extern const uint8_t wcov0[] asm("_binary_sim_data_flash_books_welcome_cov_start"), wcov1[] asm("_binary_sim_data_flash_books_welcome_cov_end");
+extern const uint8_t wcvl0[] asm("_binary_sim_data_flash_books_welcome_cvl_start"), wcvl1[] asm("_binary_sim_data_flash_books_welcome_cvl_end");
+extern const uint8_t wimg0[] asm("_binary_sim_data_flash_books_welcome_img_start"), wimg1[] asm("_binary_sim_data_flash_books_welcome_img_end");
+static void put(const char *path, const uint8_t *a, const uint8_t *b) { if (FILE *f = fopen(path, "wb")) { fwrite(a, 1, b - a, f); fclose(f); } }
+static void firstBooks() {
+  struct stat s; if (!stat("/flash/books", &s)) return;
+  mkdir("/flash/books", 0755);
+  put("/flash/books/welcome.txt", wtxt0, wtxt1); put("/flash/books/welcome.cov", wcov0, wcov1); put("/flash/books/welcome.cvl", wcvl0, wcvl1); put("/flash/books/welcome.img", wimg0, wimg1);
+  Serial.println("flash: sample book written");
+}
+
+static home::Home homeScreen;
+static settings::Settings settingsScreen;
+static ui::Input input;
+static int lastMin = -1;
+
+// the clock and the battery into the status the screens read. The RTC keeps UTC; "tz" is minutes east of it, a plain
+// setting until the time service knows the zone.
+static void readStatus() {
+  uint32_t e = 0;
+  if (rtc.now(e)) {
+    time_t t = e + atoi(store::get("tz", "330").c_str()) * 60; struct tm g; gmtime_r(&t, &g);
+    st.hour = g.tm_hour; st.min = g.tm_min; st.wday = g.tm_wday; st.day = g.tm_mday; st.month = g.tm_mon + 1;
+  }
+  st.batPct = power.percent(); st.batMv = power.millivolts(); st.external = power.external(); st.upMin = millis() / 60000;
+  float c, h; if (env.read(c, h)) { st.envValid = true; st.inTemp = c; st.inHum = h; }
+}
+
+void setup() {
+  power.begin();
+  Serial.begin(115200); delay(200);
+  Serial.printf("\nPerch OS Ink on %s: psram %u KB, heap %u KB\n", sticky.name, (unsigned)(ESP.getPsramSize() >> 10), (unsigned)(ESP.getFreeHeap() >> 10));
+  cv.attach((uint8_t *)ps_malloc(Canvas::FB)); ui::refresher.attach((uint8_t *)ps_malloc(Canvas::FB), (uint8_t *)ps_malloc(Canvas::FB));
+  for (int p : {EPD_CS, SD_CS}) { pinMode(p, OUTPUT); digitalWrite(p, HIGH); }   // the card shares the panel's bus: keep it deselected
+  SPI.begin(EPD_SCK, EPD_MISO, EPD_MOSI, -1);
+  Wire1.begin(I2C_SDA, I2C_SCL, 100000);
+  keys.begin(); if (!panel.begin()) Serial.println("panel: no memory"); if (!touch.begin()) Serial.println("touch: not found");
+  uint32_t t0 = millis(); bool fs = flashVol.mount(); Serial.printf("flash: %s in %lu ms, %u KB free\n", fs ? "mounted" : "FAILED", (unsigned long)(millis() - t0), fs ? (unsigned)((LittleFS.totalBytes() - LittleFS.usedBytes()) >> 10) : 0);
+  if (fs) { firstBooks(); store::begin("/flash"); store::loadSettings(); pairing::load(); cloud::load(); book::loadLast(); }
+  cv.setRotation(cfg.rot); readStatus(); st.bootPct = st.batPct; lastMin = st.min;
+
+  ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
+  radiosChanged = [] { st.wifi = false; };   // no radio yet
+  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen;
+  home::openLastBook = reader::openLast; book::shelfSetup();
+  settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
+  settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
+  ui::push(&homeScreen); ui::flush();
+  Serial.println("ready. serial: r turn, f full refresh, t touch log on/off");
+}
+
+void loop() {
+  ui::Event e; int px, py; uint32_t now = millis();
+  bool down = touch.read(px, py);
+  if (input.touch(cv, down, px, py, now, e)) ui::dispatch(e);
+  if (input.keys(keys.held(), now, e)) ui::dispatch(e);
+  static uint32_t statusAt = 0;
+  if (now - statusAt >= 5000) {   // the minute, the battery and the room
+    statusAt = now; readStatus();
+    if (st.min != lastMin) { lastMin = st.min; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
+  }
+  switch (Serial.read()) {
+    case 'r': ui::setRotation((cfg.rot + 1) & 3); break;
+    case 'f': ui::refresher.forceFull = true; ui::invalidate(); break;
+    case 't': touch.log = !touch.log; break;
+  }
+  ui::flush();
+  delay(8);
+}

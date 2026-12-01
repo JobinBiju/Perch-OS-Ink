@@ -14,11 +14,22 @@ struct Rect { int x, y, w, h; };
 class Canvas {
 public:
   static constexpr int PW = 800, PH = 480;   // panel-native size
-  uint8_t fb[PW * PH / 4];                   // packed, row-major, leftmost pixel in the top two bits
+  static constexpr int FB = PW * PH / 4;     // bytes in a frame
+  uint8_t *fb = nullptr;                     // packed, row-major, leftmost pixel in the top two bits
   int W = PW, H = PH, rot = 0;               // logical size; rot 0..3 = quarter turns clockwise
   bool mono = true;
 
-  Canvas() { memset(fb, 0xFF, sizeof fb); }
+  // A frame is 96 KB, more than a microcontroller keeps in its internal RAM: a board built with PERCH_ATTACH_FRAMES
+  // hands each canvas its memory (attach) once its PSRAM is up; elsewhere a canvas makes its own.
+  Canvas() {
+#ifndef PERCH_ATTACH_FRAMES
+    attach(new uint8_t[FB]); own = true;
+#endif
+  }
+  ~Canvas() { if (own) delete[] fb; }
+  Canvas(const Canvas &) = delete; Canvas &operator=(const Canvas &) = delete;
+  void attach(uint8_t *mem) { fb = mem; memset(fb, 0xFF, FB); }
+  bool own = false;
   void setRotation(int r) { rot = r & 3; W = rot & 1 ? PH : PW; H = rot & 1 ? PW : PH; noClip(); }
   void clip(int x, int y, int w, int h) { cx0 = x < 0 ? 0 : x; cy0 = y < 0 ? 0 : y; cx1 = x + w > W ? W : x + w; cy1 = y + h > H ? H : y + h; }
   void noClip() { cx0 = cy0 = 0; cx1 = W; cy1 = H; }
