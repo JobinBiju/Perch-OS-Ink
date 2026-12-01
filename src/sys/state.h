@@ -15,6 +15,7 @@ struct Settings {
   bool wifiOn = true, bluetooth = true, airplane = false;   // radios, switched from the control centre
   bool tiltTurn = false;    // tilt to turn pages, on boards with an IMU
   int bookFont = 1, bookSpacing = 1;   // reader text size and line spacing, 0..2
+  int bookFace = 0;                    // reader typeface, an index into book::FACES
   char city[24] = "";
   bool autoLocation = false;   // place from the IP address rather than a chosen city
 };

@@ -29,11 +29,19 @@
 
 namespace book {
 
-// reader faces by text size (0..2) and style bits (1 italic, 2 bold)
-inline const Font &face(int size, int style = 0) {
-  static const Font *const F[3][4] = {{&RD22, &RD22I, &RD22B, &RD22Z}, {&RD26, &RD26I, &RD26B, &RD26Z}, {&RD32, &RD32I, &RD32B, &RD32Z}};
-  return *F[size < 0 ? 0 : size > 2 ? 2 : size][style & 3];
-}
+// The reader's typefaces, in the order tools/fontgen.py makes them and the Reading menu lists them: each in three text
+// sizes and four styles, with a bold 40 px for chapter titles. cfg.bookFace picks one; Lexend has no italic of its
+// own, so its italics are the upright leaned.
+struct Face { const char *name; const Font *f[3][4]; const Font *title; };
+#define PERCH_FACE(NAME, P) {NAME, {{&P##22, &P##22I, &P##22B, &P##22Z}, {&P##26, &P##26I, &P##26B, &P##26Z}, {&P##32, &P##32I, &P##32B, &P##32Z}}, &P##40B}
+static const Face FACES[] = {PERCH_FACE("Literata", RD), PERCH_FACE("Source Serif 4", RS), PERCH_FACE("Lora", RL), PERCH_FACE("Newsreader", RN),
+                             PERCH_FACE("Alegreya Sans", RA), PERCH_FACE("Atkinson Hyperlegible", RH), PERCH_FACE("Lexend", RX), PERCH_FACE("Roboto", RR)};
+#undef PERCH_FACE
+static constexpr int NFACES = sizeof FACES / sizeof FACES[0];
+inline int faceId() { return cfg.bookFace < 0 || cfg.bookFace >= NFACES ? 0 : cfg.bookFace; }
+// the chosen typeface by text size (0..2) and style bits (1 italic, 2 bold)
+inline const Font &face(int size, int style = 0) { return *FACES[faceId()].f[size < 0 ? 0 : size > 2 ? 2 : size][style & 3]; }
+inline const Font &titleFace() { return *FACES[faceId()].title; }
 
 // ---- library ----
 struct Entry { std::string path, title, author; int pct = 0, stamp = 0; };   // stamp: open order, 0 = never opened
@@ -84,7 +92,7 @@ struct Book {
   int ch = 0, page = 0, stamp = 0; uint32_t posT = 0; bool moved = false;   // posT: when this place was read, for cloud sync; moved: turned since opened or last pushed
   std::vector<Line> lines; std::vector<int> pages;   // the chapter's lines; index of each page's first line
   // geometry of the current layout, px: `cols` columns of `perCol` lines; the chapter's first column starts lower
-  int size = -1, spacing = -1, laidW = 0, laidH = 0;
+  int size = -1, spacing = -1, family = -1, laidW = 0, laidH = 0;
   int textX = 0, textY = 0, textW = 0, colGap = 32, cols = 1, lineH = 0, perCol = 0, perFirst = 0, headH = 0;
 
   bool isOpen() const { return !chapters.empty(); }
@@ -177,11 +185,11 @@ inline void breakParagraph(const std::vector<Frag> &fr, std::vector<Line> &out, 
 // size has three line heights and its own paragraph indent. As many whole lines as fit are centred between the top
 // line of chrome and the footer.
 inline int indentPx() { static const int IND[3] = {24, 28, 34}; return IND[bk.size]; }
-inline int headingLines(const Canvas &cv, int w) { std::string t; chapterNum(bk.chapters[bk.ch], t); return (int)wrapTitle(t, RD40B, w, cv).size(); }
+inline int headingLines(const Canvas &cv, int w) { std::string t; chapterNum(bk.chapters[bk.ch], t); return (int)wrapTitle(t, titleFace(), w, cv).size(); }
 // lay the current chapter out for the canvas as it is now; keeps the reading position when `at` is given
 inline void paginate(const Canvas &cv, int size, int spacing, const char *at = nullptr) {
   static const int LINE[3][3] = {{34, 38, 42}, {40, 46, 52}, {50, 56, 62}};   // [text size][line spacing]
-  bk.size = size < 0 ? 0 : size > 2 ? 2 : size; bk.spacing = spacing < 0 ? 0 : spacing > 2 ? 2 : spacing; bk.laidW = cv.W; bk.laidH = cv.H;
+  bk.size = size < 0 ? 0 : size > 2 ? 2 : size; bk.spacing = spacing < 0 ? 0 : spacing > 2 ? 2 : spacing; bk.family = faceId(); bk.laidW = cv.W; bk.laidH = cv.H;
   const Font &f = face(bk.size); bool tall = cv.H > cv.W; int room = tall ? 672 : 360;
   bk.lineH = LINE[bk.size][bk.spacing]; bk.cols = tall ? 1 : 2; bk.textX = 32;
   int boxH = room / bk.lineH * bk.lineH; bk.textY = tall ? 48 + (704 - boxH) / 2 : 56 + (360 - boxH) / 2;
@@ -489,7 +497,7 @@ inline void drawPage(Canvas &cv, const Range &sel = Range()) {
   if (bk.page == 0) {   // chapter heading at the top of the first column
     std::string title; int num = chapterNum(c, title);
     if (num) { char b[24]; snprintf(b, sizeof b, "CHAPTER %d", num); cv.textMid(F20S, bk.textX, y + 14, b, BLACK, LEFT, 2); y += 36; }
-    for (auto &l : wrapTitle(title, RD40B, bk.textW, cv)) { cv.textMid(RD40B, bk.textX, y + 24, l.c_str()); y += 48; }
+    for (auto &l : wrapTitle(title, titleFace(), bk.textW, cv)) { cv.textMid(titleFace(), bk.textX, y + 24, l.c_str()); y += 48; }
   }
   eachLine([&](const Line &L, int x, int ly) {
     if (L.pic < 0) { drawLine(cv, L, x, ly, sel); return; }

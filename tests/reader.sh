@@ -159,4 +159,13 @@ is "$(field "$($PIC -keep $OPEN key:next key:select tap:200,200 book)" page | cu
 # a pack that is cut short or not a pack is ignored: the book reads as text
 printf 'PI' > "$T/pic/books/welcome.img"; $PIC $OPEN key:next expect:text
 printf 'not a pack at all' > "$T/pic/books/welcome.img"; $PIC $OPEN key:next expect:text
+# typefaces: the Reading menu names the one in use beside TEXT SIZE (680,140 in landscape); the list is two columns of
+# four rows from y 112, 80 px each. Choosing one lays the chapter out again at the same place and is remembered.
+A="$($SIM $OPEN key:next key:next key:next book)"; B="$($SIM $OPEN key:next key:next key:next tap:400,240 tap:680,140 tap:600,232 key:next book)"   # Atkinson Hyperlegible
+# the page that holds the old page's first words: it starts at or before them, and well past the chapter's start
+[ "$(field "$B" off)" -le "$(field "$A" off)" ] && [ "$(field "$B" off)" -gt 300 ] || { echo "reader test: a new typeface keeps the place: was $(field "$A" off), now $(field "$B" off)"; exit 1; }
+is "$(field "$($SIM $OPEN book)" face)" 0 "Literata is the default typeface"
+is "$(field "$($SIM $OPEN tap:400,240 tap:680,140 tap:600,312 key:next book)" face)" 6 "the list sets the typeface (Lexend)"
+is "$(field "$($SIM -root $T/base -keep $OPEN tap:400,240 tap:680,140 tap:600,312 key:next key:select $OPEN book)" face)" 6 "the typeface is remembered"
+rm -f "$T/base/perch.cfg"
 echo "reader tests passed"

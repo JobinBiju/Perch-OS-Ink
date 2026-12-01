@@ -65,6 +65,9 @@ Nothing here has run on a device yet. What exists:
   picture is drawn in greys and refreshed in full; the sample book has one
 - tilt to turn pages (off by default): a quick dip of the right or left edge and back. It ignores slow leans, a held
   tilt, putting the device down, small movements, walking about and anything during a touch (`src/sys/tilt.h`)
+- eight reading typefaces, chosen from the Reading menu (tap the name beside Text size): Literata, Source Serif 4, Lora,
+  Newsreader, Alegreya Sans, Atkinson Hyperlegible, Lexend and Roboto, each in three sizes with italic and bold. They
+  are 1-bit bitmaps made by `tools/fontgen.py` from `fonts/` (about 300 KB of flash each)
 - kerning, from the fonts' own kerning tables, in the interface and in book pages
 - a sleep screen: the cover of the book being read, edge to edge in four greys, or the time without one
 - cloud sync of reading positions with the LCD Perch, through [Perch Cloud](https://github.com/JobinBiju/Perch-Cloud)

@@ -146,7 +146,7 @@ struct Define : Screen {
 Screen *menu();   // the Reading menu, defined below
 struct Page : Screen {
   static void relay() {   // turned, or restyled from the menu: lay the chapter out again
-    if (bk.isOpen() && (bk.laidW != cv.W || bk.laidH != cv.H || bk.size != cfg.bookFont || bk.spacing != cfg.bookSpacing)) book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page));
+    if (bk.isOpen() && (bk.laidW != cv.W || bk.laidH != cv.H || bk.size != cfg.bookFont || bk.spacing != cfg.bookSpacing || bk.family != book::faceId())) book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page));
   }
   bool grey() const override { relay(); return bk.isOpen() && bk.pagePic(); }   // a page with a picture is drawn in the panel's four greys, so it refreshes in full
   void draw() override {
@@ -395,9 +395,40 @@ struct GoTo : Screen {
   void step(int d) { pct = std::max(0, std::min(100, pct + d)); jump = -1; invalidate(); }
 } goToScreen;
 
-// ---- Reading menu: the book, text size, line spacing, chapters, continue ----
+// ---- Font: the reader's typefaces, each name set in itself; the one in use is inked. Eight rows in portrait, two
+// columns of four in landscape ----
+struct Fonts : Paged {
+  static constexpr int FROW = 80;
+  int count() override { return book::NFACES; }
+  int perCol() { return (H() - CONTENT_Y - 48) / FROW; }
+  int cols() { return portrait() ? 1 : 2; }
+  int perPage() override { return perCol() * cols(); }
+  int dotsY() override { return H() - 17; }
+  Rect slot(int k) override { int cw = W() / cols(); return {(k / perCol()) * cw, CONTENT_Y + (k % perCol()) * FROW, cw, FROW}; }
+  void enter() override { focus = -1; page = 0; }
+  void draw() override {
+    clamp(); cv.clear(); statusBar(); navHeader("Font");
+    int per = perPage(), n = count(), now = book::faceId();
+    for (int k = 0; k < per && page * per + k < n; k++) {
+      int c = page * per + k; Rect r = slot(k); int cy = r.y + FROW / 2; bool cur = c == now; const Font &f = *book::FACES[c].f[1][cur ? 2 : 0];
+      if (cur) { fill(r.x, r.y, r.w, r.h); icon(IC28, r.x + r.w - 24 - 14, cy, IC_CHECK, WHITE); }
+      text(f, r.x + 24, cy, fit(f, book::FACES[c].name, r.w - 48 - (cur ? 40 : 0)), LEFT, cur ? WHITE : BLACK);
+      bool lastInCol = k % perCol() == perCol() - 1 || c == n - 1, nextCur = c + 1 == now && !lastInCol;
+      if (!cur && !lastInCol && !nextCur) rule(r.x + 24, r.y + FROW - 1, r.w - 48);
+    }
+    if (cols() == 2) fill(W() / 2, CONTENT_Y + 16, 1, perCol() * FROW - 32);
+    drawPaging();
+  }
+  void activate(int i) override {   // set it, lay the chapter out again at the same place, and go back to the menu
+    cfg.bookFace = i; book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page)); store::saveSettings(); pop();
+  }
+} fontsScreen;
+
+// ---- Reading menu: the book, typeface, text size, line spacing, chapters, continue ----
 struct Menu : Screen {
   struct Geo { Rect cover, size, spacing, chapters, marks, go, progress; int cap1, cap2; };
+  // the typeface, named at the right of the TEXT SIZE caption; a tap there opens the list
+  Rect fontRect(const Geo &g) const { return {g.size.x + g.size.w / 2, g.cap1 - 28, g.size.w / 2, g.size.y - g.cap1 + 24}; }
   Geo geo() const {
     if (portrait()) return {{24, 140, 112, 168}, {24, 376, 432, 64}, {24, 492, 432, 64}, {24, 584, 210, 80}, {246, 584, 210, 80}, {24, 696, 432, 80}, {152, 224, 312, 96}, 356, 472};
     return {{24, 136, 104, 156}, {392, 160, 384, 56}, {392, 260, 384, 56}, {392, 332, 184, 60}, {592, 332, 184, 60}, {392, 404, 384, 60}, {16, 392, 352, 72}, 140, 240};
@@ -418,6 +449,7 @@ struct Menu : Screen {
       y += 6; text(F22, x, y + 14, fit(F22, bk.author, w)); y += 28 + 16;
       if (y + 28 <= H() - 8) { int pw = text(F22S, x + w - 22, y + 14, b, RIGHT); icon(IC24, x + w - 8, y + 14, IC_CHEVRON_RIGHT); bar(x, y + 14, w - pw - 12 - 22, bk.percent()); }
     }
+    { int x = g.size.x + g.size.w; icon(IC24, x - 10, g.cap1, IC_CHEVRON_RIGHT); text(F22S, x - 26, g.cap1, fit(F22S, book::FACES[book::faceId()].name, g.size.w / 2 - 26), RIGHT); }
     caption(g.size.x, g.cap1, "TEXT SIZE"); segmented(g.size, SIZES, 3, cfg.bookFont, p ? F24 : F22, p ? F24S : F22S);
     caption(g.spacing.x, g.cap2, "LINE SPACING"); segmented(g.spacing, SPACE, 3, cfg.bookSpacing, p ? F24 : F22, p ? F24S : F22S);
     // two cards: Chapters with the current chapter's number, Notes with how many there are
@@ -436,6 +468,7 @@ struct Menu : Screen {
     Geo g = geo(); int s;
     if ((s = segmentAt(g.size, 3, e.x, e.y)) >= 0) cfg.bookFont = s;
     else if ((s = segmentAt(g.spacing, 3, e.x, e.y)) >= 0) cfg.bookSpacing = s;
+    else if (inside(fontRect(g), e.x, e.y)) { push(&fontsScreen); return true; }
     else if (inside(g.chapters, e.x, e.y)) { push(&chaptersScreen); return true; }
     else if (inside(g.marks, e.x, e.y)) { push(&notesScreen); return true; }
     else if (inside(g.progress, e.x, e.y)) { push(&goToScreen); return true; }

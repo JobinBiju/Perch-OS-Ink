@@ -26,9 +26,25 @@ for px, weights in ((20, "MSB"), (22, ["", "M", "S", "B"]), (24, ["", "M", "S", 
 SPECS += [("F44B", JAKARTA, 44, 700, 24, ASCII + ["°"]), ("F52B", JAKARTA, 52, 700, 24, DIGITS)]
 SPECS += [(f"F{px}X", JAKARTA, px, 800, 32, DIGITS) for px in (72, 84, 104, 112)]
 SPECS += [(f"F{px}B", JAKARTA, px, 700, 32, DIGITS) for px in (116, 128)]   # the Home clock, landscape and portrait
-for px in (22, 26, 32):   # reader text: small, medium, large
-    SPECS += [(f"RD{px}", LIT, px, 400, 12), (f"RD{px}I", LITI, px, 400, 12), (f"RD{px}B", LIT, px, 700, 12), (f"RD{px}Z", LITI, px, 700, 12)]
-SPECS.append(("RD40B", LIT, 40, 700, 12))   # chapter titles
+# Reader typefaces: prefix, then the files for regular, italic, bold and bold italic. A variable font is one file for
+# both weights; "@slant" after a file leans the upright for a family that has no italic. The order is the order of
+# book::FACES in src/apps/book.h, and of the Font list in the Reading menu. Last, the regular weight and a scale: with
+# no antialiasing the lighter, smaller-bodied designs come out thin beside the others, so they are drawn a little
+# heavier and larger than their nominal size.
+READER = [
+    ("RD", LIT, LITI, LIT, LITI, 400, 1),
+    ("RS", "SourceSerif4.ttf", "SourceSerif4-Italic.ttf", "SourceSerif4.ttf", "SourceSerif4-Italic.ttf", 460, 1.04),
+    ("RL", "Lora.ttf", "Lora-Italic.ttf", "Lora.ttf", "Lora-Italic.ttf", 400, 1),
+    ("RN", "Newsreader.ttf", "Newsreader-Italic.ttf", "Newsreader.ttf", "Newsreader-Italic.ttf", 500, 1.1),
+    ("RA", "AlegreyaSans-Medium.ttf", "AlegreyaSans-MediumItalic.ttf", "AlegreyaSans-Bold.ttf", "AlegreyaSans-BoldItalic.ttf", 400, 1.12),
+    ("RH", "AtkinsonHyperlegible-Regular.ttf", "AtkinsonHyperlegible-Italic.ttf", "AtkinsonHyperlegible-Bold.ttf", "AtkinsonHyperlegible-BoldItalic.ttf", 400, 1),
+    ("RX", "Lexend.ttf", "Lexend.ttf@slant", "Lexend.ttf", "Lexend.ttf@slant", 400, 0.94),
+    ("RR", "Roboto.ttf", "Roboto-Italic.ttf", "Roboto.ttf", "Roboto-Italic.ttf", 400, 1),
+]
+for pre, reg, ital, bold, boldital, wreg, scale in READER:
+    for px in (22, 26, 32):   # reader text: small, medium, large
+        SPECS += [(f"{pre}{px}", reg, px, wreg, 12, CHARS, scale), (f"{pre}{px}I", ital, px, wreg, 12, CHARS, scale), (f"{pre}{px}B", bold, px, 700, 12, CHARS, scale), (f"{pre}{px}Z", boldital, px, 700, 12, CHARS, scale)]
+    SPECS.append((f"{pre}40B", bold, 40, 700, 12, CHARS, scale))   # chapter titles
 
 # icon sizes and the stroke width (in the 24-unit drawing) the design gives each; None = every icon
 WEATHER = ["sun", "cloud-sun", "cloud", "cloud-fog", "cloud-drizzle", "cloud-rain", "cloud-snow", "cloud-lightning", "moon"]
@@ -94,7 +110,8 @@ def display(font4, ch, px, pad, base):
         for a, b in spans: cy = box[1] + (a + b) / 2; d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
     return img.reduce(4).point(lambda v: 255 if v >= 128 else 0)
 
-def build(name, file, px, weight, opsz, chars=CHARS):
+def build(name, file, px, weight, opsz, chars=CHARS, scale=1):
+    slant = file.endswith("@slant"); file = file.split("@")[0]; nominal = px; px = round(px * scale)   # drawn at px, known by its nominal size
     font = load(file, px, weight, opsz); pad = px * 2; base = int(pad * 1.5); glyphs, bits = [], bytearray()
     big = load(file, px * 4, weight, opsz) if px >= 72 else None   # display figures: drawn smooth at 4x, then thresholded
     for ch in sorted(set(chars)):
@@ -104,13 +121,14 @@ def build(name, file, px, weight, opsz, chars=CHARS):
         else:
             img = Image.new("L", (px * 4, px * 4), 0); d = ImageDraw.Draw(img); d.fontmode = "1"
             d.text((pad, base), ch, font=font, fill=255, anchor="ls")
+            if slant: img = img.transform(img.size, Image.AFFINE, (1, 0.19, -0.19 * base, 0, 1, 0), Image.NEAREST)   # lean about the baseline
         box = img.getbbox()
         if not box: glyphs.append((ord(ch), adv, 0, 0, 0, 0, 0)); continue
         glyphs.append((ord(ch), adv, box[0] - pad, base - box[1], box[2] - box[0], box[3] - box[1], len(bits))); bits += pack(img.crop(box))
     by = {g[0]: g for g in glyphs}; ascent, descent = font.getmetrics()   # the line box CSS centres text in
     cap = by[ord("H")][3] if ord("H") in by else by[ord("0")][3]
     kp = kerns(file, px, weight, opsz, chars) if len(chars) > len(DIGITS) else []
-    return emit(name, px, ascent, descent, cap, glyphs, bits, f"{file} {px} px weight {weight}", kp)
+    return emit(name, nominal, ascent, descent, cap, glyphs, bits, f"{file} {px} px weight {weight}", kp)
 
 def build_icons(px, stroke, only):
     glyphs, bits = [], bytearray()

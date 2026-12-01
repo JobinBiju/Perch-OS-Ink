@@ -18,7 +18,7 @@
 //   sleep                    show the sleep screen, as the power code does before deep sleep; any touch or key wakes
 //   word:x,y                 print the word under a point of the page
 //   define:word              print the dictionary headword a word is found under
-//   book                     print the open book's place: chapter, page, text size, offset, percent, and the library size
+//   book                     print the open book's place: chapter, page, text size, typeface, offset, percent, and the library size
 // Options, before any command:
 //   -root <dir>   the internal volume (default sim-data/flash); books are read from <dir>/books
 //   -card <dir>   a microSD card is inserted, with this content
@@ -238,7 +238,7 @@ static void run(const char *c, const char *prev) {
   if (is("expect")) { if (strcmp(v, panel.last)) { fail((std::string("expected a ") + v + " refresh, got " + panel.last + ", after").c_str(), prev); } return; }
   if (is("log")) { panel.log = true; return; }
   if (is("book")) {
-    if (book::bk.isOpen()) printf("ch=%d page=%d/%d size=%d off=%d pct=%d lib=%d\n", book::bk.ch, book::bk.page + 1, book::bk.npages(), book::bk.size, (int)(book::bk.pageStart(book::bk.page) - book::bk.data.data()), book::bk.percent(), (int)book::lib.size());
+    if (book::bk.isOpen()) printf("ch=%d page=%d/%d size=%d face=%d off=%d pct=%d lib=%d\n", book::bk.ch, book::bk.page + 1, book::bk.npages(), book::bk.size, book::bk.family, (int)(book::bk.pageStart(book::bk.page) - book::bk.data.data()), book::bk.percent(), (int)book::lib.size());
     else printf("closed lib=%d\n", (int)book::lib.size());
     return;
   }
