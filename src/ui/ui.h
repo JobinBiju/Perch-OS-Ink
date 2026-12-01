@@ -223,8 +223,9 @@ inline void dispatch(const Event &e) {
   if (statusSheet && ((e.type == Ev::Swipe && e.arg == DIR_DOWN && e.y < SB_H) || (e.type == Ev::KeyLong && e.arg == hal::ACT_SELECT))) { overlay = statusSheet; overlay->enter(); invalid = true; return; }
   Screen *s = top(); if (!s) return;
   if (depth >= 2 && edgeSwipe(e)) { s->onBack(); pop(); return; }   // from the edge: back, whatever the screen does with swipes
-  if (s->onEvent(e) || depth < 2) return;
-  if (powerKey && e.type == Ev::Key && e.arg == hal::ACT_SELECT) { powerKey(); return; }   // on a board whose Select is also its power button
+  if (s->onEvent(e)) return;
+  if (powerKey && e.type == Ev::Key && e.arg == hal::ACT_SELECT) { powerKey(); return; }   // on a board whose Select is also its power button, Home included
+  if (depth < 2) return;
   bool back = (e.type == Ev::Swipe && e.arg == DIR_RIGHT) || (e.type == Ev::Key && e.arg == hal::ACT_SELECT);
   if (back) { s->onBack(); pop(); }
 }

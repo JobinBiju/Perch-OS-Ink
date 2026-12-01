@@ -378,6 +378,7 @@ static void command() {
       Serial.printf("opt: awake %d, temp %d, rows %d, booster %d\n", panel.optAwake, panel.optTemp, panel.optRows, panel.optBooster); ui::refresher.forceFull = true; ui::invalidate();
     }
     else if (w == "card") cardTest("on request");
+    else if (w == "key") { std::string k = arg(i); ui::dispatch({ui::Ev::Key, 0, 0, (uint8_t)(k == "up" ? hal::ACT_PREV : k == "down" ? hal::ACT_NEXT : hal::ACT_SELECT)}); lastActive = millis(); }   // a button press, for testing
     else if (w == "sleep") goToSleep();
     else if (w == "bat") Serial.printf("bat: gauge %d %%, %d mV, %d mA, usb %d, charge pin %d (0 = charging), shown %d %%\n", gauge(0x2C), gauge(0x08), gauge(0x0C), power.external(), digitalRead(CHG_STATE), power.percent());
     else if (w == "state") {
@@ -419,7 +420,7 @@ void setup() {
   home::openLastBook = reader::openLast; book::shelfSetup();
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
-  net::setup(&rtc); panel.idle = listen; panel.bus = [] { if (cardVol.up) cardVol.unmount(); }; ui::powerKey = goToSleep;   // the top button, pressed with nothing to select, puts the device to sleep
+  net::setup(&rtc); panel.idle = listen; panel.bus = [] { if (cardVol.up) cardVol.unmount(); }; ui::powerKey = goToSleep; sleepNow = goToSleep;   // the top button, pressed with nothing to select, puts the device to sleep
   ui::push(&homeScreen);
   bool woke = power.wokeBy() != 0;
   if (woke && store::get("resume") == "1" && last.valid) reader::openLast();   // back to the page that was open
