@@ -33,10 +33,11 @@ using namespace pin;
 struct StickyPanel : hal::Panel {
   static constexpr int ROW = Canvas::PW / 8, N = ROW * Canvas::PH;
   uint8_t *glass = nullptr, *next = nullptr, *low = nullptr;   // 1 bit a pixel as sent: what is shown, the new frame, the low grey bit
-  SPISettings spi{20000000, MSBFIRST, SPI_MODE0};
+  SPISettings spi{10000000, MSBFIRST, SPI_MODE0};   // 20 MHz corrupted the picture on this board: speckles, and old text left behind
   // The controller picks its partial waveform by temperature: 718 ms at 0 C down to 470 ms from 25 C up (timed on a
   // device). Its own reading chose slower ones than the room called for, so the board's room sensor supplies it.
   int roomTemp = -1, fastTemp = -1;   // degrees from the room sensor; a fixed value for experiments (the "fast" serial line)
+  int oldY0 = 0, oldY1 = Canvas::PH;   // rows whose "shown" copy in the controller is out of date: those of the update before
   uint32_t lastMs = 0, lastAt = 0; bool awake = false;   // awake: set up for partial updates with its drive voltages left on
   void (*idle)() = nullptr;   // called while the glass is busy, so the board can keep listening for touches
 
@@ -79,8 +80,11 @@ struct StickyPanel : hal::Panel {
     } else if (mode == hal::Refresh::Full) {
       init(0x01, true); plane(0x26, next); plane(0x24, next); cd(0x22, {0xF7});
     } else {   // a partial update leaves the controller awake and its voltages up, which saves most of a second on the next one
-      if (!awake) { init(0x80, false); awake = true; }
-      rows(0x26, glass, area.y, area.h); rows(0x24, next, area.y, area.h);   // only the rows that changed
+      if (!awake) { init(0x80, false); awake = true; oldY0 = 0; oldY1 = Canvas::PH; }
+      // the new rows that changed; and the shown copy for those rows and for the rows of the update before, which the
+      // controller still holds from two frames back
+      int a = area.y < oldY0 ? area.y : oldY0, b = area.y + area.h > oldY1 ? area.y + area.h : oldY1;
+      rows(0x26, glass, a, b - a); rows(0x24, next, area.y, area.h); oldY0 = area.y; oldY1 = area.y + area.h;
       int t = fastTemp >= 0 ? fastTemp : roomTemp;
       if (t >= 0) { cd(0x1A, {(uint8_t)t, 0x00}); cd(0x22, {0xDC}); } else cd(0x22, {0xFC});   // 0xDC: as 0xFC, without reading the controller's own sensor
     }
