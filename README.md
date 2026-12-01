@@ -1,4 +1,4 @@
-# Perch OS E-Paper
+# Perch OS Ink
 
 Perch OS for e-paper devices, written for e-paper from the start: screens draw once and stay, lists turn pages, and the
 device sleeps between interactions. The first target is the Seeed Studio reTerminal Sticky (ESP32-S3, 3.97" 800 x 480
