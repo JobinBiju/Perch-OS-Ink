@@ -38,6 +38,9 @@ struct StickyPanel : hal::Panel {
   // device). Its own reading chose slower ones than the room called for, so the board's room sensor supplies it.
   int roomTemp = -1, fastTemp = -1;   // degrees from the room sensor; a fixed value for experiments (the "fast" serial line)
   bool optAwake = true, optTemp = true, optRows = true;   // the three ways a partial update was made faster, switchable while they are being proven ("opt" serial line)
+  // The controller forgets both of its frames whenever it is reset or put to sleep: what it wakes with is noise.
+  // ramValid is true only while it has stayed awake since both were last sent whole; only then may rows be skipped.
+  bool ramValid = false;
   int oldY0 = 0, oldY1 = Canvas::PH;   // rows whose "shown" copy in the controller is out of date: those of the update before
   uint32_t lastMs = 0, lastAt = 0; bool awake = false;   // awake: set up for partial updates with its drive voltages left on
   void (*idle)() = nullptr;   // called while the glass is busy, so the board can keep listening for touches
@@ -81,27 +84,27 @@ struct StickyPanel : hal::Panel {
     } else if (mode == hal::Refresh::Full) {
       init(0x01, true); plane(0x26, next); plane(0x24, next); cd(0x22, {0xF7});
     } else {   // a partial update leaves the controller awake and its voltages up, which saves most of a second on the next one
-      if (!awake || !optAwake) { init(0x80, false); awake = true; oldY0 = 0; oldY1 = Canvas::PH; }
-      if (!optRows) { area.y = 0; area.h = Canvas::PH; oldY0 = 0; oldY1 = Canvas::PH; }
+      if (!awake || !optAwake) { init(0x80, false); awake = true; ramValid = false; }
+      if (!optRows || !ramValid) { area.y = 0; area.h = Canvas::PH; oldY0 = 0; oldY1 = Canvas::PH; }   // everything, after a reset
       // the new rows that changed; and the shown copy for those rows and for the rows of the update before, which the
       // controller still holds from two frames back
       int a = area.y < oldY0 ? area.y : oldY0, b = area.y + area.h > oldY1 ? area.y + area.h : oldY1;
-      rows(0x26, glass, a, b - a); rows(0x24, next, area.y, area.h); oldY0 = area.y; oldY1 = area.y + area.h;
+      rows(0x26, glass, a, b - a); rows(0x24, next, area.y, area.h); oldY0 = area.y; oldY1 = area.y + area.h; ramValid = true;
       int t = fastTemp >= 0 ? fastTemp : optTemp ? roomTemp : -1;
       if (!optAwake) cd(0x22, {0xFF}); else if (t >= 0) { cd(0x1A, {(uint8_t)t, 0x00}); cd(0x22, {0xDC}); } else cd(0x22, {0xFC});   // 0xDC: as 0xFC, without reading the controller's own sensor
     }
     uint32_t t2 = millis(); cmd(0x20); wait(20000);
-    if (mode == hal::Refresh::Grey || mode == hal::Refresh::Full || !optAwake) { cd(0x10, {0x03}); awake = false; }
+    if (mode == hal::Refresh::Grey || mode == hal::Refresh::Full || !optAwake) { cd(0x10, {0x03}); awake = false; ramValid = false; }
     memcpy(glass, next, N); lastMs = millis() - t0; lastAt = millis();
     Serial.printf("panel: %s refresh, %lu ms (%lu preparing, %lu sending, %lu drawing)\n", mode == hal::Refresh::Grey ? "grey" : mode == hal::Refresh::Full ? "full" : mode == hal::Refresh::Text ? "partial" : "fast", (unsigned long)lastMs, (unsigned long)(t1 - t0), (unsigned long)(t2 - t1), (unsigned long)(millis() - t2));
   }
   // how long the partial waveform for a given temperature runs, without changing the picture (both frames the same)
   uint32_t timeWave(int temp) {
     if (!awake) { init(0x80, false); awake = true; }
-    plane(0x26, glass); plane(0x24, glass); cd(0x1A, {(uint8_t)temp, 0x00}); cd(0x22, {0xDC}); uint32_t t0 = millis(); cmd(0x20); wait(20000); lastAt = millis(); return millis() - t0;
+    ramValid = false; plane(0x26, glass); plane(0x24, glass); cd(0x1A, {(uint8_t)temp, 0x00}); cd(0x22, {0xDC}); uint32_t t0 = millis(); cmd(0x20); wait(20000); lastAt = millis(); return millis() - t0;
   }
   // voltages off and the controller asleep, once nothing has been drawn for a few seconds
-  void rest() { if (!awake) return; cd(0x22, {0x83}); cmd(0x20); wait(5000); cd(0x10, {0x03}); awake = false; }
+  void rest() { if (!awake) return; cd(0x22, {0x83}); cmd(0x20); wait(5000); cd(0x10, {0x03}); awake = false; ramValid = false; }
   void sleep() override { rest(); digitalWrite(EPD_EN, LOW); }
 };
 
