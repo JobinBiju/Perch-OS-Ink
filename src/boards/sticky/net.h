@@ -72,6 +72,57 @@ inline int fetch(const std::string &url, const std::string &key, const std::stri
   h.end(); Serial.printf("net: fetch %s -> %d, %u bytes in %lu ms\n", url.substr(url.find("/v1/")).c_str(), code, (unsigned)got, (unsigned long)(millis() - t0)); return code;
 }
 
+// ---- weather: Open-Meteo, the forecast source the LCD Perch uses. A known place carries its coordinates; any other
+// city is looked up once. Asked for when Wi-Fi comes up, when the city changes, and every half hour.
+inline int get(const std::string &url, std::string &out) {
+  if (!up()) return -1;
+  WiFiClientSecure c; c.setInsecure(); HTTPClient h; h.setTimeout(8000); h.setConnectTimeout(8000);
+  if (!h.begin(c, url.c_str())) return -1;
+  uint32_t t0 = millis(); int code = h.GET(); if (code > 0) out = h.getString().c_str();
+  h.end(); Serial.printf("net: GET %s -> %d in %lu ms\n", url.substr(8, url.find('/', 8) - 8).c_str(), code, (unsigned long)(millis() - t0)); return code;
+}
+inline const char *condition(int c) {   // WMO weather codes
+  return c == 0 ? "Clear" : c == 1 ? "Mostly clear" : c == 2 ? "Partly cloudy" : c == 3 ? "Overcast" : c == 45 || c == 48 ? "Fog" : c >= 51 && c <= 57 ? "Drizzle"
+       : c >= 61 && c <= 67 ? "Rain" : c >= 71 && c <= 77 ? "Snow" : c >= 80 && c <= 82 ? "Showers" : c == 85 || c == 86 ? "Snow showers" : c >= 95 ? "Thunderstorm" : "Cloudy";
+}
+// the number after "key": at or after position `from`; false when it is not there
+inline bool numAfter(const std::string &j, size_t from, const char *key, double &v) {
+  size_t i = j.find(std::string("\"") + key + "\":", from); if (i == std::string::npos) return false;
+  i += strlen(key) + 3; char *e; const char *s = j.c_str() + i; v = strtod(s, &e); return e != s;
+}
+// up to n numbers of the array "key":[...] at or after `from`
+inline int arrayAfter(const std::string &j, size_t from, const char *key, double *v, int n) {
+  size_t i = j.find(std::string("\"") + key + "\":[", from); if (i == std::string::npos) return 0;
+  i += strlen(key) + 4; int k = 0;
+  while (k < n && i < j.size() && j[i] != ']') { char *e; const char *s = j.c_str() + i; v[k] = strtod(s, &e); if (e == s) break; k++; i = e - j.c_str(); if (j[i] == ',') i++; }
+  return k;
+}
+std::string wxCity; float wxLat = 0, wxLon = 0; uint32_t wxAt = 0; bool wxTried = false; std::string wxErr;
+inline bool locate() {   // coordinates for cfg.city
+  if (wxCity == cfg.city && (wxLat || wxLon)) return true;
+  wxCity = cfg.city; wxLat = wxLon = 0;
+  for (const KnownPlace &k : KNOWN_PLACES) if (wxCity == k.name) { wxLat = k.lat; wxLon = k.lon; return true; }
+  if (wxCity.empty()) { wxErr = "no city chosen"; return false; }
+  std::string q, out; char h[4]; for (unsigned char c : wxCity) { if (isalnum(c)) q += c; else { snprintf(h, sizeof h, "%%%02X", c); q += h; } }
+  if (get("https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&name=" + q, out) != 200) { wxErr = "city lookup failed"; return false; }
+  double la, lo; size_t r = out.find("\"results\""); if (r == std::string::npos || !numAfter(out, r, "latitude", la) || !numAfter(out, r, "longitude", lo)) { wxErr = "city not found"; return false; }
+  wxLat = la; wxLon = lo; return true;
+}
+inline bool weather() {
+  wxAt = millis(); wxTried = true; if (!locate()) { Serial.printf("weather: %s\n", wxErr.c_str()); return false; }
+  char url[320]; snprintf(url, sizeof url, "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
+                          "&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5", wxLat, wxLon);
+  std::string out; if (get(url, out) != 200) { wxErr = "forecast failed"; return false; }
+  size_t cur = out.find("\"current\":{"), day = out.find("\"daily\":{"); double t, hum, code, wind, wc[5], hi[5], lo[5];
+  if (cur == std::string::npos || day == std::string::npos || !numAfter(out, cur, "temperature_2m", t) || !numAfter(out, cur, "weather_code", code)) { wxErr = "forecast unreadable"; return false; }
+  numAfter(out, cur, "relative_humidity_2m", hum = 0); numAfter(out, cur, "wind_speed_10m", wind = 0);
+  int n = arrayAfter(out, day, "weather_code", wc, 5); if (arrayAfter(out, day, "temperature_2m_max", hi, 5) < n || arrayAfter(out, day, "temperature_2m_min", lo, 5) < n || n < 1) { wxErr = "forecast unreadable"; return false; }
+  auto r = [](double v) { return (int)(v < 0 ? v - 0.5 : v + 0.5); };
+  wx.temp = r(t); wx.code = (int)code; wx.humidity = r(hum); wx.wind = r(wind); wx.hi = r(hi[0]); wx.lo = r(lo[0]); snprintf(wx.cond, sizeof wx.cond, "%s", condition(wx.code));
+  for (int i = 0; i < 5; i++) { int k = i < n ? i : n - 1; wx.days[i] = {(st.wday + i) % 7, (int)wc[k], r(lo[k]), r(hi[k])}; }
+  wx.valid = true; wxErr.clear(); Serial.printf("weather: %s %d C, %s, %d to %d\n", wxCity.c_str(), wx.temp, wx.cond, wx.lo, wx.hi); return true;
+}
+
 inline void setup(hal::Clock *clock) {
   rtc = clock; network::connect = connect; network::forget = forget; network::rescan = rescan;
   radiosChanged = [] { begin(); if (!wanted) { st.wifi = false; ui::invalidate(); } };
@@ -91,6 +142,7 @@ inline bool service() {
   if (!now) return news;
   if (millis() - statAt > 10000) { statAt = millis(); int r = ::WiFi.RSSI(); if (r != st.rssi) st.rssi = r; shelf::check(false); }
   if (!timeSet) { time_t t = time(nullptr); if (t > 1700000000) { timeSet = true; if (rtc) rtc->set((uint32_t)t); Serial.printf("time: set from the network (%lu)\n", (unsigned long)t); news = true; } }
+  if (!wxTried || wxCity != cfg.city || millis() - wxAt > (wx.valid ? 30 * 60000UL : 60000UL)) { if (weather()) news = true; }
   cloud::service(); shelf::service();
   if (cloud::pullDone || cloud::notesDone || shelf::changed) news = true;
   return news;
