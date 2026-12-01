@@ -4,7 +4,13 @@
 // Commands (one letter, 115200 baud): ? report again   i I2C scan   k keys and inputs   t touch for 10 s
 //   s sensors   b beep   e panel: reset and guess the controller   1 draw a test frame as SSD1677   2 as SSD2677
 //   0 power off (on battery; with USB connected the board stays up)
-// The SSD2677 frame is taken from one third-party driver and has not been checked against a datasheet.
+// Both command sets are those of the seeed_epaper component as used in renebohne/screentinker_mcu, read byte for byte;
+// neither has been checked against a datasheet. Notes for the real driver, from the same source:
+//   SSD1677 four greys: 0x3C 00, plane of bit 1 to 0x24 and of bit 0 to 0x26 (stored inverted), 0x1A 67 00, 0x22 D7, 0x20
+//   SSD1677 partial: 0x3C 80, no software reset, old frame to 0x26 and new to 0x24, 0x22 FF, 0x20
+//   SSD2677 four greys: waveform 0xE6 F1 (to 15 C) or FA, 2 bits a pixel to 0x10 (0 black, 3 white)
+//   SSD2677 partial: waveform 08 / 0F / 19 / 23 by temperature (0x40 reads it), pixel = old << 1 | new, power stays on
+//   the controller can also be told apart by command 0x70: a reply of 0x07 is the SSD2677
 #include <Arduino.h>
 #include <SPI.h>
 #include <Wire.h>
@@ -117,7 +123,8 @@ static void draw1677() {
 }
 static void draw2677() {
   out("SSD2677 test frame\n"); epdReset(); if (!waitBusy(LOW, 30000, "reset")) return;
-  cd(0x00, {0x2F, 0x0E}); cd(0x06, {0x0F, 0x8B, 0x93, 0xC1}); cd(0xE7, {0xC1}); cd(0x30, {0x08}); cd(0x50, {0x77});
+  cd(0x00, {0x2F, 0x0E}); if (!waitBusy(LOW, 30000, "panel setting")) return;
+  cd(0x06, {0x0F, 0x8B, 0x93, 0xC1}); cd(0xE7, {0xC1}); cd(0x30, {0x08}); cd(0x50, {0x77});
   cd(0x62, {0x76, 0x76, 0x76, 0x5A, 0x9D, 0x8A, 0x76, 0x62}); cd(0x61, {0x03, 0x20, 0x02, 0xA8}); cd(0xE0, {0x10}); cd(0x65, {0, 0, 0, 0}); cd(0xE9, {0x01});
   if (!waitBusy(LOW, 30000, "init")) return;
   cd(0xE0, {0x12}); cd(0xE6, {0xEE}); cmd(0xA5); waitBusy(LOW, 30000, "waveform (full, 20-30 C)"); delay(10);
