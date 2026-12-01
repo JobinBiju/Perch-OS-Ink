@@ -23,7 +23,7 @@ std::function<std::string()> openBook;   // the open book's file name, or "": it
 std::function<std::string()> report;     // the body of this device's report; set by the library
 bool want = false, changed = false;      // changed: books arrived or left, so the library should be read again
 uint32_t lastCheck = 0; std::string err;
-static constexpr uint32_t EVERY_MS = 15 * 60000, REPORT_S = 6 * 3600;
+static constexpr uint32_t EVERY_MS = 15 * 60000, REPORT_S = 14 * 60;   // a report with each shelf check: the portal reads a recent one as "online"
 
 inline void check(bool force = true) { if (cloud::on() && (force || !lastCheck || hal::ms() - lastCheck >= EVERY_MS)) want = true; }
 

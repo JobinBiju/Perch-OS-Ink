@@ -38,6 +38,7 @@ struct StickyPanel : hal::Panel {
   // The controller picks its partial waveform by temperature: 718 ms at 0 C down to 470 ms from 25 C up (timed on a
   // device). Its own reading chose slower ones than the room called for, so the board's room sensor supplies it.
   int roomTemp = -1, fastTemp = -1;   // degrees from the room sensor; a fixed value for experiments (the "fast" serial line)
+  bool optBooster = true;   // send the booster soft-start setting (0x0C); under test, because the microSD card stops answering after it
   bool optAwake = true, optTemp = true, optRows = true;   // the three ways a partial update was made faster, switchable while they are being proven ("opt" serial line)
   // The controller forgets both of its frames whenever it is reset or put to sleep: what it wakes with is noise.
   // ramValid is true only while it has stayed awake since both were last sent whole; only then may rows be skipped.
@@ -45,9 +46,10 @@ struct StickyPanel : hal::Panel {
   int oldY0 = 0, oldY1 = Canvas::PH;   // rows whose "shown" copy in the controller is out of date: those of the update before
   uint32_t lastMs = 0, lastAt = 0; bool awake = false;   // awake: set up for partial updates with its drive voltages left on
   void (*idle)() = nullptr;   // called while the glass is busy, so the board can keep listening for touches
+  void (*bus)() = nullptr;    // called before anything is sent: the microSD card must be off the shared wires first
 
-  void cmd(uint8_t c) { SPI.beginTransaction(spi); digitalWrite(EPD_DC, LOW); digitalWrite(EPD_CS, LOW); SPI.transfer(c); digitalWrite(EPD_CS, HIGH); SPI.endTransaction(); }
-  void data(const uint8_t *d, size_t n) { SPI.beginTransaction(spi); digitalWrite(EPD_DC, HIGH); digitalWrite(EPD_CS, LOW); SPI.writeBytes(d, n); digitalWrite(EPD_CS, HIGH); SPI.endTransaction(); }
+  void cmd(uint8_t c) { if (bus) bus(); SPI.beginTransaction(spi); digitalWrite(EPD_DC, LOW); digitalWrite(EPD_CS, LOW); SPI.transfer(c); digitalWrite(EPD_CS, HIGH); SPI.endTransaction(); }
+  void data(const uint8_t *d, size_t n) { if (bus) bus(); SPI.beginTransaction(spi); digitalWrite(EPD_DC, HIGH); digitalWrite(EPD_CS, LOW); SPI.transferBytes(d, nullptr, n); digitalWrite(EPD_CS, HIGH); SPI.endTransaction(); }   // not writeBytes: after it the microSD card's answers could no longer be read
   void cd(uint8_t c, std::initializer_list<uint8_t> d) { cmd(c); data(d.begin(), d.size()); }
   bool wait(uint32_t ms) { delay(2); uint32_t t0 = millis(); while (digitalRead(EPD_BUSY)) { if (millis() - t0 > ms) { Serial.println("panel: busy timeout"); return false; } if (idle) idle(); delay(4); } return true; }
   void plane(uint8_t reg, const uint8_t *p) { rows(reg, p, 0, Canvas::PH); }
@@ -56,10 +58,12 @@ struct StickyPanel : hal::Panel {
     int y1 = y0 + n - 1; cd(0x45, {(uint8_t)y0, (uint8_t)(y0 >> 8), (uint8_t)y1, (uint8_t)(y1 >> 8)}); cd(0x4E, {0, 0}); cd(0x4F, {(uint8_t)y0, (uint8_t)(y0 >> 8)});
     cmd(reg); data(p + y0 * ROW, (size_t)n * ROW);
   }
+  // The reset line is pulsed once, in begin(): a pulse on it stops the microSD card answering until the card is set up
+  // again (found on a device; data for the panel alone does not). After that the controller is only ever reset by
+  // command, and is left in standby between updates, not in its deep sleep, which only that line ends.
   void init(uint8_t border, bool soft) {
-    digitalWrite(EPD_RST, LOW); delay(10); digitalWrite(EPD_RST, HIGH); delay(10); wait(5000);
     if (soft) { cmd(0x12); wait(10000); }
-    cd(0x18, {0x80}); cd(0x3C, {border}); cd(0x0C, {0xAE, 0xC7, 0xC3, 0xC0, 0x80}); cd(0x01, {0xDF, 0x01, 0x02}); cd(0x11, {0x03});
+    cd(0x18, {0x80}); cd(0x3C, {border}); if (optBooster) cd(0x0C, {0xAE, 0xC7, 0xC3, 0xC0, 0x80}); cd(0x01, {0xDF, 0x01, 0x02}); cd(0x11, {0x03});
     cd(0x44, {0x00, 0x00, 0x1F, 0x03}); cd(0x45, {0x00, 0x00, 0xDF, 0x01}); wait(10000);
   }
   // one bit of each pixel's level (0 black .. 3 white) into a mirrored 1-bit plane; bit 1 alone is the mono picture.
@@ -76,7 +80,8 @@ struct StickyPanel : hal::Panel {
     glass = (uint8_t *)ps_malloc(N); next = (uint8_t *)ps_malloc(N); low = (uint8_t *)ps_malloc(N); if (!glass || !next || !low) return false;
     for (int b = 0; b < 2; b++) for (int v = 0; v < 256; v++) { uint8_t o = 0; for (int k = 0; k < 4; k++) if ((v >> (k * 2 + b)) & 1) o |= 8 >> k; pick[b][v] = o; }
     memset(glass, 0xFF, N); pinMode(EPD_BUSY, INPUT); pinMode(EPD_DC, OUTPUT); pinMode(EPD_RST, OUTPUT); digitalWrite(EPD_RST, HIGH);
-    pinMode(EPD_EN, OUTPUT); digitalWrite(EPD_EN, HIGH); delay(20); return true;
+    pinMode(EPD_EN, OUTPUT); digitalWrite(EPD_EN, HIGH); delay(20);
+    digitalWrite(EPD_RST, LOW); delay(10); digitalWrite(EPD_RST, HIGH); delay(10); wait(5000); return true;
   }
   void refresh(const uint8_t *fb, Rect area, hal::Refresh mode) override {
     uint32_t t0 = millis(); digitalWrite(EPD_EN, HIGH); bits(fb, next, 1); uint32_t t1 = millis();
@@ -98,7 +103,7 @@ struct StickyPanel : hal::Panel {
       if (!optAwake) cd(0x22, {0xFF}); else if (t >= 0) { cd(0x1A, {(uint8_t)t, 0x00}); cd(0x22, {0xDC}); } else cd(0x22, {0xFC});   // 0xDC: as 0xFC, without reading the controller's own sensor
     }
     uint32_t t2 = millis(); cmd(0x20); wait(20000);
-    if (mode == hal::Refresh::Grey || mode == hal::Refresh::Full || !optAwake) { cd(0x10, {0x03}); awake = false; ramValid = false; }
+    if (mode == hal::Refresh::Grey || mode == hal::Refresh::Full || !optAwake) { awake = false; ramValid = false; }   // those updates end with the voltages off
     memcpy(glass, next, N); lastMs = millis() - t0; lastAt = millis();
     Serial.printf("panel: %s refresh, %lu ms (%lu preparing, %lu sending, %lu drawing)\n", mode == hal::Refresh::Grey ? "grey" : mode == hal::Refresh::Full ? "full" : mode == hal::Refresh::Text ? "partial" : "fast", (unsigned long)lastMs, (unsigned long)(t1 - t0), (unsigned long)(t2 - t1), (unsigned long)(millis() - t2));
   }
@@ -108,8 +113,8 @@ struct StickyPanel : hal::Panel {
     ramValid = false; plane(0x26, glass); plane(0x24, glass); cd(0x1A, {(uint8_t)temp, 0x00}); cd(0x22, {0xDC}); uint32_t t0 = millis(); cmd(0x20); wait(20000); lastAt = millis(); return millis() - t0;
   }
   // voltages off and the controller asleep, once nothing has been drawn for a few seconds
-  void rest() { if (!awake) return; cd(0x22, {0x83}); cmd(0x20); wait(5000); cd(0x10, {0x03}); awake = false; ramValid = false; }
-  void sleep() override { rest(); digitalWrite(EPD_EN, LOW); }
+  void rest() { if (!awake) return; cd(0x22, {0x83}); cmd(0x20); wait(5000); awake = false; ramValid = false; }
+  void sleep() override { rest(); cd(0x10, {0x03}); delay(20); digitalWrite(EPD_EN, LOW); }   // the device is going to sleep: the controller too, then its supply
 };
 
 // ---- touch: GT911. It reports its own 480 x 800 portrait grid; toPanel() turns that into the panel's 800 x 480.
@@ -187,7 +192,8 @@ struct StickyPower : hal::Power {
     pinMode(PWR_LOCK, OUTPUT); digitalWrite(PWR_LOCK, LOW); delayMicroseconds(10); digitalWrite(PWR_LOCK, HIGH); delayMicroseconds(10); digitalWrite(PWR_LOCK, LOW);
     pinMode(EXT_POWER, INPUT); pinMode(CHG_STATE, INPUT_PULLUP);
   }
-  int percent() override { int v = gauge(0x2C); return v < 0 ? 0 : v > 100 ? 100 : v; }
+  // The gauge's own figure settles a few percent short of full; on external power with the charger finished, the cell is full.
+  int percent() override { int v = gauge(0x2C); v = v < 0 ? 0 : v > 100 ? 100 : v; return v >= 90 && external() && digitalRead(CHG_STATE) ? 100 : v; }
   int millivolts() override { int v = gauge(0x08); return v < 0 ? 0 : v; }
   bool external() override { return digitalRead(EXT_POWER); }
   uint8_t wakeSources() override { return hal::WAKE_KEY | hal::WAKE_TIMER; }
@@ -255,25 +261,28 @@ struct StickyFlash : hal::Storage {
   bool usage(uint64_t &u, uint64_t &t) override { if (!up) return false; u = LittleFS.usedBytes(); t = LittleFS.totalBytes(); return true; }
 };
 
-// The microSD card: on the panel's SPI bus with its own chip select, its supply switched by SD_EN, a detect pin that
-// is low with a card in. FAT32, mounted at /sd. Counting a large card's free space takes a second or two, so the
-// figure is kept and counted again only after something was written.
+// The microSD card. It shares the panel's SPI wires, and on this board it takes in whatever passes on them even with
+// its chip select high: one stray byte of panel data (0xAE, found on a device) and it stops answering until it is set
+// up again, and a run of them could one day read as a command to write. So the card is powered and mounted only
+// while files are being used, and switched off before anything goes to the panel (the panel's `bus` hook calls
+// unmount). Mounting takes about a tenth of a second. FAT32, at /sd.
+// Its free space is counted once, while idle: the file system walks its whole table for that, seconds on 16 GB.
 struct StickyCard : hal::Storage {
-  bool up = false; uint64_t used = 0, total = 0; bool counted = false;
+  bool up = false, seen = false, counted = false; uint64_t used = 0, total = 0; uint32_t mountMs = 0;
   bool present() { pinMode(SD_DETECT, INPUT_PULLUP); return !digitalRead(SD_DETECT); }
   bool mount() override {
     if (up) return true;
-    if (!present()) { Serial.println("card: none in the slot"); return false; }
-    pinMode(SD_EN, OUTPUT); digitalWrite(SD_EN, HIGH); delay(50);
-    uint32_t t0 = millis(); up = SD.begin(SD_CS, SPI, 10000000, "/sd", 8);
-    if (!up) { Serial.println("card: could not be read (is it FAT32?)"); digitalWrite(SD_EN, LOW); return false; }
-    mkdir("/sd/books", 0755); total = SD.totalBytes(); counted = false;   // the free space is counted later (count()): it takes about ten seconds on a 16 GB card
-    Serial.printf("card: mounted in %lu ms, %llu MB\n", (unsigned long)(millis() - t0), total >> 20); return true;
+    if (!present()) { seen = false; return false; }
+    uint32_t t0 = millis(); pinMode(SD_CS, OUTPUT); digitalWrite(SD_CS, HIGH); pinMode(SD_EN, OUTPUT); digitalWrite(SD_EN, HIGH); delay(30);
+    for (int tries = 0; tries < 3 && !up; tries++) { up = SD.begin(SD_CS, SPI, 10000000, "/sd", 8); if (!up) { SD.end(); digitalWrite(SD_EN, LOW); delay(150); digitalWrite(SD_EN, HIGH); delay(250); } }   // a slow card gets a longer second chance
+    if (!up) { digitalWrite(SD_EN, LOW); if (!seen) Serial.println("card: could not be read (is it FAT32?)"); return false; }
+    if (!seen) { seen = true; mkdir("/sd/books", 0755); total = SD.cardSize(); Serial.printf("card: %llu MB, ready in %lu ms\n", total >> 20, (unsigned long)(millis() - t0)); }
+    mountMs = millis() - t0; return true;
   }
-  void unmount() override { if (up) { SD.end(); up = false; } digitalWrite(SD_EN, LOW); }
+  void unmount() override { if (up) { SD.end(); up = false; } pinMode(SD_EN, OUTPUT); digitalWrite(SD_EN, LOW); }
   const char *root() override { return "/sd"; }
-  void count() { if (up && !counted) { uint32_t t0 = millis(); used = SD.usedBytes(); counted = true; Serial.printf("card: %llu MB free (counted in %lu ms)\n", (total - used) >> 20, (unsigned long)(millis() - t0)); } }
-  bool usage(uint64_t &u, uint64_t &t) override { if (!up) return false; u = used; t = total; return true; }   // until counted, the card reads as empty: it is far larger than any book
+  void count() { if (mount() && !counted) { uint32_t t0 = millis(); total = SD.totalBytes(); used = SD.usedBytes(); if (used > total) used = total; counted = true; Serial.printf("card: %llu MB of %llu MB free (counted in %lu ms)\n", (total - used) >> 20, total >> 20, (unsigned long)(millis() - t0)); } }
+  bool usage(uint64_t &u, uint64_t &t) override { if (!seen) return false; u = used; t = total; return true; }   // until counted the card reads as empty: it is far larger than any book
 };
 
 static StickyPanel panel; static StickyTouch touch; static StickyKeys keys; static StickyPower power; static StickyClock rtc;
@@ -307,6 +316,15 @@ static void listen() {
   heldDown = d; if (nWaiting < 48) waiting[nWaiting++] = {d, (int16_t)px, (int16_t)py, millis()};
 }
 
+static void cardTest(const char *when) {
+  if (!cardVol.mount()) { Serial.printf("card test %s: no card\n", when); return; }   // while the card is being brought up: does it still answer at this point?
+  uint32_t t0 = millis(); errno = 0; FILE *f = fopen("/sd/ptest.txt", "w"); int e1 = errno; int wr = f ? fputs("perch", f) : -1; if (f) fclose(f);
+  char buf[8] = ""; errno = 0; f = fopen("/sd/ptest.txt", "r"); int e2 = errno; if (f) { fgets(buf, sizeof buf, f); fclose(f); }
+  File d = SD.open("/"); int n = 0; String names; if (d) { for (File x = d.openNextFile(); x && n < 8; x = d.openNextFile()) { names += String(x.name()) + " "; n++; } d.close(); }
+  File a = SD.open("/atest.txt", FILE_WRITE); int aw = a ? (int)a.print("perch") : -1; if (a) a.close();
+  Serial.printf("card test %s: fopen w %s (errno %d), read \"%s\" (errno %d), root %s: %s, SD.open write %d, type %d, miso %d, %lu ms\n", when, wr >= 0 ? "ok" : "FAILED", e1, buf, e2, d ? "listed" : "NOT OPENED", names.c_str(), aw, (int)SD.cardType(), digitalRead(EPD_MISO), (unsigned long)(millis() - t0));
+}
+static void files() { if (sticky.card) cardVol.mount(); }   // the card, for whatever is about to touch files
 static home::Home homeScreen;
 static settings::Settings settingsScreen;
 static ui::Input input;
@@ -334,7 +352,8 @@ static void goToSleep() {
   if (reading) { book::savePlace(); book::syncPush(); }
   store::set("resume", reading ? "1" : "0"); store::save();
   if (net::up()) cloud::service();   // the place goes to the cloud before the radio stops
-  asleep::show(); ui::flush(); cardVol.unmount();
+  if (sticky.card) cardVol.mount();   // the sleep screen's cover may be on the card
+  asleep::show(); ui::flush(); cardVol.unmount(); panel.sleep();
   ::WiFi.disconnect(true); ::WiFi.mode(WIFI_OFF);
   power.deepSleep(hal::WAKE_KEY, 0);
 }
@@ -354,11 +373,13 @@ static void command() {
     else if (w == "wave") { int a = atoi(arg(i).c_str()), b = atoi(arg(i).c_str()); if (b < a) b = a; for (int t = a; t <= b; t += 5) Serial.printf("wave: %d C -> %lu ms\n", t, (unsigned long)panel.timeWave(t)); }
     else if (w == "fast") { panel.fastTemp = atoi(arg(i).c_str()); store::set("fasttemp", std::to_string(panel.fastTemp)); store::save(); Serial.printf("fast: partial updates use %d\n", panel.fastTemp); }
     else if (w == "opt") {   // opt awake|temp|rows 0|1
-      std::string n = arg(i); bool v = atoi(arg(i).c_str()); bool *o = n == "awake" ? &panel.optAwake : n == "temp" ? &panel.optTemp : n == "rows" ? &panel.optRows : nullptr;
+      std::string n = arg(i); bool v = atoi(arg(i).c_str()); bool *o = n == "awake" ? &panel.optAwake : n == "temp" ? &panel.optTemp : n == "rows" ? &panel.optRows : n == "booster" ? &panel.optBooster : nullptr;
       if (o) { *o = v; store::set("opt" + n, v ? "1" : "0"); store::save(); }
-      Serial.printf("opt: awake %d, temp %d, rows %d\n", panel.optAwake, panel.optTemp, panel.optRows); ui::refresher.forceFull = true; ui::invalidate();
+      Serial.printf("opt: awake %d, temp %d, rows %d, booster %d\n", panel.optAwake, panel.optTemp, panel.optRows, panel.optBooster); ui::refresher.forceFull = true; ui::invalidate();
     }
+    else if (w == "card") cardTest("on request");
     else if (w == "sleep") goToSleep();
+    else if (w == "bat") Serial.printf("bat: gauge %d %%, %d mV, %d mA, usb %d, charge pin %d (0 = charging), shown %d %%\n", gauge(0x2C), gauge(0x08), gauge(0x0C), power.external(), digitalRead(CHG_STATE), power.percent());
     else if (w == "state") {
       float x = 0, y = 0, z = 0; imuRaw(x, y, z);
       Serial.printf("state: rot %d, auto-rotate %d, sensor says %d (x %.2f y %.2f z %.2f), city \"%s\", auto location %d, places:", cfg.rot, cfg.autoRotate, motion.orientation(), x, y, z, cfg.city, cfg.autoLocation);
@@ -390,7 +411,7 @@ void setup() {
   uint32_t t0 = millis(); bool fs = flashVol.mount(); Serial.printf("flash: %s in %lu ms, %u KB free\n", fs ? "mounted" : "FAILED", (unsigned long)(millis() - t0), fs ? (unsigned)((LittleFS.totalBytes() - LittleFS.usedBytes()) >> 10) : 0);
   if (cardVol.mount()) sticky.card = &cardVol;   // a second library, and where new books go
   if (fs) { firstBooks(); store::begin("/flash"); store::loadSettings(); pairing::load(); cloud::load(); book::loadLast(); }
-  if (fs) { panel.fastTemp = atoi(store::get("fasttemp", "-1").c_str()); panel.optAwake = store::get("optawake", "1") == "1"; panel.optTemp = store::get("opttemp", "1") == "1"; panel.optRows = store::get("optrows", "1") == "1"; }
+  if (fs) { panel.fastTemp = atoi(store::get("fasttemp", "-1").c_str()); panel.optAwake = store::get("optawake", "1") == "1"; panel.optTemp = store::get("opttemp", "1") == "1"; panel.optRows = store::get("optrows", "1") == "1"; panel.optBooster = store::get("optbooster", "1") == "1"; }
   cv.setRotation(cfg.rot); readStatus(); st.bootPct = st.batPct; lastMin = st.min;
 
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
@@ -398,7 +419,7 @@ void setup() {
   home::openLastBook = reader::openLast; book::shelfSetup();
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
-  net::setup(&rtc); panel.idle = listen; ui::powerKey = goToSleep;   // the top button, pressed with nothing to select, puts the device to sleep
+  net::setup(&rtc); panel.idle = listen; panel.bus = [] { if (cardVol.up) cardVol.unmount(); }; ui::powerKey = goToSleep;   // the top button, pressed with nothing to select, puts the device to sleep
   ui::push(&homeScreen);
   bool woke = power.wokeBy() != 0;
   if (woke && store::get("resume") == "1" && last.valid) reader::openLast();   // back to the page that was open
@@ -410,29 +431,33 @@ void setup() {
 
 void loop() {
   ui::Event e; int px, py; uint32_t now = millis();
-  for (int i = 0; i < nWaiting; i++) { Sample q = waiting[i]; if (input.touch(cv, q.down, q.x, q.y, q.t, e)) { nWaiting -= i + 1; memmove(waiting, waiting + i + 1, nWaiting * sizeof(Sample)); i = -1; ui::dispatch(e); ui::flush(); } }   // what was touched during the last refresh, one event (and its redraw) at a time
+  bool busy = now - lastActive < 6000 || shelf::want || !cardVol.counted;
+  if (sticky.card && busy) cardVol.mount(); else if (cardVol.up && !busy) cardVol.unmount();   // on for whatever this pass does with files; off again once the device is left alone
+  for (int i = 0; i < nWaiting; i++) { Sample q = waiting[i]; if (sticky.card) cardVol.mount(); if (input.touch(cv, q.down, q.x, q.y, q.t, e)) { nWaiting -= i + 1; memmove(waiting, waiting + i + 1, nWaiting * sizeof(Sample)); i = -1; ui::dispatch(e); ui::flush(); } }   // what was touched during the last refresh, one event (and its redraw) at a time
   nWaiting = 0;
   bool down = touch.read(px, py); heldDown = down;
   static bool slow = false;
-  if (down || nWaiting || keys.held() || shelf::want || Serial.available()) { lastActive = now; if (slow) { slow = false; setCpuFrequencyMhz(240); } }   // full speed as soon as something happens
-  if (input.touch(cv, down, px, py, now, e)) ui::dispatch(e);
+  if (down || nWaiting || keys.held() || shelf::want || Serial.available()) { lastActive = now; if (slow) { slow = false; setCpuFrequencyMhz(240); } if (sticky.card) cardVol.mount(); }   // full speed, and the card, as soon as something happens
+  if (input.touch(cv, down, px, py, now, e)) { files(); ui::dispatch(e); }
   static uint8_t lastKeys = 0; uint8_t k = keys.held(); if (k != lastKeys) { lastKeys = k; Serial.printf("keys: %s%s%s\n", k & hal::ACT_PREV ? "Up " : "", k & hal::ACT_NEXT ? "Down " : "", k & hal::ACT_SELECT ? "OK" : k ? "" : "released"); }
-  if (input.keys(k, now, e)) ui::dispatch(e);
+  if (input.keys(k, now, e)) { files(); ui::dispatch(e); }
   static uint32_t statusAt = 0;
   if (now - statusAt >= 5000) {   // the minute, the battery and the room
     statusAt = now; readStatus();
-    if (st.min != lastMin) { lastMin = st.min; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
+    if (st.min != lastMin) { lastMin = st.min; files(); ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
   }
   static uint32_t imuAt = 0; static int seenWay = -1;
   if (cfg.autoRotate && now - imuAt >= 400) {   // the same edge up for two looks in a row turns the screen (Settings > Rotation on Auto)
     imuAt = now; int way = motion.orientation();
-    if (way >= 0 && way == seenWay && way != cfg.rot) { lastActive = now; ui::dispatch({ui::Ev::Rotate, 0, 0, (uint8_t)way}); }
+    if (way >= 0 && way == seenWay && way != cfg.rot) { lastActive = now; files(); ui::dispatch({ui::Ev::Rotate, 0, 0, (uint8_t)way}); }
     seenWay = way;
   }
   if (panel.awake && now - panel.lastAt > 4000) panel.rest();
-  if (!cardVol.counted && now - lastActive > 20000) { cardVol.count(); ui::invalidate(); }   // while nobody is using it
-  if (net::service()) ui::dispatch({ui::Ev::Tick, 0, 0, 0});
+  if (sticky.card && !cardVol.counted && now - lastActive > 20000) { cardVol.count(); ui::invalidate(); }   // while nobody is using it
+  if (net::service()) { files(); ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
+  if (Serial.available()) files();
   command();
+  if (ui::invalid) files();   // a screen about to be drawn may read covers or pictures
   ui::flush();
   if (!stayAwake && cfg.sleepMin > 0 && millis() - lastActive > (uint32_t)cfg.sleepMin * 60000UL) goToSleep();
   // between touches the chip has little to do: a slower clock once nothing has happened for a few seconds
