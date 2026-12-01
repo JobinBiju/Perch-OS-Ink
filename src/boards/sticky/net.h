@@ -58,14 +58,16 @@ inline int fetch(const std::string &url, const std::string &key, const std::stri
   uint32_t t0 = millis(); int code = h.GET(); size_t got = 0;
   if (code == 200) {
     FILE *f = fopen(path.c_str(), "wb"); if (!f) { h.end(); return -2; }
-    WiFiClient *s = h.getStreamPtr(); int left = h.getSize(); static uint8_t buf[4096]; uint32_t idle = millis();
+    WiFiClient *s = h.getStreamPtr(); int left = h.getSize(); const size_t BUF = 16384; uint8_t *buf = (uint8_t *)ps_malloc(BUF); uint32_t idle = millis();
+    if (!buf) { fclose(f); h.end(); return -4; }
+    ::WiFi.setSleep(false);   // the radio's power saving costs most of the speed; off for the length of the download
     while (h.connected() && (left > 0 || left == -1) && millis() - idle < 15000) {
-      size_t n = s->available(); if (!n) { delay(2); continue; }
-      n = s->readBytes(buf, n > sizeof buf ? sizeof buf : n); if (!n) continue;
+      size_t n = s->available(); if (!n) { delay(1); continue; }
+      n = s->read(buf, n > BUF ? BUF : n); if ((int)n <= 0) continue;
       if (fwrite(buf, 1, n, f) != n) { code = -3; break; }
       got += n; if (left > 0) left -= n; idle = millis();
     }
-    fclose(f);
+    fclose(f); free(buf); ::WiFi.setSleep(true);
   }
   h.end(); Serial.printf("net: fetch %s -> %d, %u bytes in %lu ms\n", url.substr(url.find("/v1/")).c_str(), code, (unsigned)got, (unsigned long)(millis() - t0)); return code;
 }

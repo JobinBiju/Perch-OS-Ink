@@ -10,6 +10,8 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <map>
+#include <vector>
+#include <algorithm>
 #include "../hal/hal.h"
 #include "sync.h"
 
@@ -68,12 +70,14 @@ inline bool pass() {
   err.clear(); std::map<std::string, long> done = load(); bool dirty = false, more = false; std::string open = openBook ? openBook() : "";
   std::string openStem = open.size() > 4 ? open.substr(0, open.size() - 4) : "\x01";
   size_t at = out.find("\"items\""); if (at == std::string::npos) return false;
-  for (int txt = 0; txt < 2 && !more; txt++) {   // sidecars first and the text last, so a book appears whole
-    size_t i = at; std::string it;
-    while (cloud::nextItem(out, i, it)) {
+  // a book at a time, its sidecars first and its text last, so each book appears whole and the first one soon
+  std::vector<std::string> items; { size_t i = at; std::string it; while (cloud::nextItem(out, i, it)) items.push_back(it); }
+  auto rank = [](const std::string &it) { std::string f = cloud::str(it, "f"); bool txt = f.size() > 4 && f.compare(f.size() - 4, 4, ".txt") == 0; return (f.size() > 4 ? f.substr(0, f.size() - 4) : f) + (txt ? "\x7f" : ""); };
+  std::stable_sort(items.begin(), items.end(), [&](const std::string &a, const std::string &b) { return rank(a) < rank(b); });
+  for (const std::string &it : items) {
       std::string f = cloud::str(it, "f"); long t = 0, del = 0, size = 0; cloud::num(it, "t", t); cloud::num(it, "del", del); cloud::num(it, "size", size);
       bool isTxt = f.size() > 4 && f.compare(f.size() - 4, 4, ".txt") == 0;
-      if (isTxt != (txt == 1) || !wanted(f) || !t) continue;
+      if (!wanted(f) || !t) continue;
       auto was = done.find(f); if (was != done.end() && was->second == t) continue;
       if (f.compare(0, f.size() - 4, openStem) == 0) continue;   // the book being read: next time
       if (del) {
@@ -88,8 +92,7 @@ inline bool pass() {
       int c = fetch ? fetch(cloud::url + "/v1/shelf/" + f, cloud::key, part) : -1;
       if (c != 200 || sizeOf(part) != size) { remove(part.c_str()); err = "fetch " + f + " " + std::to_string(c); continue; }
       remove(dst.c_str()); if (rename(part.c_str(), dst.c_str())) { remove(part.c_str()); continue; }
-      done[f] = t; dirty = changed = true; more = true; break;   // one download a call
-    }
+      done[f] = t; dirty = true; if (isTxt) changed = true; more = true; break;   // one download a call; the library is read again when a book's text lands
   }
   if (dirty) save(done);
   return more;
