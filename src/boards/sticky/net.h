@@ -14,6 +14,7 @@
 #include <time.h>
 #include "../../apps/network.h"
 #include "../../sys/shelf.h"
+#include "../../sys/photos.h"
 
 namespace net {
 
@@ -302,6 +303,60 @@ input{font:inherit;height:44px;border:1px solid #c9c6bf;border-radius:12px;paddi
 <label>Home key<input name="key" type="password" autocomplete="off" spellcheck="false" minlength="24" maxlength="128" required></label>
 <button>Save to this Perch</button><div id="msg"></div></form>
 <script>f.onsubmit=async e=>{e.preventDefault();msg.textContent="Saving...";try{const r=await fetch("/setup",{method:"POST",body:new URLSearchParams(new FormData(f))});msg.textContent=await r.text();if(r.ok)f.key.value=""}catch(x){msg.textContent="Could not reach the device. Is its Portal screen still open?"}}</script></html>)HTML";
+// The photos page: pictures dropped on it are made small in the browser (long side 800, a plain JPEG, turned upright)
+// and sent here one at a time, straight over the local network; nothing goes through the sync service. They are taken
+// only while the device is showing Photos or the Portal screen, so somebody holding it has asked for them.
+static const char PHOTOS_PAGE[] = R"HTML(<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perch photos</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;background:#f4f2ee;color:#1d1b18;margin:0;padding:32px 16px}main{max-width:520px;margin:auto;background:#fff;border:1px solid #d9d5cc;border-radius:20px;padding:28px;display:flex;flex-direction:column;gap:16px}
+h1{font-size:24px;margin:0}p{margin:0;color:#6b665e}#drop{border:2px dashed #c9c6bf;border-radius:16px;padding:40px 16px;text-align:center;color:#6b665e;cursor:pointer}#drop.over{border-color:#1d1b18;color:#1d1b18;background:#f4f2ee}
+#drop b{display:block;color:#1d1b18;font-size:18px}ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}li{display:flex;justify-content:space-between;gap:16px;font-size:14px}li span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+li .ok{color:#1d1b18;font-weight:600}li .bad{color:#b42318;font-weight:600}#msg{min-height:24px;font-weight:600}</style>
+<main><h1>Photos for this Perch</h1><p>Open Photos on the device, then drop pictures here. They are made screen-sized in this browser and sent straight to the device over your Wi-Fi.</p>
+<div id="drop" tabindex="0" role="button"><b>Drop photos here</b>or choose them</div><input id="pick" type="file" accept="image/*" multiple hidden><div id="msg"></div><ul id="list"></ul></main>
+<script>
+const drop=document.getElementById("drop"),pick=document.getElementById("pick"),list=document.getElementById("list"),msg=document.getElementById("msg");let queue=[],busy=false,sent=0;
+drop.onclick=()=>pick.click();drop.onkeydown=e=>{if(e.key=="Enter"||e.key==" ")pick.click()};pick.onchange=()=>{add(pick.files);pick.value=""};
+drop.ondragover=e=>{e.preventDefault();drop.classList.add("over")};drop.ondragleave=()=>drop.classList.remove("over");drop.ondrop=e=>{e.preventDefault();drop.classList.remove("over");add(e.dataTransfer.files)};
+function add(files){for(const f of files){const li=document.createElement("li"),a=document.createElement("span"),b=document.createElement("span");a.textContent=f.name;b.textContent="Waiting";li.append(a,b);list.append(li);queue.push({f,b})}run()}
+async function small(f){let im;try{im=await createImageBitmap(f,{imageOrientation:"from-image"})}catch(x){throw new Error("This browser cannot read it")}
+const k=Math.min(1,800/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=Math.max(1,Math.round(im.width*k));c.height=Math.max(1,Math.round(im.height*k));
+const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.imageSmoothingQuality="high";g.drawImage(im,0,0,c.width,c.height);
+return new Promise((ok,no)=>c.toBlob(b=>b?ok(b):no(new Error("Could not be converted")),"image/jpeg",.88))}
+async function run(){if(busy)return;busy=true;while(queue.length){const {f,b}=queue.shift();b.textContent="Sending";try{const blob=await small(f),name=f.name.replace(/\.[^.]*$/,"").replace(/[^A-Za-z0-9._-]+/g,"-").slice(0,36)||"photo";
+const d=new FormData();d.append("photo",blob,name+".jpg");const r=await fetch("/photo",{method:"POST",body:d}),t=await r.text();if(!r.ok)throw new Error(t);b.textContent="Sent";b.className="ok";sent++}
+catch(x){b.textContent=x.message=="Failed to fetch"?"Device not reached":x.message;b.className="bad"}msg.textContent=sent+(sent==1?" photo":" photos")+" sent"}busy=false}
+</script></html>)HTML";
+struct Upload { uint8_t *buf = nullptr; size_t len = 0; std::string name, err; } up_;
+bool (*receiving)() = nullptr;   // set by the board: true while the device is showing a screen that takes photos
+static constexpr size_t MAX_PHOTO = 1u << 20;
+inline void photoChunk() {
+  HTTPUpload &u = web.upload(); servedAt = millis();
+  if (u.status == UPLOAD_FILE_START) {
+    free(up_.buf); up_.buf = nullptr; up_.len = 0; up_.err.clear(); up_.name.clear();
+    for (char c : std::string(u.filename.c_str())) if (isalnum((unsigned char)c) || c == '.' || c == '-' || c == '_') up_.name += c;
+    if (up_.name.size() > 44) up_.name = up_.name.substr(up_.name.size() - 44);
+    if (!photos::isPhoto(up_.name)) up_.err = "Only JPEG pictures are taken.";
+    else if (!receiving || !receiving()) up_.err = "Open Photos on the device first.";
+    else if (!(up_.buf = (uint8_t *)ps_malloc(MAX_PHOTO))) up_.err = "The device is out of memory.";
+  } else if (u.status == UPLOAD_FILE_WRITE && up_.err.empty()) {
+    if (up_.len + u.currentSize > MAX_PHOTO) up_.err = "That picture is too large."; else { memcpy(up_.buf + up_.len, u.buf, u.currentSize); up_.len += u.currentSize; }
+  } else if (u.status == UPLOAD_FILE_ABORTED) up_.err = "The upload was cut off.";
+}
+inline void photoDone() {
+  if (up_.err.empty() && (up_.len < 100 || up_.buf[0] != 0xFF || up_.buf[1] != 0xD8)) up_.err = "That is not a JPEG picture.";
+  if (up_.err.empty()) {
+    if (filesReady) filesReady();
+    hal::Storage *v = hal::board().card && hal::board().card->mount() ? hal::board().card : hal::board().storage;
+    std::string dir = std::string(v->root()) + "/photos", path = dir + "/" + up_.name; mkdir(dir.c_str(), 0755);
+    FILE *f = fopen((path + ".part").c_str(), "wb"); bool ok = f && fwrite(up_.buf, 1, up_.len, f) == up_.len; if (f) fclose(f);
+    if (ok) { remove(path.c_str()); ok = !rename((path + ".part").c_str(), path.c_str()); } else remove((path + ".part").c_str());
+    if (ok) { remove((dir + "/.cache/" + up_.name + ".pv").c_str()); remove((dir + "/.cache/" + up_.name + ".pt").c_str()); photos::changed = true; }   // a picture of the same name is prepared afresh
+    else up_.err = "The device could not save it. Is its storage full?";
+    Serial.printf("photos: %s, %u bytes, %s\n", up_.name.c_str(), (unsigned)up_.len, ok ? "saved" : "NOT saved");
+  }
+  free(up_.buf); up_.buf = nullptr;
+  if (up_.err.empty()) web.send(200, "text/plain", "saved"); else web.send(up_.err.compare(0, 4, "Open") ? 400 : 409, "text/plain", up_.err.c_str());
+}
 inline void portalStart() {
   if (!named) { named = MDNS.begin("perch-ink"); if (named) MDNS.addService("http", "tcp", 80); }
   static bool routed = false; if (routed) { web.begin(); serving = true; servedAt = millis(); Serial.println("setup: page up"); return; } routed = true;
@@ -321,12 +376,14 @@ inline void portalStart() {
     Serial.println("setup: sync address and key saved from the setup page"); shelf::check(); ui::invalidate();
     web.send(200, "text/plain", "Saved. This Perch will now sync and collect books from your shelf.");
   });
+  web.on("/photos", HTTP_GET, [] { servedAt = millis(); web.sendHeader("Cache-Control", "no-store"); web.send_P(200, "text/html", PHOTOS_PAGE); });
+  web.on("/photo", HTTP_POST, photoDone, photoChunk);
   web.onNotFound([] { web.send(404, "text/plain", "not found"); });
   web.begin(); serving = true; servedAt = millis(); Serial.println("setup: page up");
 }
 // from the main loop: true while the page was used lately, so the device stays awake for it
 inline bool portal() {
-  bool want = pairing::showing && up();
+  bool want = (pairing::showing || (receiving && receiving())) && up();   // while the Portal screen or Photos is open
   if (want && !serving) portalStart(); else if (!want && serving) { web.stop(); serving = false; Serial.println("setup: page down"); }
   if (serving) web.handleClient();
   return serving && millis() - servedAt < 300000;

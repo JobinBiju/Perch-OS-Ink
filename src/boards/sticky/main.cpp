@@ -25,6 +25,7 @@
 #include "../../apps/weather.h"
 #include "../../apps/spotify.h"
 #include "../../apps/photos.h"
+#include "../../apps/splash.h"
 #include "jpeg.h"
 #include "../../apps/sleep.h"
 #include "net.h"
@@ -476,7 +477,7 @@ void setup() {
   cv.setRotation(cfg.rot); readStatus(); st.bootPct = st.batPct; lastMin = st.min;
 
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
-  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; photos::decode = jpeg::decode;
+  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; photos::decode = jpeg::decode; net::receiving = [] { return ui::top() == &gallery::grid || ui::top() == &info::portalScreen; };
   home::openLastBook = reader::openLast; book::shelfSetup();
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
@@ -484,8 +485,11 @@ void setup() {
   ui::push(&homeScreen);
   bool woke = power.wokeBy() != 0;
   if (woke && store::get("resume") == "1" && last.valid) reader::openLast();   // back to the page that was open
-  uint32_t drawAt = millis(); ui::flush();
+  uint32_t drawAt = millis();
+  if (woke) ui::flush();   // waking: straight to the page that was open
+  else splash::show();     // switched on or restarted: Perch's mark first
   net::setup(&rtc);   // the radio after the first screen: it takes a few tenths of a second to start, and nothing on the screen waits for it
+  if (!woke) { delay(900); ui::refresher.forceFull = true; ui::invalidate(); ui::flush(); }   // long enough to be seen, then Home on a clean screen
   if (woke) { uint32_t t0 = millis(); while (keys.held() && millis() - t0 < 3000) delay(10); Serial.println("woke from sleep"); }   // the press that woke it is not also a command
   Serial.printf("up %lu ms after reset (setup began at %lu, first screen sent at %lu)\n", (unsigned long)millis(), (unsigned long)began, (unsigned long)drawAt);
   lastActive = lastUser = millis(); net::pump = uiStep; net::filesReady = files;

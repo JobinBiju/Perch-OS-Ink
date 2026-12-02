@@ -5,6 +5,7 @@
 //   swipe:left|right|up|down   from the middle of the screen
 //   swipe:back               from the left edge to the right: back, on every screen
 //   open:photos              the Photos grid
+//   splash                   the startup screen
 //   work[:n]                 the top screen's slow work (preparing photos): n pieces, or all of it
 //   pull                     swipe down from the status bar: the control centre
 //   key:prev|next|select     keylong:...
@@ -51,6 +52,7 @@
 #include "../../apps/sleep.h"
 #include "../../sys/tilt.h"
 #include "../../apps/photos.h"
+#include "../../apps/splash.h"
 #include <math.h>
 
 // ---- minimal PNG writer: 8-bit greyscale, stored (uncompressed) deflate blocks ----
@@ -309,6 +311,7 @@ static void run(const char *c, const char *prev) {
   else if (is("keylong")) key(v, 900);
   else if (is("tick")) { int n = *v ? atoi(v) : 1; st.min += n; st.hour = (st.hour + st.min / 60) % 24; st.min %= 60; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
   else if (is("sleep")) asleep::show();
+  else if (is("splash")) splash::show();   // the startup screen
   else if (is("tilt")) tiltGesture(v);
   else if (is("rot")) { panel.held = atoi(v) & 3; ui::dispatch({ui::Ev::Rotate, 0, 0, (uint8_t)panel.held}); }
   else if (is("shelf")) { shelf::check(); if (*v) printf("shelf err=%s\n", shelf::err.c_str()); }

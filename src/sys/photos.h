@@ -24,6 +24,7 @@ bool (*decode)(const std::string &path, int need, std::vector<uint8_t> &lum, int
 static constexpr int VIEW = 800, THUMB = 136;
 enum State : uint8_t { UNKNOWN, READY, BAD };
 std::string dir; std::vector<std::string> names; std::vector<uint8_t> state;
+bool changed = false;   // pictures were added from outside (the photos page): the list is read again
 
 inline bool isPhoto(const std::string &n) {
   if (n.empty() || n[0] == '.') return false;
@@ -33,7 +34,7 @@ inline bool isPhoto(const std::string &n) {
 }
 // the first volume with photos in it, card first; names in order, which for camera files is the order taken
 inline void scan() {
-  names.clear(); state.clear(); dir.clear();
+  names.clear(); state.clear(); dir.clear(); changed = false;
   for (hal::Storage *v : {hal::board().card, hal::board().storage}) {
     if (!v || !v->mount()) continue;
     std::string d = std::string(v->root()) + "/photos";

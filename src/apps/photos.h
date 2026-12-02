@@ -64,8 +64,11 @@ struct Grid : Paged {
   void enter() override { photos::scan(); tiles.clear(); focus = -1; clamp(); }
   // the page showing comes first, then the rest, so opening any picture later is quick
   int todo() { int per = perPage(), i = photos::next(page * per, page * per + per); return i >= 0 ? i : photos::next(0, count()); }
-  bool busy() override { return todo() >= 0; }
-  void work() override { int i = todo(); if (i >= 0) { photos::prepare(i); invalidate(); } }
+  bool busy() override { return photos::changed || todo() >= 0; }
+  void work() override {
+    if (photos::changed) { photos::scan(); tiles.clear(); invalidate(); return; }   // pictures arrived from the photos page
+    int i = todo(); if (i >= 0) { photos::prepare(i); invalidate(); }
+  }
   Tile *tile(int i) {
     for (auto &t : tiles) if (t.i == i) return &t;
     Tile t; t.i = i; if (!photos::thumb(i, t.px, t.w, t.h)) return nullptr;
@@ -76,7 +79,12 @@ struct Grid : Paged {
     int n = count(), per = perPage(); char b[32];
     if (!n) {
       bool p = portrait(); int cy = p ? 400 : 240; icon(IC56, W() / 2, cy - 62, IC_IMAGE); text(F28S, W() / 2, cy, "No photos yet", CENTER);
-      if (p) { text(F22, W() / 2, cy + 44, "Put pictures in the photos folder", CENTER); text(F22, W() / 2, cy + 72, "on the SD card", CENTER); }
+      if (st.wifi && st.host[0]) {   // a board with a photos page says where it is
+        std::string a = std::string(st.host) + "/photos";
+        if (p) { text(F22, W() / 2, cy + 44, "Send pictures from a browser at", CENTER); text(F22S, W() / 2, cy + 72, a, CENTER); }
+        else { int w1 = width(F22, "Send pictures from a browser at "), w2 = width(F22S, a), x = (W() - w1 - w2) / 2; text(F22, x, cy + 44, "Send pictures from a browser at "); text(F22S, x + w1, cy + 44, a); }
+      }
+      else if (p) { text(F22, W() / 2, cy + 44, "Put pictures in the photos folder", CENTER); text(F22, W() / 2, cy + 72, "on the SD card", CENTER); }
       else text(F22, W() / 2, cy + 44, "Put pictures in the photos folder on the SD card", CENTER);
       return;
     }
