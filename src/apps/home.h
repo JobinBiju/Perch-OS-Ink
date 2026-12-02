@@ -69,7 +69,7 @@ struct Home : Paged {
   // cover, then the title over a bar that ends in "Ch 6 · 34%"; portrait has a caption above the title and a larger cover
   void continueCard(const Rect &r) {
     bool p = portrait(); char b[32]; card(r);
-    int cw = p ? 72 : 44, ch = p ? 108 : 66, x = r.x + (p ? 18 : 22), cy = r.y + r.h / 2, tx = x + cw + (p ? 16 : 18), tw = p ? 264 : 260;
+    int cw = p ? 72 : 48, ch = p ? 108 : 72, x = r.x + (p ? 18 : 16), cy = r.y + r.h / 2, tx = x + cw + 16, tw = p ? 264 : 260;
     if (!last.valid) {
       icon(IC44, x + cw / 2, cy, IC_BOOK_OPEN);
       text(F24S, tx, cy - 14, "Nothing open yet"); text(F22M, tx, cy + 16, "Pick a book from Books"); return;
