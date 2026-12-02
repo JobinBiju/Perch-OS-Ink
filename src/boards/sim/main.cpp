@@ -4,6 +4,8 @@
 //   touch:x0,y0,x1,y1,ms     a finger down at x0,y0 for ms milliseconds, moved to x1,y1 and lifted
 //   swipe:left|right|up|down   from the middle of the screen
 //   swipe:back               from the left edge to the right: back, on every screen
+//   open:photos              the Photos grid
+//   work[:n]                 the top screen's slow work (preparing photos): n pieces, or all of it
 //   pull                     swipe down from the status bar: the control centre
 //   key:prev|next|select     keylong:...
 //   tick[:n]                 n minutes pass
@@ -48,6 +50,7 @@
 #include "../../apps/spotify.h"
 #include "../../apps/sleep.h"
 #include "../../sys/tilt.h"
+#include "../../apps/photos.h"
 #include <math.h>
 
 // ---- minimal PNG writer: 8-bit greyscale, stored (uncompressed) deflate blocks ----
@@ -121,6 +124,36 @@ struct SimMotion : hal::Motion {   // an IMU: the tilt command feeds the detecto
 static SimMotion simMotion;
 static SimPanel panel;
 static SimStorage flash, card;
+
+// A JPEG into grey pixels for the simulator, by way of the Mac's own converter: it writes a BMP no larger than needed,
+// which is read back here. It behaves as the Sticky's decoder does where that matters to the apps: a progressive JPEG
+// is refused, and the pixels come back as stored, not turned (the converter turns them by the EXIF tag, so that is undone).
+static bool simJpeg(const std::string &path, int need, std::vector<uint8_t> &lum, int &w, int &h) {
+  FILE *f = fopen(path.c_str(), "rb"); if (!f) return false;
+  std::vector<uint8_t> hd(1 << 20); size_t n = fread(hd.data(), 1, hd.size(), f); fclose(f);
+  if (n < 4 || hd[0] != 0xFF || hd[1] != 0xD8) return false;
+  for (size_t p = 2; p + 4 <= n && hd[p] == 0xFF;) { int m = hd[p + 1]; if (m == 0xC2) return false; if (m == 0xC0 || m == 0xDA) break; p += 2 + (hd[p + 2] << 8 | hd[p + 3]); }
+  system("mkdir -p build"); std::string tmp = "build/sim-photo.bmp", q;
+  for (char c : path) { if (c == '\'') q += "'\\''"; else q += c; }
+  std::string cmd = "sips -s format bmp -Z " + std::to_string(need < 1200 ? 1200 : need) + " '" + q + "' --out " + tmp + " >/dev/null 2>&1";
+  if (system(cmd.c_str())) return false;
+  f = fopen(tmp.c_str(), "rb"); if (!f) return false;
+  uint8_t b[54]; bool ok = fread(b, 1, 54, f) == 54 && b[0] == 'B' && b[1] == 'M';
+  int off = b[10] | b[11] << 8 | b[12] << 16, bw = b[18] | b[19] << 8 | b[20] << 16, bh = (int32_t)(b[22] | b[23] << 8 | b[24] << 16 | (uint32_t)b[25] << 24), bpp = b[28];
+  bool flip = bh > 0; if (bh < 0) bh = -bh;
+  ok = ok && (bpp == 24 || bpp == 32) && bw > 0 && bh > 0 && bw <= 8192 && bh <= 8192;
+  if (ok) {
+    int bytes = bpp / 8, stride = (bw * bytes + 3) & ~3; std::vector<uint8_t> row(stride); lum.assign((size_t)bw * bh, 255); fseek(f, off, SEEK_SET);
+    for (int y = 0; y < bh && ok; y++) {
+      ok = fread(row.data(), 1, stride, f) == (size_t)stride; uint8_t *d = &lum[(size_t)(flip ? bh - 1 - y : y) * bw];
+      for (int x = 0; x < bw; x++) d[x] = (row[x * bytes + 2] * 77 + row[x * bytes + 1] * 150 + row[x * bytes] * 29) >> 8;
+    }
+    w = bw; h = bh;
+  }
+  fclose(f); remove(tmp.c_str());
+  if (ok) { int o = photos::orientation(path); photos::upright(lum, w, h, o == 6 ? 8 : o == 8 ? 6 : o); }   // back to how the file stores it
+  return ok;
+}
 static hal::Board simBoard = {"reTerminal Sticky", 20, &panel, nullptr, nullptr, nullptr, &simClock, &simMotion, &flash, nullptr, nullptr, nullptr, nullptr};
 static uint32_t fakeMs = 0;
 hal::Board &hal::board() { return simBoard; }
@@ -281,6 +314,8 @@ static void run(const char *c, const char *prev) {
   else if (is("shelf")) { shelf::check(); if (*v) printf("shelf err=%s\n", shelf::err.c_str()); }
   else if (is("open") && !strcmp(v, "settings")) ui::push(&settingsScreen);
   else if (is("open") && !strcmp(v, "books")) ui::push(&reader::libraryScreen);
+  else if (is("open") && !strcmp(v, "photos")) ui::push(&gallery::grid);
+  else if (is("work")) { for (int i = 0, n = *v ? atoi(v) : 1000; i < n && ui::top() && ui::top()->busy(); i++) ui::top()->work(); }   // slow work a board does between touches: so many pieces, or all of it
   else fail("unknown command", c);
   cloud::service(); for (int i = 0; i < 64 && shelf::want; i++) shelf::service();   // the shelf: a file a call on a device, all of them here
   if (cloud::pullDone || cloud::notesDone || shelf::changed) ui::dispatch({ui::Ev::Tick, 0, 0, 0});   // the network service, after each command
@@ -303,7 +338,7 @@ int main(int argc, char **argv) {
   if (keep) { store::begin(flash.dir); store::loadSettings(); pairing::load(); cloud::load(); book::loadLast(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
   radiosChanged = [] { st.wifi = cfg.wifiOn; if (st.wifi) strcpy(st.ssid, "Home"); };
-  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen;
+  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; photos::decode = simJpeg;
   spotify::command = [](int c) {
     if (c == spotify::TOGGLE) now.playing = !now.playing; else if (c == spotify::VOL_UP) now.volume = now.volume > 90 ? 100 : now.volume + 10; else if (c == spotify::VOL_DOWN) now.volume = now.volume < 10 ? 0 : now.volume - 10;
     else now.posSec = 0;

@@ -24,6 +24,8 @@
 #include "../../apps/network.h"
 #include "../../apps/weather.h"
 #include "../../apps/spotify.h"
+#include "../../apps/photos.h"
+#include "jpeg.h"
 #include "../../apps/sleep.h"
 #include "net.h"
 using namespace pin;
@@ -474,7 +476,7 @@ void setup() {
   cv.setRotation(cfg.rot); readStatus(); st.bootPct = st.batPct; lastMin = st.min;
 
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
-  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen;
+  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; photos::decode = jpeg::decode;
   home::openLastBook = reader::openLast; book::shelfSetup();
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
@@ -528,6 +530,8 @@ void loop() {
   }
   if (shelf::want || net::portal()) lastActive = now;   // a download keeps the device awake, and so does the setup page while it is being used; neither is the user
   if (net::service(millis() - lastUser > 1500 && !finger.down)) { files(); ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }   // requests wait for a pause in use
+  // a screen's slow work (preparing photos), a piece at a time and only while nobody is touching
+  if (ui::top() && !ui::overlay && !finger.down && millis() - lastUser > 400 && ui::top()->busy()) { files(); ui::top()->work(); lastActive = millis(); }
   if (Serial.available()) files();
   command();
   if (ui::invalid) files();   // a screen about to be drawn may read covers or pictures

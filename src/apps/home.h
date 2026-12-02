@@ -1,5 +1,6 @@
 #pragma once
-// Home: the resting screen. Clock and date, a weather card, a continue-reading card and the four app tiles.
+// Home: the resting screen. Clock and date, a weather card, a continue-reading card and four app tiles. The apps beyond
+// the first four are on further pages of tiles: a swipe sideways turns to them, and only the tiles change.
 // Mono, so the clock ticks over by partial refresh once a minute.
 #include "../ui/ui.h"
 
@@ -7,8 +8,8 @@ namespace home {
 using namespace ui;
 
 struct App { const char *name, *icon; };
-static const App APPS[] = {{"Books", IC_BOOK_OPEN}, {"Weather", IC_CLOUD_SUN}, {"Spotify", IC_MUSIC}, {"Settings", IC_SETTINGS}};
-static constexpr int NAPPS = 4;
+static const App APPS[] = {{"Books", IC_BOOK_OPEN}, {"Weather", IC_CLOUD_SUN}, {"Spotify", IC_MUSIC}, {"Settings", IC_SETTINGS}, {"Photos", IC_IMAGE}};
+static constexpr int NAPPS = 5, PER = 4;   // tiles a page
 Screen *target[NAPPS];        // the screen each tile opens; null until that app exists
 Screen *weatherTarget;        // the weather card opens the same screen as its tile
 void (*openLastBook)();       // the continue-reading card; set by the reader
@@ -29,20 +30,27 @@ inline const char *weatherIcon(int code) {
 inline int shownTemp(int celsius) { return cfg.fahrenheit ? (celsius * 9 + (celsius < 0 ? -2 : 2)) / 5 + 32 : celsius; }
 
 struct Home : Paged {
-  // items, in focus order: weather card, continue-reading card, then the tiles
-  int count() override { return 2 + NAPPS; }
-  int perPage() override { return 2 + NAPPS; }
+  // items of a page, in focus order: weather card, continue-reading card, then that page's tiles. Every page has the
+  // two cards, so a page is six items wide and the last one may be short of tiles.
+  int count() override { int pg = (NAPPS + PER - 1) / PER; return (pg - 1) * (2 + PER) + 2 + NAPPS - (pg - 1) * PER; }
+  int perPage() override { return 2 + PER; }
+  int dotsX() override { return portrait() ? W() / 2 : 616; }   // under the tiles
   Rect slot(int k) override {
     bool p = portrait();
     if (k == 0) return p ? Rect{24, 248, 432, 140} : Rect{24, 228, 408, 116};
     if (k == 1) return p ? Rect{24, 404, 432, 144} : Rect{24, 356, 408, 100};
     int i = k - 2;
-    return p ? Rect{24 + (i % 2) * 224, 564 + (i / 2) * 116, 208, 100} : Rect{456 + (i % 2) * 168, 64 + (i / 2) * 204, 152, 188};
+    return p ? Rect{24 + (i % 2) * 224, 564 + (i / 2) * 104, 208, 88} : Rect{456 + (i % 2) * 168, 64 + (i / 2) * 192, 152, 176};
   }
   void activate(int i) override {
-    if (i == 0) { if (weatherTarget) push(weatherTarget); }
-    else if (i == 1) { if (last.valid && openLastBook) openLastBook(); else if (target[0]) push(target[0]); }
-    else if (target[i - 2]) push(target[i - 2]);
+    int k = i % perPage(), app = i / perPage() * PER + k - 2;
+    if (k == 0) { if (weatherTarget) push(weatherTarget); }
+    else if (k == 1) { if (last.valid && openLastBook) openLastBook(); else if (target[0]) push(target[0]); }
+    else if (app < NAPPS && target[app]) push(target[app]);
+  }
+  bool onEvent(const Event &e) override {   // sideways turns the tiles, as up and down do
+    if (e.type == Ev::Swipe && (e.arg == DIR_LEFT || e.arg == DIR_RIGHT)) { clamp(); turn(e.arg == DIR_LEFT ? 1 : -1); return true; }
+    return Paged::onEvent(e);
   }
 
   void weatherCard(const Rect &r) {
@@ -95,10 +103,11 @@ struct Home : Paged {
     }
     if (p) text(F28, W() / 2, 210, d, CENTER); else text(F28, 24, 194, d);
     weatherCard(slot(0)); continueCard(slot(1));
-    for (int i = 0; i < NAPPS; i++) {
-      Rect r = slot(2 + i); card(r);
-      if (p) { icon(IC40, r.x + 24 + 20, r.y + r.h / 2, APPS[i].icon); text(F24S, r.x + 24 + 40 + 14, r.y + r.h / 2, APPS[i].name); }   // a 40 px glyph box and one label edge, 24 in from the border
-      else { icon(IC56, r.x + r.w / 2, r.y + 70, APPS[i].icon); text(F24S, r.x + r.w / 2, r.y + 137, APPS[i].name, CENTER); }
+    clamp();
+    for (int i = 0; i < PER && page * PER + i < NAPPS; i++) {
+      Rect r = slot(2 + i); const App &a = APPS[page * PER + i]; card(r);
+      if (p) { icon(IC40, r.x + 24 + 20, r.y + r.h / 2, a.icon); text(F24S, r.x + 24 + 40 + 14, r.y + r.h / 2, a.name); }   // a 40 px glyph box and one label edge, 24 in from the border
+      else { icon(IC56, r.x + r.w / 2, r.y + 64, a.icon); text(F24S, r.x + r.w / 2, r.y + 131, a.name, CENTER); }
     }
     drawPaging();
   }

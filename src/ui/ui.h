@@ -202,6 +202,8 @@ struct Screen {
   virtual bool grey() const { return false; }              // true: needs the four grey levels, so it always full-refreshes
   virtual bool holdsRotation() const { return false; }     // true: the device turning does not turn this screen
   virtual void onBack() {}                                 // called just before the screen is closed by "back"
+  virtual bool busy() { return false; }                    // true: slow work is waiting; the board calls work() between events
+  virtual void work() {}                                   // one piece of it, a few seconds at most
   virtual ~Screen() {}
 };
 

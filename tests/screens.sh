@@ -77,4 +77,15 @@ $SIM keylong:select expect:text key:select expect:text key:select expect:none
 $SIM sleep expect:grey key:next expect:full
 $SIM open:books tap:200,200 key:select sleep expect:grey tap:400,240 expect:full
 
+# Photos. Home's second page of tiles is a swipe sideways (only the tiles change: a partial refresh); its first tile
+# is Photos, landscape 530,150. Thumbnails at 96,196 then every 152 px. A picture nobody has looked at is prepared
+# first; then the grid is ink and paper (fast or text refreshes) and a picture alone on the screen is in greys.
+P="$T/photos"; mkdir -p "$P/photos"; cp sim-data/flash/photos/sample-0[1-3]*.jpg sim-data/flash/photos/sample-1[12]*.jpg "$P/photos/"
+PS="${SIM%% -root*} -root $P"
+$PS swipe:left expect:text tap:530,150 expect:text work tap:96,196 expect:grey tap:400,240 expect:grey tap:400,240 expect:grey key:next expect:grey key:select expect:full
+[ "$(ls "$P/photos/.cache" | wc -l | tr -d ' ')" = 9 ] || { echo "screens test: five photos prepared: expected 9 files (a view each, a thumbnail for the four that decode)"; exit 1; }
+# the sideways one (stored 1200 x 1600) is turned: its view is wider than tall; the progressive one is remembered as not showable
+is "$(od -An -tu1 -j2 -N4 "$P/photos/.cache/sample-11-turned.jpg.pv" | awk 'NF {print ($1+$2*256 > $3+$4*256)}')" 1 "a photo stored sideways is turned upright"
+is "$(wc -c < "$P/photos/.cache/sample-12-progressive.jpg.pv" | tr -d ' ')" 6 "a progressive JPEG is marked as one that cannot be shown"
+
 echo "screens tests passed"
