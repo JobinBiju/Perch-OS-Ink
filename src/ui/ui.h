@@ -159,7 +159,7 @@ inline void greyImage(const Rect &r, const std::vector<uint8_t> &full, int fw, i
     int old = lum[y * r.w + x], k = std::max(0, std::min(levels - 1, (old + step / 2) / step)), e = (old - k * step) / 8;
     add(x + 1, y, e); add(x + 2, y, e); add(x - 1, y + 1, e); add(x, y + 1, e); add(x + 1, y + 1, e); add(x, y + 2, e);
     float ex = x < rad ? rad - 0.5f - x : x >= r.w - rad ? x - (r.w - rad - 0.5f) : 0, ey = y < rad ? rad - 0.5f - y : y >= r.h - rad ? y - (r.h - rad - 0.5f) : 0;
-    if (ex * ex + ey * ey <= rad * rad) cv.set(r.x + x, r.y + y, levels == 2 ? (k ? WHITE : BLACK) : (Ink)k);
+    if (ex * ex + ey * ey <= rad * rad) cv.set(r.x + x, r.y + y, (Ink)((levels == 2 ? (k ? WHITE : BLACK) : k) ^ (cfg.dark ? 3 : 0)));   // dark mode turns the whole frame over on its way out: a picture is turned first, so it comes out as itself
   }
   if (edge) outline(r.x, r.y, r.w, r.h, rad);
 }

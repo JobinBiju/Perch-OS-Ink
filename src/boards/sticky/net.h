@@ -192,7 +192,7 @@ inline bool weather() {
 // ---- Spotify: a remote for whatever device is playing, as on the LCD Perch. The sign-in is made once on a computer
 // (tools/spotify_link.py, the PKCE flow, no secret) and arrives over USB as a client id and a refresh token, kept with
 // the settings; Spotify hands back a new refresh token at each refresh, which replaces it. While the Spotify screen
-// is showing, the player is asked every ten seconds and after each command. A press shows at once: the screen is
+// is showing, the player is asked every four seconds and after each command. A press shows at once: the screen is
 // changed first and the answer corrects it. Neither token is ever printed.
 namespace sp {
 std::string clientId, refresh, access, deviceId, err, artUrl, artLoaded; uint32_t accessUntil = 0, polledAt = 0; int cmd = -1; bool polled = false;
@@ -225,8 +225,13 @@ inline bool poll() {
     now.title = (const char *)(d["item"]["name"] | ""); now.artist = (const char *)(d["item"]["artists"][0]["name"] | ""); now.durSec = (int)(d["item"]["duration_ms"] | 0) / 1000;
     artUrl.clear(); for (JsonObject im : d["item"]["album"]["images"].as<JsonArray>()) { if (artUrl.empty() || (im["width"] | 0) >= 300) artUrl = (const char *)(im["url"] | ""); }   // widest first: this ends on the 300 px one
     now.device = (const char *)(d["device"]["name"] | ""); now.volume = d["device"]["volume_percent"] | 0; err.clear();
+    Serial.printf("spotify: %s %d:%02d of %d:%02d, volume %d\n", !now.valid ? "nothing" : now.playing ? "playing" : "paused", now.posSec / 60, now.posSec % 60, now.durSec / 60, now.durSec % 60, now.volume);
   } else { err = code == 403 ? "Spotify Premium needed" : "player " + std::to_string(code); return false; }
-  return was.valid != now.valid || was.playing != now.playing || was.title != now.title || was.device != now.device || was.volume != now.volume || was.posSec != now.posSec;
+  // a change is drawn at once; time passing alone moves the bar every ten seconds, not at every answer
+  static int drawnPos = -100; bool moved = abs(now.posSec - drawnPos) >= 10;
+  bool news = was.valid != now.valid || was.playing != now.playing || was.title != now.title || was.device != now.device || was.volume != now.volume || moved;
+  if (news) drawnPos = now.posSec;
+  return news;
 }
 inline void command(int c) {   // from the screen: shown at once, sent at the next pass
   if (!linked()) return; cmd = c;
@@ -272,8 +277,9 @@ inline void loadArt() {
 inline bool service() {
   if (!linked()) return false;
   bool showing = ui::top() == &spotify::spotifyScreen;
+  static bool awake = false; if (showing != awake) { awake = showing; ::WiFi.setSleep(!showing); }   // the radio's power saving makes a one-second request take ten: off while the remote is open
   if (cmd >= 0) { int c = cmd; cmd = -1; send(c); delay(300); poll(); return true; }   // a moment for Spotify to act on it, then what it says now
-  if (showing && (!polled || millis() - polledAt > 10000)) return poll();
+  if (showing && (!polled || millis() - polledAt > 4000)) return poll();
   if (showing && now.valid && artUrl != artLoaded) { loadArt(); return true; }   // after the words are on the screen
   if (!showing) polled = false;   // asked afresh when the screen is next opened
   return false;

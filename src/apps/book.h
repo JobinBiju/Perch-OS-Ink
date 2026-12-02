@@ -490,15 +490,15 @@ inline void drawPic(Canvas &cv, const Pic &pc, int x, int y, int w, int h) {
     return n == stride;
   };
   static const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
-  bool same = w == pc.w && h == pc.h; int dy = 0;
+  bool same = w == pc.w && h == pc.h; int dy = 0, flip = cfg.dark ? 3 : 0;   // dark mode turns the frame over on its way out: the picture is turned first
   for (int sy = 0; sy < pc.h; sy++) {
     if (!readRow()) break;
-    if (same) { for (int i = 0; i < w; i++) cv.set(x + i, y + sy, (Ink)((row[i >> 2] >> ((3 - (i & 3)) * 2)) & 3)); continue; }
+    if (same) { for (int i = 0; i < w; i++) cv.set(x + i, y + sy, (Ink)(((row[i >> 2] >> ((3 - (i & 3)) * 2)) & 3) ^ flip)); continue; }
     for (int i = 0; i < pc.w; i++) { int d = i * w / pc.w; sum[d] += (row[i >> 2] >> ((3 - (i & 3)) * 2)) & 3; cnt[d]++; }
     if ((sy + 1) * h / pc.h > dy || sy == pc.h - 1) {   // the last source row of this drawn row
       for (int i = 0; i < w; i++) {
         int v = cnt[i] ? sum[i] * 255 / (cnt[i] * 3) : 255, k = (v + (BAYER[dy & 3][i & 3] - 8) * 5 + 42) / 85;
-        cv.set(x + i, y + dy, (Ink)(k < 0 ? 0 : k > 3 ? 3 : k)); sum[i] = cnt[i] = 0;
+        cv.set(x + i, y + dy, (Ink)((k < 0 ? 0 : k > 3 ? 3 : k) ^ flip)); sum[i] = cnt[i] = 0;
       }
       dy++;
     }
