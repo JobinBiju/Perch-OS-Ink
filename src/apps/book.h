@@ -120,16 +120,22 @@ inline int chapterNum(const Chapter &c, std::string &title) {
   if (i && i < len && p[i] == ' ') { while (i < len && p[i] == ' ') i++; title.assign(p + i, len - i); return n; }
   title.assign(p, len); return 0;
 }
-// a heading wrapped greedily into at most two lines of `maxw` px
+// a heading wrapped greedily into at most three lines of `maxw` px; what is left over after that ends in an ellipsis
 inline std::vector<std::string> wrapTitle(const std::string &t, const Font &f, int maxw, const Canvas &cv) {
   std::vector<std::string> out; std::string line; size_t i = 0;
   while (i < t.size()) {
     size_t sp = t.find(' ', i); std::string word = t.substr(i, sp == std::string::npos ? std::string::npos : sp - i);
     std::string trial = line.empty() ? word : line + " " + word;
-    if (!line.empty() && cv.textWidth(f, trial.c_str()) > maxw && out.empty()) { out.push_back(line); line = word; } else line = trial;
+    if (!line.empty() && cv.textWidth(f, trial.c_str()) > maxw && out.size() < 2) { out.push_back(line); line = word; } else line = trial;
     if (sp == std::string::npos) break; i = sp + 1;
   }
   if (!line.empty()) out.push_back(line);
+  for (auto &l : out) {   // the last line of a very long heading, or one word wider than the column
+    if (cv.textWidth(f, l.c_str()) <= maxw) continue;
+    while (!l.empty() && cv.textWidth(f, (l + "\xE2\x80\xA6").c_str()) > maxw) { do l.pop_back(); while (!l.empty() && ((unsigned char)l.back() & 0xC0) == 0x80); }
+    while (!l.empty() && l.back() == ' ') l.pop_back();
+    l += "\xE2\x80\xA6";
+  }
   return out;
 }
 
