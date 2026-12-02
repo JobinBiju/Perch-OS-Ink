@@ -33,8 +33,8 @@ struct Sleep : Screen {
     } else {   // the cover full height on the left, the book beside it
       Rect c{24, 24, 288, 432};
       cover(c, b.title, F84X, "");
-      int x = 344, w = W() - x - 24, y = 72; std::string lines[3]; int n = wrap(F30B, b.title, w, 3, lines);
-      for (int i = 0; i < n; i++, y += 40) text(F30B, x, y, lines[i]);
+      int x = 344, w = W() - x - 24, y = 72; std::string lines[3]; int n = wrap(F28B, b.title, w, 3, lines);
+      for (int i = 0; i < n; i++, y += 36) text(F28B, x, y, lines[i]);
       y += 16; bar(x, y, w, b.pct); y += 40; text(F24, x, y, pc);
       caption(x, H() - 88, "ASLEEP"); text(F22, x, H() - 48, fit(F22, wake, w));
     }

@@ -293,10 +293,10 @@ inline bool service() {
 // network, as the LCD Perch's portal is. The key is never sent back or logged.
 WebServer web(80); bool serving = false, named = false; uint32_t servedAt = 0;
 static const char SETUP_PAGE[] = R"HTML(<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perch setup</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;background:#f4f2ee;color:#1d1b18;margin:0;padding:32px 16px}form{max-width:420px;margin:auto;background:#fff;border:1px solid #d9d5cc;border-radius:20px;padding:28px;display:flex;flex-direction:column;gap:16px}
+<style>*{box-sizing:border-box}::placeholder{color:#6b665e}body{font:16px/1.5 system-ui,sans-serif;background:#f4f2ee;color:#1d1b18;margin:0;padding:32px 16px}form{max-width:480px;margin:auto;background:#fff;border:1px solid #d9d5cc;border-radius:20px;padding:28px;display:flex;flex-direction:column;gap:16px}
 h1{font-size:24px;margin:0}p{margin:0;color:#6b665e}label{display:flex;flex-direction:column;gap:6px;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:#6b665e}
 input{font:inherit;height:44px;border:1px solid #c9c6bf;border-radius:12px;padding:0 14px;color:#1d1b18;text-transform:none;letter-spacing:0}button{font:inherit;font-weight:600;height:48px;border:0;border-radius:12px;background:#1d1b18;color:#fff}
-#msg{min-height:24px;font-weight:600}#msg a{color:inherit}nav{max-width:420px;margin:0 auto 16px;display:flex;gap:8px}nav a{font-weight:600;font-size:14px;text-decoration:none;color:#6b665e;padding:8px 14px;border-radius:999px}nav a.on{background:#1d1b18;color:#fff}</style>
+#msg{min-height:24px;font-weight:600}#msg a{color:inherit}nav{max-width:480px;margin:0 auto 16px;display:flex;gap:8px}nav a{font-weight:600;font-size:14px;text-decoration:none;color:#6b665e;padding:8px 14px;border-radius:999px}nav a.on{background:#1d1b18;color:#fff}</style>
 <nav><a class="on" href="/">Sync set-up</a><a href="/photos">Photos</a></nav>
 <form id="f"><h1>Set up this Perch</h1><p>Enter the code shown on the device under Settings, then Portal, and your sync details. Every Perch you own uses the same address and home key.</p>
 <label>Code on the device<input name="code" inputmode="numeric" autocomplete="off" maxlength="7" required></label>
@@ -308,10 +308,10 @@ input{font:inherit;height:44px;border:1px solid #c9c6bf;border-radius:12px;paddi
 // and sent here one at a time, straight over the local network; nothing goes through the sync service. They are taken
 // only while the device is showing Photos or the Portal screen, so somebody holding it has asked for them.
 static const char PHOTOS_PAGE[] = R"HTML(<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perch photos</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;background:#f4f2ee;color:#1d1b18;margin:0;padding:32px 16px}main{max-width:520px;margin:auto;background:#fff;border:1px solid #d9d5cc;border-radius:20px;padding:28px;display:flex;flex-direction:column;gap:16px}
+<style>*{box-sizing:border-box}#msg:empty,#list:empty{display:none}body{font:16px/1.5 system-ui,sans-serif;background:#f4f2ee;color:#1d1b18;margin:0;padding:32px 16px}main{max-width:580px;margin:auto;background:#fff;border:1px solid #d9d5cc;border-radius:20px;padding:28px;display:flex;flex-direction:column;gap:16px}
 h1{font-size:24px;margin:0}p{margin:0;color:#6b665e}#drop{border:2px dashed #c9c6bf;border-radius:16px;padding:40px 16px;text-align:center;color:#6b665e;cursor:pointer}#drop.over{border-color:#1d1b18;color:#1d1b18;background:#f4f2ee}
 #drop b{display:block;color:#1d1b18;font-size:18px}ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}li{display:flex;justify-content:space-between;gap:16px;font-size:14px}li span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-li .ok{color:#1d1b18;font-weight:600}li .bad{color:#b42318;font-weight:600}#msg{min-height:24px;font-weight:600}nav{max-width:520px;margin:0 auto 16px;display:flex;gap:8px}nav a{font-weight:600;font-size:14px;text-decoration:none;color:#6b665e;padding:8px 14px;border-radius:999px}nav a.on{background:#1d1b18;color:#fff}</style>
+li .ok{color:#1d1b18;font-weight:600}li .bad{color:#b42318;font-weight:600}#msg{min-height:24px;font-weight:600}nav{max-width:580px;margin:0 auto 16px;display:flex;gap:8px}nav a{font-weight:600;font-size:14px;text-decoration:none;color:#6b665e;padding:8px 14px;border-radius:999px}nav a.on{background:#1d1b18;color:#fff}</style>
 <nav><a href="/">Sync set-up</a><a class="on" href="/photos">Photos</a></nav>
 <main><h1>Photos for this Perch</h1><p>Open Photos on the device, then drop pictures here. They are made screen-sized in this browser and sent straight to the device over your Wi-Fi.</p>
 <div id="drop" tabindex="0" role="button"><b>Drop photos here</b>or choose them</div><input id="pick" type="file" accept="image/*" multiple hidden><div id="msg"></div><ul id="list"></ul></main>
