@@ -64,47 +64,64 @@ inline void takeScan() {
   if (!up() && wanted && best >= 0) join(kSsid(best), kPass(best));
 }
 
-// one HTTPS request with the home key; the certificate is not checked, as on the LCD Perch
-inline int http(const char *method, const std::string &url, const std::string &key, const std::string &body, std::string &out) {
-  if (!up()) return -1;
-  WiFiClientSecure c; c.setInsecure(); HTTPClient h; h.setTimeout(8000); h.setConnectTimeout(8000);
-  if (!h.begin(c, url.c_str())) return -1;
-  h.addHeader("Authorization", ("Bearer " + key).c_str()); if (!body.empty()) h.addHeader("Content-Type", "application/json");
-  uint32_t t0 = millis(); int code = h.sendRequest(method, (uint8_t *)body.data(), body.size()); if (code > 0) out = h.getString().c_str();
-  h.end(); Serial.printf("net: %s %s -> %d in %lu ms\n", method, url.substr(url.find("/v1/")).c_str(), code, (unsigned long)(millis() - t0)); return code;
-}
-// GET into a file, a block at a time
-inline int fetch(const std::string &url, const std::string &key, const std::string &path) {
-  if (!up()) return -1;
-  WiFiClientSecure c; c.setInsecure(); HTTPClient h; h.setTimeout(15000); h.setConnectTimeout(8000);
-  if (!h.begin(c, url.c_str())) return -1;
-  h.addHeader("Authorization", ("Bearer " + key).c_str());
-  uint32_t t0 = millis(); int code = h.GET(); size_t got = 0;
-  if (code == 200) {
-    FILE *f = fopen(path.c_str(), "wb"); if (!f) { h.end(); return -2; }
-    WiFiClient *s = h.getStreamPtr(); int left = h.getSize(); const size_t BUF = 16384; uint8_t *buf = (uint8_t *)ps_malloc(BUF); uint32_t idle = millis();
-    if (!buf) { fclose(f); h.end(); return -4; }
-    ::WiFi.setSleep(false);   // the radio's power saving costs most of the speed; off for the length of the download
-    while (h.connected() && (left > 0 || left == -1) && millis() - idle < 15000) {
-      size_t n = s->available(); if (!n) { delay(1); continue; }
-      n = s->read(buf, n > BUF ? BUF : n); if ((int)n <= 0) continue;
-      if (fwrite(buf, 1, n, f) != n) { code = -3; break; }
-      got += n; if (left > 0) left -= n; idle = millis();
+// ---- requests. A request takes one to ten seconds, and the screen must not wait for it: a worker task makes the
+// transfer while the caller keeps calling `pump` (the board's touch-and-redraw step) until the answer is in. One
+// request at a time; asking for another from inside the pump is refused (-9), since the first is still in flight.
+// A download goes to memory first, so the worker never touches the file system or the card: the caller writes the
+// file when the bytes are all there. The certificate is not checked, as on the LCD Perch.
+struct Job { const char *method = "GET"; std::string url, key, body, out; bool toMemory = false; uint8_t *data = nullptr; size_t len = 0; int code = -1; volatile bool done = true; };
+Job job; TaskHandle_t worker = nullptr; void (*pump)() = nullptr; void (*filesReady)() = nullptr;
+static constexpr size_t MAX_DOWNLOAD = 6u << 20;
+inline void transfer() {   // on the worker
+  WiFiClientSecure c; c.setInsecure(); HTTPClient h; h.setTimeout(job.toMemory ? 15000 : 8000); h.setConnectTimeout(8000);
+  if (!h.begin(c, job.url.c_str())) { job.code = -1; return; }
+  if (!job.key.empty()) h.addHeader("Authorization", ("Bearer " + job.key).c_str());
+  if (!job.body.empty()) h.addHeader("Content-Type", "application/json");
+  int code = h.sendRequest(job.method, (uint8_t *)job.body.data(), job.body.size());
+  if (code > 0 && !job.toMemory) job.out = h.getString().c_str();
+  else if (code == 200) {
+    int size = h.getSize(); WiFiClient *st = h.getStreamPtr(); uint32_t idle = millis();
+    if (size <= 0 || (size_t)size > MAX_DOWNLOAD || !(job.data = (uint8_t *)ps_malloc(size))) code = -4;
+    else {
+      ::WiFi.setSleep(false);   // the radio's power saving costs most of the speed; off for the length of the download
+      while (h.connected() && job.len < (size_t)size && millis() - idle < 15000) {
+        size_t n = st->available(); if (!n) { delay(1); continue; }
+        int r = st->read(job.data + job.len, n > (size_t)size - job.len ? (size_t)size - job.len : n); if (r > 0) { job.len += r; idle = millis(); }
+      }
+      ::WiFi.setSleep(true); if (job.len != (size_t)size) code = -3;
     }
-    fclose(f); free(buf); ::WiFi.setSleep(true);
   }
-  h.end(); Serial.printf("net: fetch %s -> %d, %u bytes in %lu ms\n", url.substr(url.find("/v1/")).c_str(), code, (unsigned)got, (unsigned long)(millis() - t0)); return code;
+  h.end(); job.code = code;
+}
+inline void workerTask(void *) { for (;;) { ulTaskNotifyTake(pdTRUE, portMAX_DELAY); transfer(); job.done = true; } }
+inline int run(const char *what) {   // hand the job over and keep the screen alive until it is done
+  if (!up()) return -1;
+  if (!worker) xTaskCreatePinnedToCore(workerTask, "net", 12288, nullptr, 1, &worker, 0);
+  uint32_t t0 = millis(); job.code = -1; job.out.clear(); job.data = nullptr; job.len = 0; job.done = false; xTaskNotifyGive(worker);
+  while (!job.done) { if (pump) pump(); delay(5); }
+  Serial.printf("net: %s %s -> %d in %lu ms\n", what, job.url.substr(8, job.url.find('?') == std::string::npos ? 60 : job.url.find('?') - 8).c_str(), job.code, (unsigned long)(millis() - t0));
+  return job.code;
+}
+inline int http(const char *method, const std::string &url, const std::string &key, const std::string &body, std::string &out) {
+  if (!job.done) return -9;
+  job.method = method; job.url = url; job.key = key; job.body = body; job.toMemory = false;
+  int code = run(method); if (code > 0) out = job.out; return code;
+}
+// GET into a file: downloaded to memory by the worker, then written here in one go
+inline int fetch(const std::string &url, const std::string &key, const std::string &path) {
+  if (!job.done) return -9;
+  job.method = "GET"; job.url = url; job.key = key; job.body.clear(); job.toMemory = true;
+  int code = run("fetch");
+  if (code == 200) {
+    if (filesReady) filesReady();   // the screen may have been redrawn meanwhile, which takes the card off the bus
+    FILE *f = fopen(path.c_str(), "wb"); if (!f || fwrite(job.data, 1, job.len, f) != job.len) code = -2; if (f) fclose(f);
+  }
+  free(job.data); job.data = nullptr; return code;
 }
 
 // ---- weather: Open-Meteo, the forecast source the LCD Perch uses. A known place carries its coordinates; any other
 // city is looked up once. Asked for when Wi-Fi comes up, when the city changes, and every half hour.
-inline int get(const std::string &url, std::string &out) {
-  if (!up()) return -1;
-  WiFiClientSecure c; c.setInsecure(); HTTPClient h; h.setTimeout(8000); h.setConnectTimeout(8000);
-  if (!h.begin(c, url.c_str())) return -1;
-  uint32_t t0 = millis(); int code = h.GET(); if (code > 0) out = h.getString().c_str();
-  h.end(); Serial.printf("net: GET %s -> %d in %lu ms\n", url.substr(8, url.find('/', 8) - 8).c_str(), code, (unsigned long)(millis() - t0)); return code;
-}
+inline int get(const std::string &url, std::string &out) { return http("GET", url, "", "", out); }
 inline const char *condition(int c) {   // WMO weather codes
   return c == 0 ? "Clear" : c == 1 ? "Mostly clear" : c == 2 ? "Partly cloudy" : c == 3 ? "Overcast" : c == 45 || c == 48 ? "Fog" : c >= 51 && c <= 57 ? "Drizzle"
        : c >= 61 && c <= 67 ? "Rain" : c >= 71 && c <= 77 ? "Snow" : c >= 80 && c <= 82 ? "Showers" : c == 85 || c == 86 ? "Snow showers" : c >= 95 ? "Thunderstorm" : "Cloudy";

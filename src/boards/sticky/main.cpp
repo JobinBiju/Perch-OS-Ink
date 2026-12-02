@@ -398,6 +398,7 @@ static void command() {
     else if (w == "card") cardTest("on request");
     else if (w == "key") { std::string k = arg(i); ui::dispatch({ui::Ev::Key, 0, 0, (uint8_t)(k == "up" ? hal::ACT_PREV : k == "down" ? hal::ACT_NEXT : hal::ACT_SELECT)}); lastActive = millis(); }   // a button press, for testing
     else if (w == "portal") ui::push(&info::portalScreen);   // open Settings > Portal, for testing the setup page
+    else if (w == "time") { uint32_t e = 0; bool ok = rtc.now(e); readStatus(); Serial.printf("time: clock chip %lu (%s), system %lu, shown %02d:%02d\n", (unsigned long)e, ok ? "running" : "NOT SET", (unsigned long)time(nullptr), st.hour, st.min); }
     else if (w == "sleep") goToSleep();
     else if (w == "bat") Serial.printf("bat: gauge %d %%, %d mV, %d mA, usb %d, charge pin %d (0 = charging), shown %d %%\n", gauge(0x2C), gauge(0x08), gauge(0x0C), power.external(), digitalRead(CHG_STATE), power.percent());
     else if (w == "state") {
@@ -419,6 +420,7 @@ static void command() {
   }
 }
 
+static uint32_t lastUser = 0; static bool slow = false; static void uiStep();
 bool testSPIRAM(void) { return true; }   // the core's start-up test of all 8 MB of PSRAM is skipped: it costs most of a second on every wake
 
 void setup() {
@@ -455,23 +457,29 @@ void setup() {
   net::setup(&rtc);   // the radio after the first screen: it takes a few tenths of a second to start, and nothing on the screen waits for it
   if (woke) { uint32_t t0 = millis(); while (keys.held() && millis() - t0 < 3000) delay(10); Serial.println("woke from sleep"); }   // the press that woke it is not also a command
   Serial.printf("up %lu ms after reset (setup began at %lu, first screen sent at %lu)\n", (unsigned long)millis(), (unsigned long)began, (unsigned long)drawAt);
-  lastActive = millis();
+  lastActive = lastUser = millis(); net::pump = uiStep; net::filesReady = files;
   Serial.println("ready. serial lines: r (turn), f (full refresh), t (touch log), sleep, stay, wifi <name> <password>, sync <address> <key>, sync off, tz <minutes east>, shelf");
 }
 
-void loop() {
-  ui::Event e; int px, py; uint32_t now = millis();
-  bool busy = now - lastActive < 6000 || shelf::want;
-  if (sticky.card && busy) cardVol.mount(); else if (cardVol.up && !busy) cardVol.unmount();   // on for whatever this pass does with files; off again once the device is left alone
-  static uint32_t lastUser = millis(); Sample got[48]; int n; Sample cur;   // starting up (waking) counts as use: requests wait for the first pause after it
+// Touches, buttons and the redraw they cause. The loop runs it every pass, and the network service runs it while a
+// request is in flight (net::pump), so a page turns during a ten-second request as it does at any other time.
+static void uiStep() {
+  ui::Event e; uint32_t now = millis(); Sample got[48]; int n; Sample cur;
   xSemaphoreTake(touchLock, portMAX_DELAY); n = nWaiting; memcpy(got, waiting, n * sizeof(Sample)); nWaiting = 0; cur = finger; xSemaphoreGive(touchLock);
-  static bool slow = false;
   if (n || cur.down || keys.held() || Serial.available()) { lastUser = lastActive = now; if (slow) { slow = false; setCpuFrequencyMhz(240); } files(); }   // full speed, and the card, as soon as something happens
-  if (shelf::want || net::portal()) lastActive = now;   // a download keeps the device awake, and so does the setup page while it is being used; neither is the user
   for (int i = 0; i < n; i++) if (input.touch(cv, got[i].down, got[i].x, got[i].y, got[i].t, e)) { files(); ui::dispatch(e); ui::flush(); }   // what was touched since the last pass, one event (and its redraw) at a time
   if (input.touch(cv, cur.down, cur.x, cur.y, now, e)) { files(); ui::dispatch(e); }   // and the finger as it is now, for a hold
   static uint8_t lastKeys = 0; uint8_t k = keys.held(); if (k != lastKeys) { lastKeys = k; Serial.printf("keys: %s%s%s\n", k & hal::ACT_PREV ? "Up " : "", k & hal::ACT_NEXT ? "Down " : "", k & hal::ACT_SELECT ? "OK" : k ? "" : "released"); }
   if (input.keys(k, now, e)) { files(); ui::dispatch(e); }
+  if (ui::invalid) files();   // a screen about to be drawn may read covers or pictures
+  ui::flush();
+}
+
+void loop() {
+  uint32_t now = millis();
+  bool busy = now - lastActive < 6000 || shelf::want;
+  if (sticky.card && busy) cardVol.mount(); else if (cardVol.up && !busy) cardVol.unmount();   // on for whatever this pass does with files; off again once the device is left alone
+  uiStep();
   static uint32_t statusAt = 0;
   if (now - statusAt >= 5000) {   // the minute, the battery and the room
     statusAt = now; readStatus();
@@ -489,7 +497,8 @@ void loop() {
   if (sticky.card && !cardVol.counted && now - lastActive > 60000 && st.external) {
     uint32_t e = 0; rtc.now(e); cardVol.count(); store::set("cardused", std::to_string((unsigned long)(cardVol.used >> 10))); store::set("cardat", std::to_string((unsigned long)e)); store::save(); ui::invalidate();
   }
-  if (net::service(millis() - lastUser > 4000 && !nWaiting && !finger.down)) { files(); ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }   // requests wait for a pause in use
+  if (shelf::want || net::portal()) lastActive = now;   // a download keeps the device awake, and so does the setup page while it is being used; neither is the user
+  if (net::service(millis() - lastUser > 1500 && !finger.down)) { files(); ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }   // requests wait for a pause in use
   if (Serial.available()) files();
   command();
   if (ui::invalid) files();   // a screen about to be drawn may read covers or pictures
