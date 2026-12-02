@@ -296,13 +296,14 @@ static const char SETUP_PAGE[] = R"HTML(<!doctype html><html lang="en"><meta cha
 <style>body{font:16px/1.5 system-ui,sans-serif;background:#f4f2ee;color:#1d1b18;margin:0;padding:32px 16px}form{max-width:420px;margin:auto;background:#fff;border:1px solid #d9d5cc;border-radius:20px;padding:28px;display:flex;flex-direction:column;gap:16px}
 h1{font-size:24px;margin:0}p{margin:0;color:#6b665e}label{display:flex;flex-direction:column;gap:6px;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:#6b665e}
 input{font:inherit;height:44px;border:1px solid #c9c6bf;border-radius:12px;padding:0 14px;color:#1d1b18;text-transform:none;letter-spacing:0}button{font:inherit;font-weight:600;height:48px;border:0;border-radius:12px;background:#1d1b18;color:#fff}
-#msg{min-height:24px;font-weight:600}</style>
+#msg{min-height:24px;font-weight:600}#msg a{color:inherit}nav{max-width:420px;margin:0 auto 16px;display:flex;gap:8px}nav a{font-weight:600;font-size:14px;text-decoration:none;color:#6b665e;padding:8px 14px;border-radius:999px}nav a.on{background:#1d1b18;color:#fff}</style>
+<nav><a class="on" href="/">Sync set-up</a><a href="/photos">Photos</a></nav>
 <form id="f"><h1>Set up this Perch</h1><p>Enter the code shown on the device under Settings, then Portal, and your sync details. Every Perch you own uses the same address and home key.</p>
 <label>Code on the device<input name="code" inputmode="numeric" autocomplete="off" maxlength="7" required></label>
 <label>Service address<input name="url" type="url" placeholder="https://perch-sync.example.workers.dev" required></label>
 <label>Home key<input name="key" type="password" autocomplete="off" spellcheck="false" minlength="24" maxlength="128" required></label>
 <button>Save to this Perch</button><div id="msg"></div></form>
-<script>f.onsubmit=async e=>{e.preventDefault();msg.textContent="Saving...";try{const r=await fetch("/setup",{method:"POST",body:new URLSearchParams(new FormData(f))});msg.textContent=await r.text();if(r.ok)f.key.value=""}catch(x){msg.textContent="Could not reach the device. Is its Portal screen still open?"}}</script></html>)HTML";
+<script>f.onsubmit=async e=>{e.preventDefault();msg.textContent="Saving...";try{const r=await fetch("/setup",{method:"POST",body:new URLSearchParams(new FormData(f))});msg.textContent=await r.text();if(r.ok){f.key.value="";msg.append(" Nothing else is needed here. To add pictures, go to ",Object.assign(document.createElement("a"),{href:"/photos",textContent:"Photos"}),".")}}catch(x){msg.textContent="Could not reach the device. Is its Portal screen still open?"}}</script></html>)HTML";
 // The photos page: pictures dropped on it are made small in the browser (long side 800, a plain JPEG, turned upright)
 // and sent here one at a time, straight over the local network; nothing goes through the sync service. They are taken
 // only while the device is showing Photos or the Portal screen, so somebody holding it has asked for them.
@@ -310,7 +311,8 @@ static const char PHOTOS_PAGE[] = R"HTML(<!doctype html><html lang="en"><meta ch
 <style>body{font:16px/1.5 system-ui,sans-serif;background:#f4f2ee;color:#1d1b18;margin:0;padding:32px 16px}main{max-width:520px;margin:auto;background:#fff;border:1px solid #d9d5cc;border-radius:20px;padding:28px;display:flex;flex-direction:column;gap:16px}
 h1{font-size:24px;margin:0}p{margin:0;color:#6b665e}#drop{border:2px dashed #c9c6bf;border-radius:16px;padding:40px 16px;text-align:center;color:#6b665e;cursor:pointer}#drop.over{border-color:#1d1b18;color:#1d1b18;background:#f4f2ee}
 #drop b{display:block;color:#1d1b18;font-size:18px}ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}li{display:flex;justify-content:space-between;gap:16px;font-size:14px}li span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-li .ok{color:#1d1b18;font-weight:600}li .bad{color:#b42318;font-weight:600}#msg{min-height:24px;font-weight:600}</style>
+li .ok{color:#1d1b18;font-weight:600}li .bad{color:#b42318;font-weight:600}#msg{min-height:24px;font-weight:600}nav{max-width:520px;margin:0 auto 16px;display:flex;gap:8px}nav a{font-weight:600;font-size:14px;text-decoration:none;color:#6b665e;padding:8px 14px;border-radius:999px}nav a.on{background:#1d1b18;color:#fff}</style>
+<nav><a href="/">Sync set-up</a><a class="on" href="/photos">Photos</a></nav>
 <main><h1>Photos for this Perch</h1><p>Open Photos on the device, then drop pictures here. They are made screen-sized in this browser and sent straight to the device over your Wi-Fi.</p>
 <div id="drop" tabindex="0" role="button"><b>Drop photos here</b>or choose them</div><input id="pick" type="file" accept="image/*" multiple hidden><div id="msg"></div><ul id="list"></ul></main>
 <script>
@@ -374,7 +376,7 @@ inline void portalStart() {
     pairing::forget(token);   // the code was only a check that the person holds the device: no browser stays paired
     if (!cloud::configure(url, key)) { web.send(400, "text/plain", "The device did not accept those values."); return; }
     Serial.println("setup: sync address and key saved from the setup page"); shelf::check(); ui::invalidate();
-    web.send(200, "text/plain", "Saved. This Perch will now sync and collect books from your shelf.");
+    web.send(200, "text/plain", "Saved. This Perch syncs your place and notes and collects books from your shelf.");
   });
   web.on("/photos", HTTP_GET, [] { servedAt = millis(); web.sendHeader("Cache-Control", "no-store"); web.send_P(200, "text/html", PHOTOS_PAGE); });
   web.on("/photo", HTTP_POST, photoDone, photoChunk);
