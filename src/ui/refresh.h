@@ -23,6 +23,7 @@ struct Refresher {
   }
   void attach(uint8_t *a, uint8_t *b) { shown = a; out = b; }
   bool have = false, lastGrey = false, forceFull = false;
+  bool clearFirst = false;   // set by a screen for its next grey frame: the glass is cleared in full before it, so nothing of the last picture shows through
   int partials = 0;
 
   int budget() const { int b = hal::board().partialBudget; return cfg.fullEvery < b ? cfg.fullEvery : b; }
@@ -37,6 +38,8 @@ struct Refresher {
     else if (!have || forceFull || lastGrey || partials >= budget()) mode = hal::Refresh::Full;
     else mode = area.w * area.h * 4 <= Canvas::PW * Canvas::PH ? hal::Refresh::Fast : hal::Refresh::Text;
     if (mode == hal::Refresh::Fast || mode == hal::Refresh::Text) partials++; else { partials = 0; area = all; }
+    if (grey && clearFirst) { memset(shown, 0xFF ^ inv, N); hal::board().panel->refresh(shown, all, hal::Refresh::Full); }   // paper, in full, then the picture
+    clearFirst = false;
     hal::board().panel->refresh(out, area, mode);
     memcpy(shown, out, N); have = true; lastGrey = grey; forceFull = false;
   }

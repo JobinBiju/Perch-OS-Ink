@@ -12,14 +12,14 @@ namespace gallery {
 using namespace ui;
 
 struct Viewer : Screen {
-  int at = 0; bool controls = false;
+  int at = 0; bool controls = false, fresh = true;
   std::vector<uint8_t> px; int pw = 0, ph = 0, held = -1;   // the picture last read, so a tap does not read it again
-  void open(int i) { at = i; controls = false; push(this); }
+  void open(int i) { at = i; controls = false; fresh = true; push(this); }
   int n() const { return (int)photos::names.size(); }
   bool ready() { return photos::known(at) == photos::READY; }
   bool grey() const override { return at < (int)photos::state.size() && photos::state[at] == photos::READY; }
   bool busy() override { return n() && photos::known(at) == photos::UNKNOWN; }
-  void work() override { photos::prepare(at); invalidate(); }
+  void work() override { photos::prepare(at); fresh = true; invalidate(); }
   void message(const char *icn, const char *head, const std::string &sub) {
     int cy = H() / 2 + 18; icon(IC56, W() / 2, cy - 62, icn); text(F28S, W() / 2, cy, head, CENTER); text(F22, W() / 2, cy + 40, fit(F22, sub, W() - 48), CENTER);
   }
@@ -34,6 +34,8 @@ struct Viewer : Screen {
     else {   // the whole picture, centred, with paper either side
       int w = W(), h = (int)((long long)ph * W() / pw); if (h > H()) { h = H(); w = (int)((long long)pw * H() / ph); }
       greyImage({(W() - w) / 2, (H() - h) / 2, w, h}, px, pw, ph, 4, 0, false);
+      if (fresh) refresher.clearFirst = true;   // each picture on a cleared screen; its strip coming and going does not need that
+      fresh = false;
     }
     if (controls) {
       fill(0, 0, W(), SB_H, WHITE); statusBar(); rule(0, SB_H, W());
@@ -41,7 +43,7 @@ struct Viewer : Screen {
       int cw = text(F24S, 24, y + 32, b); text(F22, W() - 24, y + 32, fit(F22, photos::names[at], W() - 48 - cw - 24), RIGHT);
     }
   }
-  void go(int d) { int i = at + d; if (i < 0 || i >= n()) return; at = i; invalidate(); }
+  void go(int d) { int i = at + d; if (i < 0 || i >= n()) return; at = i; fresh = true; invalidate(); }
   bool onEvent(const Event &e) override {
     if (e.type == Ev::Swipe && (e.arg == DIR_LEFT || e.arg == DIR_RIGHT)) { go(e.arg == DIR_LEFT ? 1 : -1); return true; }
     if (e.type == Ev::Swipe) return true;   // up and down do nothing here
