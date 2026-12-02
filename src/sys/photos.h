@@ -33,18 +33,24 @@ inline bool isPhoto(const std::string &n) {
   return e == "jpg" || e == "jpeg";
 }
 // the first volume with photos in it, card first; names in order, which for camera files is the order taken
-inline void scan() {
-  names.clear(); state.clear(); dir.clear(); changed = false;
+inline void find(std::string &where, std::vector<std::string> &found) {
+  found.clear(); where.clear();
   for (hal::Storage *v : {hal::board().card, hal::board().storage}) {
     if (!v || !v->mount()) continue;
     std::string d = std::string(v->root()) + "/photos";
     if (DIR *dp = opendir(d.c_str())) {
-      while (dirent *e = readdir(dp)) if (isPhoto(e->d_name)) names.push_back(e->d_name);
+      while (dirent *e = readdir(dp)) if (isPhoto(e->d_name)) found.push_back(e->d_name);
       closedir(dp);
     }
-    if (!names.empty()) { dir = d; break; }
+    if (!found.empty()) { where = d; break; }
   }
-  std::sort(names.begin(), names.end()); state.assign(names.size(), UNKNOWN);
+  std::sort(found.begin(), found.end());
+}
+inline void scan() { changed = false; find(dir, names); state.assign(names.size(), UNKNOWN); }
+// a photo and everything kept for it, by name; true when the picture itself is gone
+inline bool eraseFile(const std::string &where, const std::string &name) {
+  for (const char *e : {".pv", ".pt", ".vp", ".vl"}) remove((where + "/.cache/" + name + e).c_str());
+  return !remove((where + "/" + name).c_str());
 }
 inline std::string source(int i) { return dir + "/" + names[i]; }
 inline std::string cached(int i, const char *ext) { return dir + "/.cache/" + names[i] + ext; }
@@ -140,6 +146,11 @@ inline bool prepare(int i) {
 }
 inline bool view(int i, std::vector<uint8_t> &px, int &w, int &h) { return known(i) == READY && load(cached(i, ".pv"), px, w, h) == 1; }
 inline bool thumb(int i, std::vector<uint8_t> &px, int &w, int &h) { return known(i) == READY && load(cached(i, ".pt"), px, w, h) == 1; }
+// photo i off the device and out of the list
+inline bool erase(int i) {
+  if (i < 0 || i >= (int)names.size() || !eraseFile(dir, names[i])) return false;
+  names.erase(names.begin() + i); state.erase(state.begin() + i); return true;
+}
 // the first photo from `from` on that has not been prepared, or -1
 inline int next(int from, int to) { for (int i = std::max(0, from); i < to && i < (int)names.size(); i++) if (known(i) == UNKNOWN) return i; return -1; }
 

@@ -311,12 +311,13 @@ static const char PHOTOS_PAGE[] = R"HTML(<!doctype html><html lang="en"><meta ch
 <style>*{box-sizing:border-box}#msg:empty,#list:empty{display:none}body{font:16px/1.5 system-ui,sans-serif;background:#f4f2ee;color:#1d1b18;margin:0;padding:32px 16px}main{max-width:580px;margin:auto;background:#fff;border:1px solid #d9d5cc;border-radius:20px;padding:28px;display:flex;flex-direction:column;gap:16px}
 h1{font-size:24px;margin:0}p{margin:0;color:#6b665e}#drop{border:2px dashed #c9c6bf;border-radius:16px;padding:40px 16px;text-align:center;color:#6b665e;cursor:pointer}#drop.over{border-color:#1d1b18;color:#1d1b18;background:#f4f2ee}
 #drop b{display:block;color:#1d1b18;font-size:18px}ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}li{display:flex;justify-content:space-between;gap:16px;font-size:14px}li span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-li .ok{color:#1d1b18;font-weight:600}li .bad{color:#b42318;font-weight:600}#msg{min-height:24px;font-weight:600}nav{max-width:580px;margin:0 auto 16px;display:flex;gap:8px}nav a{font-weight:600;font-size:14px;text-decoration:none;color:#6b665e;padding:8px 14px;border-radius:999px}nav a.on{background:#1d1b18;color:#fff}</style>
+li .ok{color:#1d1b18;font-weight:600}li .bad{color:#b42318;font-weight:600}h2{font-size:16px;margin:8px 0 0}#have{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:12px}#have:empty,#have:empty+p{display:none}figure{margin:0;display:flex;flex-direction:column;gap:6px}figure img,figure i{width:100%;aspect-ratio:1;object-fit:cover;border:1px solid #c9c6bf;border-radius:8px;background:#f4f2ee;display:block}figcaption{font-size:12px;color:#6b665e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}figure button{font:inherit;font-size:13px;font-weight:600;height:32px;border:1px solid #c9c6bf;border-radius:999px;background:#fff;color:#1d1b18;cursor:pointer}figure button.sure{background:#b42318;border-color:#b42318;color:#fff}#msg{min-height:24px;font-weight:600}nav{max-width:580px;margin:0 auto 16px;display:flex;gap:8px}nav a{font-weight:600;font-size:14px;text-decoration:none;color:#6b665e;padding:8px 14px;border-radius:999px}nav a.on{background:#1d1b18;color:#fff}</style>
 <nav><a href="/">Sync set-up</a><a class="on" href="/photos">Photos</a></nav>
 <main><h1>Photos for this Perch</h1><p>Open Photos on the device, then drop pictures here. They are made screen-sized in this browser and sent straight to the device over your Wi-Fi.</p>
-<div id="drop" tabindex="0" role="button"><b>Drop photos here</b>or choose them</div><input id="pick" type="file" accept="image/*" multiple hidden><div id="msg"></div><ul id="list"></ul></main>
+<div id="drop" tabindex="0" role="button"><b>Drop photos here</b>or choose them</div><input id="pick" type="file" accept="image/*" multiple hidden><div id="msg"></div><ul id="list"></ul><h2 id="haveh" hidden>On this Perch</h2><div id="have"></div></main>
 <script>
-const drop=document.getElementById("drop"),pick=document.getElementById("pick"),list=document.getElementById("list"),msg=document.getElementById("msg");let queue=[],busy=false,sent=0;
+const drop=document.getElementById("drop"),pick=document.getElementById("pick"),list=document.getElementById("list"),msg=document.getElementById("msg");let queue=[],busy=false,sent=0;const have=document.getElementById("have"),haveh=document.getElementById("haveh");
+async function show(){let names=[];try{const r=await fetch("/photos/list");if(r.ok)names=await r.json()}catch(x){}haveh.hidden=!names.length;haveh.textContent="On this Perch ("+names.length+")";have.textContent="";for(const n of names){const f=document.createElement("figure"),im=new Image(),c=document.createElement("figcaption"),b=document.createElement("button");im.loading="lazy";im.alt="";im.src="/photos/thumb?name="+encodeURIComponent(n);im.onerror=()=>im.replaceWith(document.createElement("i"));c.textContent=n;c.title=n;b.textContent="Remove";b.onclick=async()=>{if(!b.classList.contains("sure")){b.classList.add("sure");b.textContent="Remove?";setTimeout(()=>{b.classList.remove("sure");b.textContent="Remove"},4000);return}b.disabled=true;try{const r=await fetch("/photos/remove",{method:"POST",body:new URLSearchParams({name:n})});if(!r.ok)throw new Error(await r.text());f.remove();show()}catch(x){b.disabled=false;b.classList.remove("sure");b.textContent=x.message=="Failed to fetch"?"Not reached":"Open Photos first"}};f.append(im,c,b);have.append(f)}}show();
 drop.onclick=()=>pick.click();drop.onkeydown=e=>{if(e.key=="Enter"||e.key==" ")pick.click()};pick.onchange=()=>{add(pick.files);pick.value=""};
 drop.ondragover=e=>{e.preventDefault();drop.classList.add("over")};drop.ondragleave=()=>drop.classList.remove("over");drop.ondrop=e=>{e.preventDefault();drop.classList.remove("over");add(e.dataTransfer.files)};
 function add(files){for(const f of files){const li=document.createElement("li"),a=document.createElement("span"),b=document.createElement("span");a.textContent=f.name;b.textContent="Waiting";li.append(a,b);list.append(li);queue.push({f,b})}run()}
@@ -326,7 +327,7 @@ const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g
 return new Promise((ok,no)=>c.toBlob(b=>b?ok(b):no(new Error("Could not be converted")),"image/jpeg",.88))}
 async function run(){if(busy)return;busy=true;while(queue.length){const {f,b}=queue.shift();b.textContent="Sending";try{const blob=await small(f),name=f.name.replace(/\.[^.]*$/,"").replace(/[^A-Za-z0-9._-]+/g,"-").slice(0,36)||"photo";
 const d=new FormData();d.append("photo",blob,name+".jpg");const r=await fetch("/photo",{method:"POST",body:d}),t=await r.text();if(!r.ok)throw new Error(t);b.textContent="Sent";b.className="ok";sent++}
-catch(x){b.textContent=x.message=="Failed to fetch"?"Device not reached":x.message;b.className="bad"}msg.textContent=sent+(sent==1?" photo":" photos")+" sent"}busy=false}
+catch(x){b.textContent=x.message=="Failed to fetch"?"Device not reached":x.message;b.className="bad"}msg.textContent=sent+(sent==1?" photo":" photos")+" sent"}busy=false;setTimeout(show,2500)}
 </script></html>)HTML";
 struct Upload { uint8_t *buf = nullptr; size_t len = 0; std::string name, err; } up_;
 bool (*receiving)() = nullptr;   // set by the board: true while the device is showing a screen that takes photos
@@ -359,6 +360,40 @@ inline void photoDone() {
   free(up_.buf); up_.buf = nullptr;
   if (up_.err.empty()) web.send(200, "text/plain", "saved"); else web.send(up_.err.compare(0, 4, "Open") ? 400 : 409, "text/plain", up_.err.c_str());
 }
+// what is on the device, for the photos page: the names, a thumbnail as a small grey BMP, and taking one off
+inline void photoList() {
+  servedAt = millis(); if (filesReady) filesReady();
+  std::string where, out = "["; std::vector<std::string> found; photos::find(where, found);
+  for (auto &n : found) {
+    if (out.size() > 1) out += ','; out += '"';
+    for (unsigned char c : n) { if (c == '"' || c == '\\') { out += '\\'; out += (char)c; } else if (c >= 32) out += (char)c; }
+    out += '"';
+  }
+  out += ']'; web.sendHeader("Cache-Control", "no-store"); web.send(200, "application/json", out.c_str());
+}
+inline bool photoName(std::string &name) { name = web.arg("name").c_str(); return photos::isPhoto(name) && name.find('/') == std::string::npos && name.find('\\') == std::string::npos && name.size() < 120; }
+inline void photoThumb() {
+  servedAt = millis(); std::string name; if (!photoName(name)) { web.send(400, "text/plain", "no such photo"); return; }
+  if (filesReady) filesReady();
+  std::string where; std::vector<std::string> found; photos::find(where, found); std::vector<uint8_t> px; int w = 0, h = 0;
+  if (where.empty() || photos::load(where + "/.cache/" + name + ".pt", px, w, h) != 1) { web.send(404, "text/plain", "not prepared yet"); return; }
+  int stride = (w + 3) & ~3, off = 54 + 1024, size = off + stride * h; std::vector<uint8_t> b(size, 0);
+  auto u32 = [&](int at, uint32_t v) { b[at] = v; b[at + 1] = v >> 8; b[at + 2] = v >> 16; b[at + 3] = v >> 24; };
+  b[0] = 'B'; b[1] = 'M'; u32(2, size); u32(10, off); u32(14, 40); u32(18, w); u32(22, h); b[26] = 1; b[28] = 8; u32(34, stride * h); u32(46, 256);
+  for (int i = 0; i < 256; i++) b[54 + i * 4] = b[55 + i * 4] = b[56 + i * 4] = i;
+  for (int y = 0; y < h; y++) memcpy(&b[off + (size_t)(h - 1 - y) * stride], &px[(size_t)y * w], w);   // rows run bottom to top
+  web.sendHeader("Cache-Control", "max-age=600"); web.send_P(200, "image/bmp", (const char *)b.data(), b.size());
+}
+inline void photoRemove() {
+  servedAt = millis(); std::string name;
+  if (!receiving || !receiving()) { web.send(409, "text/plain", "Open Photos on the device first."); return; }
+  if (!photoName(name)) { web.send(400, "text/plain", "no such photo"); return; }
+  if (filesReady) filesReady();
+  std::string where; std::vector<std::string> found; photos::find(where, found);
+  bool ok = !where.empty() && photos::eraseFile(where, name); if (ok) photos::changed = true;
+  Serial.printf("photos: %s %s\n", name.c_str(), ok ? "removed" : "NOT removed");
+  if (ok) web.send(200, "text/plain", "removed"); else web.send(404, "text/plain", "no such photo");
+}
 inline void portalStart() {
   if (!named) { named = MDNS.begin("perch-ink"); if (named) MDNS.addService("http", "tcp", 80); }
   static bool routed = false; if (routed) { web.begin(); serving = true; servedAt = millis(); Serial.println("setup: page up"); return; } routed = true;
@@ -380,6 +415,7 @@ inline void portalStart() {
   });
   web.on("/photos", HTTP_GET, [] { servedAt = millis(); web.sendHeader("Cache-Control", "no-store"); web.send_P(200, "text/html", PHOTOS_PAGE); });
   web.on("/photo", HTTP_POST, photoDone, photoChunk);
+  web.on("/photos/list", HTTP_GET, photoList); web.on("/photos/thumb", HTTP_GET, photoThumb); web.on("/photos/remove", HTTP_POST, photoRemove);
   web.onNotFound([] { web.send(404, "text/plain", "not found"); });
   web.begin(); serving = true; servedAt = millis(); Serial.println("setup: page up");
 }

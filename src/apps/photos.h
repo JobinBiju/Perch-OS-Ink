@@ -12,9 +12,10 @@ namespace gallery {
 using namespace ui;
 
 struct Viewer : Screen {
-  int at = 0; bool controls = false, fresh = true;
+  int at = 0; bool controls = false, fresh = true, sure = false;   // sure: Delete has been tapped once and asks to be tapped again
   std::vector<uint8_t> px; int pw = 0, ph = 0, held = -1;   // the picture last read, so a tap does not read it again
-  void open(int i) { at = i; controls = false; fresh = true; push(this); }
+  void open(int i) { at = i; controls = sure = false; fresh = true; push(this); }
+  Rect del() const { return {W() - 24 - 136, H() - 56, 136, 48}; }
   int n() const { return (int)photos::names.size(); }
   bool ready() { return photos::known(at) == photos::READY; }
   bool grey() const override { return at < (int)photos::state.size() && photos::state[at] == photos::READY; }
@@ -41,7 +42,10 @@ struct Viewer : Screen {
     if (controls) {
       fill(0, 0, W(), SB_H, WHITE); statusBar(); rule(0, SB_H, W());
       int y = H() - 64; fill(0, y, W(), 64, WHITE); rule(0, y - 1, W());
-      int cw = text(F24S, 24, y + 32, b); text(F22, W() - 24, y + 32, fit(F22, photos::names[at], W() - 48 - cw - 24), RIGHT);
+      int cw = text(F24S, 24, y + 32, b); Rect d = del();
+      text(F22, 24 + cw + 16, y + 32, fit(F22, photos::names[at], d.x - 16 - (24 + cw + 16)));
+      if (sure) { fillRound(d.x, d.y, d.w, d.h, 24); text(F22S, d.x + d.w / 2, d.y + 24, "Tap again", CENTER, WHITE); }   // the second tap deletes
+      else { outline(d.x, d.y, d.w, d.h, 24); text(F22S, d.x + d.w / 2, d.y + 24, "Delete", CENTER); }
     }
   }
   // The screen as it was drawn for this picture, two bits a pixel, kept beside it for each way up: showing a picture
@@ -58,12 +62,20 @@ struct Viewer : Screen {
     for (int y = 0, i = 0; y < h; y++) for (int x = 0; x < w; x++, i++) b[i >> 2] |= ((cv.get(x, y) ^ flip) & 3) << ((3 - (i & 3)) * 2);
     if (FILE *f = fopen(frame().c_str(), "wb")) { bool ok = fwrite(b.data(), 1, b.size(), f) == b.size(); fclose(f); if (!ok) remove(frame().c_str()); }
   }
-  void go(int d) { int i = at + d; if (i < 0 || i >= n()) return; at = i; fresh = true; invalidate(); }
+  void go(int d) { int i = at + d; if (i < 0 || i >= n()) return; at = i; fresh = true; sure = false; invalidate(); }
+  void discard() {   // off the device; the next picture takes its place, or the grid when that was the last
+    if (!photos::erase(at)) { sure = false; invalidate(); return; }
+    photos::changed = true; held = -1; sure = controls = false; fresh = true;
+    if (!n()) { onBack(); pop(); return; }
+    if (at >= n()) at = n() - 1;
+    invalidate();
+  }
   bool onEvent(const Event &e) override {
     if (e.type == Ev::Swipe && (e.arg == DIR_LEFT || e.arg == DIR_RIGHT)) { go(e.arg == DIR_LEFT ? 1 : -1); return true; }
     if (e.type == Ev::Swipe) return true;   // up and down do nothing here
     if (e.type == Ev::Key && e.arg != hal::ACT_SELECT) { go(e.arg == hal::ACT_NEXT ? 1 : -1); return true; }
-    if (e.type == Ev::Tap) { controls = !controls; invalidate(); return true; }
+    if (e.type == Ev::Tap && controls && n() && inside(del(), e.x, e.y)) { if (sure) discard(); else { sure = true; invalidate(); } return true; }
+    if (e.type == Ev::Tap) { controls = !controls; sure = false; invalidate(); return true; }
     return false;   // Select: back to the grid
   }
   void onBack() override { px.clear(); px.shrink_to_fit(); held = -1; }
