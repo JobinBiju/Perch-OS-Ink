@@ -381,7 +381,7 @@ static void goToSleep() {
 static void command() {
   static std::string line;
   while (Serial.available()) {
-    char c = Serial.read(); if (c != '\n' && c != '\r') { if (line.size() < 400) line += c; continue; }
+    char c = Serial.read(); if (c != '\n' && c != '\r') { if (line.size() < 1500) line += c; continue; }
     std::string l = line; line.clear(); if (l.empty()) continue;
     auto arg = [&](size_t &i) { while (i < l.size() && l[i] == ' ') i++; size_t s = i; while (i < l.size() && l[i] != ' ') i++; return l.substr(s, i - s); };
     size_t i = 0; std::string w = arg(i);
@@ -402,6 +402,7 @@ static void command() {
     else if (w == "time") { uint32_t e = 0; bool ok = rtc.now(e); readStatus(); Serial.printf("time: clock chip %lu (%s), system %lu, shown %02d:%02d\n", (unsigned long)e, ok ? "running" : "NOT SET", (unsigned long)time(nullptr), st.hour, st.min); }
     else if (w == "spc") { net::sp::clientId = arg(i); net::sp::save(); Serial.println("spotify: client id saved"); }   // from tools/spotify_link.py
     else if (w == "sp") { net::sp::refresh = arg(i); net::sp::save(); Serial.println(net::sp::linked() ? "spotify: linked" : "spotify: token saved, client id still missing"); ui::invalidate(); }
+    else if (w == "sp-state") Serial.printf("spotify: %s, client id %u chars, sign-in %u chars, screen %s, last answer \"%s\"\n", net::sp::linked() ? "linked" : "not linked", (unsigned)net::sp::clientId.size(), (unsigned)net::sp::refresh.size(), ui::top() == &spotify::spotifyScreen ? "showing" : "not showing", net::sp::err.c_str());   // lengths only, never the values
     else if (w == "sp-off") { net::sp::clientId.clear(); net::sp::refresh.clear(); net::sp::save(); now.valid = false; Serial.println("spotify: sign-in removed"); ui::invalidate(); }
     else if (w == "get") {   // get <http address> <file>: a large file straight into storage (a dictionary, say). The screen waits meanwhile.
       // the connection is declared first so it outlives the request that uses it
@@ -452,6 +453,7 @@ bool testSPIRAM(void) { return true; }   // the core's start-up test of all 8 MB
 
 void setup() {
   power.begin(); uint32_t began = millis();
+  Serial.setRxBufferSize(2048);   // room for a whole Spotify sign-in line while the screen is busy
   Serial.begin(115200);
   Serial.printf("\nPerch OS Ink on %s: psram %u KB, heap %u KB\n", sticky.name, (unsigned)(ESP.getPsramSize() >> 10), (unsigned)(ESP.getFreeHeap() >> 10));
   cv.attach((uint8_t *)ps_malloc(Canvas::FB)); ui::refresher.attach((uint8_t *)ps_malloc(Canvas::FB), (uint8_t *)ps_malloc(Canvas::FB));

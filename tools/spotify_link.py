@@ -46,7 +46,11 @@ print("Signed in. Waiting for the board on %s..." % ports[0])
 deadline, seen = time.time() + 20, b""
 while time.time() < deadline and b"ready" not in seen: seen += s.read(4096)   # an Ink board restarts when the port opens
 time.sleep(0.5)
-for line in ("spc " + CLIENT_ID, "sp " + token):
-    s.write((line + "\n").encode()); time.sleep(0.5)
-answer = s.read(4096).decode("utf-8", "replace")
-print("The board says:", " / ".join(l.strip() for l in answer.splitlines() if "spotify" in l) or "(nothing; check the port)")
+def say(line, want):   # send a line and wait for the board's answer to it; the token itself is never printed
+    for attempt in range(3):
+        s.write((line + "\n").encode()); got, end = b"", time.time() + 4
+        while time.time() < end and want not in got: got += s.read(4096)
+        if want in got: return True
+    return False
+ok = say("spc " + CLIENT_ID, b"client id saved") and say("sp " + token, b"spotify: linked")
+print("The board says: linked. Open Spotify on it." if ok else "The board did not confirm the sign-in. Check the port and run this again.")
