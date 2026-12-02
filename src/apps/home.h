@@ -76,7 +76,7 @@ struct Home : Paged {
     }
     cover({x, cy - ch / 2, cw, ch}, last.title, F20B, last.path);
     std::string lines[2]; int n = wrap(F24S, last.title, tw, 2, lines), y = r.y + (p ? 16 : 8);
-    if (p) { text(F16S, tx, y + 10, "CONTINUE READING"); y += 24; }
+    if (p) { text(F16S, tx, y + 10, "CONTINUE READING", LEFT, BLACK, 1); y += 24; }
     if (n < 2) y += 15;   // one line sits in the middle of the room for two
     for (int i = 0; i < n; i++, y += 30) text(F24S, tx, y + 15, lines[i]);
     int by = r.y + (p ? 120 : 84); bar(tx, by, 180, last.pct);
