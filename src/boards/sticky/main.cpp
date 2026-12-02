@@ -413,6 +413,7 @@ static void command() {
     else if (w == "wifi") { std::string ssid = arg(i); while (i < l.size() && l[i] == ' ') i++; net::connect(ssid, l.substr(i)); }   // a name without spaces; the rest is the password
     else if (w == "sync") {
       std::string url = arg(i), key = arg(i); if (url == "off") url = key = "";
+      if (url == "address") { url = key; key = cloud::key; }   // sync address <address>: a new address for the service, the home key kept as it is
       Serial.println(cloud::configure(url, key) ? (url.empty() ? "sync: off" : "sync: saved") : "sync: needs an https address and a key of 24 to 128 characters");
       shelf::check();
     }
@@ -458,7 +459,7 @@ void setup() {
   if (woke) { uint32_t t0 = millis(); while (keys.held() && millis() - t0 < 3000) delay(10); Serial.println("woke from sleep"); }   // the press that woke it is not also a command
   Serial.printf("up %lu ms after reset (setup began at %lu, first screen sent at %lu)\n", (unsigned long)millis(), (unsigned long)began, (unsigned long)drawAt);
   lastActive = lastUser = millis(); net::pump = uiStep; net::filesReady = files;
-  Serial.println("ready. serial lines: r (turn), f (full refresh), t (touch log), sleep, stay, wifi <name> <password>, sync <address> <key>, sync off, tz <minutes east>, shelf");
+  Serial.println("ready. serial lines: r (turn), f (full refresh), t (touch log), sleep, stay, wifi <name> <password>, sync <address> <key>, sync address <address>, sync off, tz <minutes east>, shelf");
 }
 
 // Touches, buttons and the redraw they cause. The loop runs it every pass, and the network service runs it while a
