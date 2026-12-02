@@ -352,7 +352,7 @@ inline void photoDone() {
     std::string dir = std::string(v->root()) + "/photos", path = dir + "/" + up_.name; mkdir(dir.c_str(), 0755);
     FILE *f = fopen((path + ".part").c_str(), "wb"); bool ok = f && fwrite(up_.buf, 1, up_.len, f) == up_.len; if (f) fclose(f);
     if (ok) { remove(path.c_str()); ok = !rename((path + ".part").c_str(), path.c_str()); } else remove((path + ".part").c_str());
-    if (ok) { remove((dir + "/.cache/" + up_.name + ".pv").c_str()); remove((dir + "/.cache/" + up_.name + ".pt").c_str()); photos::changed = true; }   // a picture of the same name is prepared afresh
+    if (ok) { for (const char *e : {".pv", ".pt", ".vp", ".vl"}) remove((dir + "/.cache/" + up_.name + e).c_str()); photos::changed = true; }   // a picture of the same name is prepared afresh
     else up_.err = "The device could not save it. Is its storage full?";
     Serial.printf("photos: %s, %u bytes, %s\n", up_.name.c_str(), (unsigned)up_.len, ok ? "saved" : "NOT saved");
   }

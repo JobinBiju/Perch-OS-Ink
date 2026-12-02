@@ -29,19 +29,34 @@ struct Viewer : Screen {
     snprintf(b, sizeof b, "%d of %d", at + 1, n());
     photos::State s = photos::known(at);
     if (s == photos::UNKNOWN) { message(IC_IMAGE, "Preparing photo", b); return; }
-    if (s == photos::READY && held != at) { held = photos::view(at, px, pw, ph) ? at : -1; }
-    if (s != photos::READY || held != at) message(IC_IMAGE, "This photo can't be shown", photos::names[at]);
-    else {   // the whole picture, centred, with paper either side
-      int w = W(), h = (int)((long long)ph * W() / pw); if (h > H()) { h = H(); w = (int)((long long)pw * H() / ph); }
-      greyImage({(W() - w) / 2, (H() - h) / 2, w, h}, px, pw, ph, 4, 0, false);
-      if (fresh) refresher.clearFirst = true;   // each picture on a cleared screen; its strip coming and going does not need that
-      fresh = false;
+    if (s == photos::READY && !blit()) {   // the first time this way up: fitted and dithered, which takes a second or two, then kept
+      if (held != at) held = photos::view(at, px, pw, ph) ? at : -1;
+      if (held == at) {   // the whole picture, centred, with paper either side
+        int w = W(), h = (int)((long long)ph * W() / pw); if (h > H()) { h = H(); w = (int)((long long)pw * H() / ph); }
+        greyImage({(W() - w) / 2, (H() - h) / 2, w, h}, px, pw, ph, 4, 0, false); keep();
+      } else s = photos::BAD;
     }
+    if (s != photos::READY) message(IC_IMAGE, "This photo can't be shown", photos::names[at]);
+    else { if (fresh) refresher.clearFirst = true; fresh = false; }   // each picture on a cleared screen; its strip coming and going does not need that
     if (controls) {
       fill(0, 0, W(), SB_H, WHITE); statusBar(); rule(0, SB_H, W());
       int y = H() - 64; fill(0, y, W(), 64, WHITE); rule(0, y - 1, W());
       int cw = text(F24S, 24, y + 32, b); text(F22, W() - 24, y + 32, fit(F22, photos::names[at], W() - 48 - cw - 24), RIGHT);
     }
+  }
+  // The screen as it was drawn for this picture, two bits a pixel, kept beside it for each way up: showing a picture
+  // again is then one small read instead of fitting and dithering it. Dark mode's turning-over is not kept in it.
+  std::string frame() const { return photos::cached(at, portrait() ? ".vp" : ".vl"); }
+  bool blit() {
+    FILE *f = fopen(frame().c_str(), "rb"); if (!f) return false;
+    int w = W(), h = H(), flip = cfg.dark ? 3 : 0; std::vector<uint8_t> b((size_t)w * h / 4); bool ok = fread(b.data(), 1, b.size(), f) == b.size(); fclose(f);
+    if (ok) for (int y = 0, i = 0; y < h; y++) for (int x = 0; x < w; x++, i++) cv.set(x, y, (Ink)(((b[i >> 2] >> ((3 - (i & 3)) * 2)) & 3) ^ flip));
+    return ok;
+  }
+  void keep() {
+    int w = W(), h = H(), flip = cfg.dark ? 3 : 0; std::vector<uint8_t> b((size_t)w * h / 4, 0);
+    for (int y = 0, i = 0; y < h; y++) for (int x = 0; x < w; x++, i++) b[i >> 2] |= ((cv.get(x, y) ^ flip) & 3) << ((3 - (i & 3)) * 2);
+    if (FILE *f = fopen(frame().c_str(), "wb")) { bool ok = fwrite(b.data(), 1, b.size(), f) == b.size(); fclose(f); if (!ok) remove(frame().c_str()); }
   }
   void go(int d) { int i = at + d; if (i < 0 || i >= n()) return; at = i; fresh = true; invalidate(); }
   bool onEvent(const Event &e) override {
