@@ -34,10 +34,10 @@ struct Spotify : Paged {
     fillRound(art.x + art.w / 2 - 44, art.y + art.h / 2 - 44, 88, 88, 44, WHITE); icon(IC56, art.x + art.w / 2, art.y + art.h / 2, IC_MUSIC);
     int x0 = p ? 40 : 432, w = p ? 400 : 344, tx = p ? 240 : 432; Align al = p ? CENTER : LEFT; int tw = p ? 432 : 344;
     if (!now.valid) {
-      text(F30B, tx, p ? 451 : 111, now.linked ? "Nothing playing" : "Not linked yet", al);
+      text(F28B, tx, p ? 451 : 111, now.linked ? "Nothing playing" : "Not linked yet", al);
       text(F24, tx, p ? 487 : 147, fit(F24, now.linked ? "Start music on a phone or computer" : "Sign in from a computer over USB", tw), al); drawPaging(); return;
     }
-    text(F30B, tx, p ? 451 : 111, fit(F30B, now.title, tw), al); text(F24, tx, p ? 487 : 147, fit(F24, now.artist, tw), al);
+    text(F28B, tx, p ? 451 : 111, fit(F28B, now.title, tw), al); text(F24, tx, p ? 487 : 147, fit(F24, now.artist, tw), al);
     std::string dev = "Playing on " + now.device; int dw = 22 + 8 + width(F22, dev), dx = p ? 240 - dw / 2 : 432, dy = p ? 522 : 182;
     icon(IC22, dx + 11, dy, IC_SMARTPHONE); text(F22, dx + 30, dy, dev);
     int by = p ? 560 : 224; bar(x0, by, w, now.durSec ? now.posSec * 100 / now.durSec : 0);
@@ -47,8 +47,8 @@ struct Spotify : Paged {
     r = slot(NEXT); outline(r.x, r.y, r.w, r.h, r.w / 2); icon(p ? IC32 : IC28, r.x + r.w / 2, r.y + r.h / 2, IC_SKIP_FORWARD);
     r = slot(VOL_DOWN); outline(r.x, r.y, 48, 48, 24); icon(IC24, r.x + 24, r.y + 24, IC_MINUS);
     r = slot(VOL_UP); outline(r.x, r.y, 48, 48, 24); icon(IC24, r.x + 24, r.y + 24, IC_PLUS);
-    int bx = x0 + 60, bw = w - 120, vy = r.y + 24, lit = (now.volume + 5) / 10;   // ten level blocks, no slider to drag
-    for (int i = 0; i < 10; i++) { int a = bx + (bw + 6) * i / 10, z = bx + (bw + 6) * (i + 1) / 10 - 6; if (i < lit) fillRound(a, vy - 10, z - a, 20, 4); else outline(a, vy - 10, z - a, 20, 4); }
+    int sw = p ? 20 : 16, bx = p ? 104 : 488, vy = r.y + 24, lit = (now.volume + 5) / 10;   // ten level blocks 8 apart, no slider to drag
+    for (int i = 0; i < 10; i++) { int a = bx + i * (sw + 8); if (i < lit) fillRound(a, vy - 10, sw, 20, 4); else outline(a, vy - 10, sw, 20, 4); }
     drawPaging();
   }
   bool onEvent(const Event &e) override {

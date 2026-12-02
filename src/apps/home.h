@@ -93,12 +93,12 @@ struct Home : Paged {
       int x = p ? (W() - tw - aw) / 2 : 20, base = cy + (f.ascent - f.descent + 1) / 2;
       cv.text(f, x, base, t.c_str(), BLACK, LEFT, -3); if (*ap) cv.text(F32S, x + tw + 12, base, ap);
     }
-    if (p) text(F30M, W() / 2, 210, d, CENTER); else text(F28M, 24, 194, d);
+    if (p) text(F28M, W() / 2, 210, d, CENTER); else text(F28M, 24, 194, d);
     weatherCard(slot(0)); continueCard(slot(1));
     for (int i = 0; i < NAPPS; i++) {
       Rect r = slot(2 + i); card(r);
-      if (p) { icon(IC40, r.x + 24 + 20, r.y + r.h / 2, APPS[i].icon); text(F26S, r.x + 24 + 40 + 14, r.y + r.h / 2, APPS[i].name); }   // a 40 px glyph box and one label edge, 24 in from the border
-      else { icon(IC56, r.x + r.w / 2, r.y + 68, APPS[i].icon); text(F26S, r.x + r.w / 2, r.y + 131, APPS[i].name, CENTER); }
+      if (p) { icon(IC40, r.x + 24 + 20, r.y + r.h / 2, APPS[i].icon); text(F24S, r.x + 24 + 40 + 14, r.y + r.h / 2, APPS[i].name); }   // a 40 px glyph box and one label edge, 24 in from the border
+      else { icon(IC56, r.x + r.w / 2, r.y + 70, APPS[i].icon); text(F24S, r.x + r.w / 2, r.y + 137, APPS[i].name, CENTER); }
     }
     drawPaging();
   }

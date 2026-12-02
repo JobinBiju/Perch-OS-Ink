@@ -16,8 +16,8 @@ struct Control : Paged {
   int perPage() override { return N; }
   Rect slot(int k) override {
     bool p = portrait();
-    if (k < PORTAL) return p ? Rect{24 + (k % 3) * 148, 60 + (k / 3) * 108, 136, 96} : Rect{24 + k * 127, 60, 115, 96};
-    int i = k - PORTAL; return p ? Rect{24 + i * 148, 280, 136, 64} : Rect{24 + i * 254, 172, 242, 56};
+    if (k < PORTAL) return p ? Rect{24 + (k % 3) * 148, 60 + (k / 3) * 108, 136, 96} : Rect{24 + k * 128, 60, 112, 96};
+    int i = k - PORTAL; return p ? Rect{24 + i * 148, 280, 136, 64} : Rect{24 + i * 256, 172, 240, 56};
   }
   Rect focusRect(int k) override { Rect r = slot(k); return {r.x - 5, r.y - 5, r.w + 10, r.h + 10}; }
   void enter() override { focus = -1; }

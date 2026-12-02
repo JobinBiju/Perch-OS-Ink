@@ -29,7 +29,7 @@ struct Battery : Screen {
     outline(px, top + 30, pw, 44, 22); if (st.external) icon(IC22, px + 23, top + 52, IC_ZAP);
     text(F22S, px + pw - 16, top + 52, state, RIGHT);
     int by = p ? 260 : 264, lit = (st.batPct + 5) / 10;   // ten level blocks
-    for (int i = 0; i < 10; i++) { int x0 = 24 + (w + 6) * i / 10, x1 = 24 + (w + 6) * (i + 1) / 10 - 6; if (i < lit) fillRound(x0, by, x1 - x0, 36, 6); else outline(x0, by, x1 - x0, 36, 6); }
+    for (int i = 0, sw = (w - 72) / 10; i < 10; i++) { int x0 = 24 + i * (sw + 8); if (i < lit) fillRound(x0, by, sw, 36, 4); else outline(x0, by, sw, 36, 4); }
     int rx = p ? 24 : 408, ry = p ? 320 : 128, rw = p ? 432 : 368, rh = p ? 72 : 76;
     snprintf(b, sizeof b, "%d.%02d V", st.batMv / 1000, st.batMv % 1000 / 10); kv(rx, ry, rw, rh, "Voltage", b, false);
     snprintf(b, sizeof b, "%+d mV in 5 min", st.trendMv); kv(rx, ry + rh, rw, rh, "Trend", b, false);

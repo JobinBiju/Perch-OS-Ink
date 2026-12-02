@@ -53,7 +53,7 @@ struct Define : Screen {
   // one meaning's height at column width w, and drawing it: number in an ink circle, meaning, example, synonyms
   int chipsFit(const Sense &s, int w, int &n) const { int x = 0; n = 0; for (auto &c : s.syn) { int cw = width(F20S, c) + 32; if (n == 3 || x + cw > w) break; x += cw + 8; n++; } return n; }
   int senseH(const Sense &s, int w) const {
-    std::string ls[3]; int tw = w - 52, h = 20 + 32 * wrap(F26S, s.def, tw, 3, ls);
+    std::string ls[3]; int tw = w - 52, h = 20 + 30 * wrap(F24S, s.def, tw, 3, ls);
     if (!s.ex.empty()) h += 10 + 30 * wrap(RD22I, s.ex, tw, 2, ls);
     int n; if (chipsFit(s, tw, n)) h += 10 + 36;
     return h + 20;
@@ -61,7 +61,7 @@ struct Define : Screen {
   void drawSense(const Sense &s, int x, int y, int w) {
     char nb[8]; snprintf(nb, sizeof nb, "%d", s.num); cv.fillCircle(x + 18, y + 38, 18, BLACK); text(F20B, x + 18, y + 38, nb, CENTER, WHITE);
     int tx = x + 52, tw = w - 52; std::string ls[3]; y += 20;
-    for (int i = 0, n = wrap(F26S, s.def, tw, 3, ls); i < n; i++, y += 32) text(F26S, tx, y + 16, ls[i]);
+    for (int i = 0, n = wrap(F24S, s.def, tw, 3, ls); i < n; i++, y += 30) text(F24S, tx, y + 15, ls[i]);
     if (!s.ex.empty()) { y += 10; for (int i = 0, n = wrap(RD22I, s.ex, tw, 2, ls); i < n; i++, y += 30) text(RD22I, tx, y + 15, ls[i]); }
     int n; if (chipsFit(s, tw, n)) { y += 10; int cx = tx; for (int i = 0; i < n; i++) { int cw = width(F20S, s.syn[i]) + 32; outline(cx, y, cw, 36, 18); text(F20S, cx + cw / 2, y + 18, s.syn[i], CENTER); cx += cw + 8; } }
   }
@@ -262,8 +262,8 @@ struct Chapters : Paged {
       int c = page * per + k; Rect r = slot(k); int cy = r.y + CROW / 2; bool cur = c == bk.ch;
       std::string title; int num = book::chapterNum(bk.chapters[c], title); char nb[8]; snprintf(nb, sizeof nb, "%d", num);
       if (cur) { fill(r.x, r.y, r.w, r.h); icon(IC24, r.x + r.w - 24 - 12, cy, IC_BOOKMARK, WHITE); }
-      if (num) text(cur ? F26B : F26S, r.x + 24, cy, nb, LEFT, cur ? WHITE : BLACK);
-      text(cur ? F26B : F26, r.x + 72, cy, fit(cur ? F26B : F26, title, r.w - 72 - 24 - (cur ? 36 : 0)), LEFT, cur ? WHITE : BLACK);
+      if (num) text(cur ? F24B : F24S, r.x + 24, cy, nb, LEFT, cur ? WHITE : BLACK);
+      text(cur ? F24B : F24, r.x + 72, cy, fit(cur ? F24B : F24, title, r.w - 72 - 24 - (cur ? 36 : 0)), LEFT, cur ? WHITE : BLACK);
       bool lastInCol = k % perCol() == perCol() - 1 || c == n - 1, nextCur = c + 1 == bk.ch && !lastInCol;
       if (!cur && !lastInCol && !nextCur) rule(r.x + 24, r.y + CROW - 1, r.w - 48);
     }
@@ -352,11 +352,11 @@ struct GoTo : Screen {
     Geo g;
     if (portrait()) {
       g = {{40, 400, 400, 16}, {}, {24, 696, 432, 80}, W() / 2, 210, 290, CENTER};
-      int w = (432 - 36) / 4; for (int i = 0; i < 4; i++) g.step[i] = {24 + i * (w + 12), 520, w, 72};
+      for (int i = 0; i < 4; i++) g.step[i] = {24 + i * 112, 520, 96, 72};
     } else {   // the number and the track on the left, the steppers in a 2 x 2 grid and Go on the right
       g = {{32, 372, 344, 16}, {}, {416, 372, 360, 80}, 24, 190, 268, LEFT};
       static const int order[4] = {0, 3, 1, 2};   // -10 +10 / -1 +1
-      for (int i = 0; i < 4; i++) g.step[order[i]] = {416 + (i % 2) * 186, 136 + (i / 2) * 84, 174, 72};
+      for (int i = 0; i < 4; i++) g.step[order[i]] = {416 + (i % 2) * 188, 136 + (i / 2) * 84, 172, 72};
     }
     return g;
   }
@@ -369,7 +369,7 @@ struct GoTo : Screen {
     text(F112X, g.numX, g.numY, b, g.al);
     int ch = jump >= 0 ? jump : book::chapterAtPercent(pct); std::string title; int num = book::chapterNum(bk.chapters[ch], title);
     std::string line = num ? "Ch " + std::to_string(num) + (title.empty() ? "" : " \xc2\xb7 " + title) : title;
-    text(F26S, g.numX, g.chY, fit(F26S, line, portrait() ? W() - 48 : 360), g.al);
+    text(F24S, g.numX, g.chY, fit(F24S, line, portrait() ? W() - 48 : 360), g.al);
     Rect t = g.track; outline(t.x, t.y, t.w, t.h, 8);
     int fx = t.w * pct / 100; if (fx > 4) fill(t.x + 2, t.y + 2, fx - 2, t.h - 4);
     for (int c = 1; c < (int)bk.chapters.size(); c++) fill(t.x + t.w * startPct(c) / 100 - 1, t.y - 6, 3, 28);
@@ -430,7 +430,7 @@ struct Menu : Screen {
   // the typeface, named at the right of the TEXT SIZE caption; a tap there opens the list
   Rect fontRect(const Geo &g) const { return {g.size.x + g.size.w / 2, g.cap1 - 28, g.size.w / 2, g.size.y - g.cap1 + 24}; }
   Geo geo() const {
-    if (portrait()) return {{24, 140, 112, 168}, {24, 376, 432, 64}, {24, 492, 432, 64}, {24, 584, 210, 80}, {246, 584, 210, 80}, {24, 696, 432, 80}, {152, 224, 312, 96}, 356, 472};
+    if (portrait()) return {{24, 140, 112, 168}, {24, 376, 432, 64}, {24, 492, 432, 64}, {24, 584, 208, 80}, {248, 584, 208, 80}, {24, 696, 432, 80}, {152, 224, 312, 96}, 356, 472};
     return {{24, 136, 104, 156}, {392, 160, 384, 56}, {392, 260, 384, 56}, {392, 332, 184, 60}, {592, 332, 184, 60}, {392, 404, 384, 60}, {16, 392, 352, 72}, 140, 240};
   }
   void draw() override {
@@ -439,8 +439,8 @@ struct Menu : Screen {
     cv.clear(); statusBar(); navHeader("Reading");
     cover(g.cover, bk.title, F28B, bk.path); snprintf(b, sizeof b, "%d%%", bk.percent());
     if (p) {   // title, author and progress beside the cover, centred on it
-      int x = 160, w = W() - x - 24, n = wrap(F30B, bk.title, w, 3, lines), h = n * 38 + 6 + 30 + 12 + 28, y = g.cover.y + g.cover.h / 2 - h / 2;
-      for (int i = 0; i < n; i++, y += 38) text(F30B, x, y + 19, lines[i]);
+      int x = 160, w = W() - x - 24, n = wrap(F28B, bk.title, w, 3, lines), h = n * 36 + 6 + 30 + 12 + 28, y = g.cover.y + g.cover.h / 2 - h / 2;
+      for (int i = 0; i < n; i++, y += 36) text(F28B, x, y + 18, lines[i]);
       y += 6; text(F24, x, y + 15, fit(F24, bk.author, w)); y += 30 + 12;
       int pw = text(F22S, x + w - 22, y + 14, b, RIGHT); icon(IC24, x + w - 8, y + 14, IC_CHEVRON_RIGHT); bar(x, y + 14, w - pw - 12 - 22, bk.percent());   // tap: Go to
     } else {   // under the cover, in the left column
@@ -501,8 +501,8 @@ struct Library : Paged {
       int cw = p ? 80 : 72, ch = p ? 120 : 108, x = r.x + (p ? 24 : 18), tx = x + cw + 20, tw = r.x + r.w - (p ? 24 : 18) - tx;
       if (!p) card(r); else if (k < per - 1 && page * per + k < n - 1) rule(0, r.y + r.h - 1, W());
       cover({x, cy - ch / 2, cw, ch}, b.title, F24B, b.path);
-      std::string lines[2]; int nl = wrap(F26S, b.title, tw, 2, lines), h = nl * 32 + 4 + 28 + 4 + 28, y = cy - h / 2;
-      for (int i = 0; i < nl; i++, y += 32) text(F26S, tx, y + 16, lines[i]);
+      std::string lines[2]; int nl = wrap(F24S, b.title, tw, 2, lines), h = nl * 30 + 4 + 28 + 4 + 28, y = cy - h / 2;
+      for (int i = 0; i < nl; i++, y += 30) text(F24S, tx, y + 15, lines[i]);
       y += 4; text(F22, tx, y + 14, fit(F22, b.author, tw)); y += 28 + 4;
       if (b.stamp) { char pc[8]; snprintf(pc, sizeof pc, "%d%%", b.pct); bar(tx, y + 14, 120, b.pct, 6); text(F20M, tx + 132, y + 14, pc); }
       else { int pw = width(F20S, "New") + 20; outline(tx, y, pw, 28, 14); text(F20S, tx + pw / 2, y + 14, "New", CENTER); }

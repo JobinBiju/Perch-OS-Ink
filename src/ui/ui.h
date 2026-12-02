@@ -34,7 +34,7 @@ inline int text(const Font &f, int x, int cy, const std::string &s, Align a = LE
 inline int width(const Font &f, const std::string &s, int track = 0) { return cv.textWidth(f, s.c_str(), track); }
 inline void icon(const Font &f, int cx, int cy, const char *s, Ink c = BLACK) { cv.icon(f, cx, cy, s, c); }
 // small capitals label, 20/600 with wide tracking: the smallest text in the system
-inline int caption(int x, int cy, const char *s, Align a = LEFT, Ink c = BLACK) { return text(F20S, x, cy, s, a, c, 2); }
+inline int caption(int x, int cy, const char *s, Align a = LEFT, Ink c = BLACK) { return text(F20S, x, cy, s, a, c, 1); }
 
 // a string cut to fit `maxw`, ending in an ellipsis when cut
 inline std::string fit(const Font &f, const std::string &s, int maxw) {

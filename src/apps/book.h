@@ -519,7 +519,7 @@ inline void drawPage(Canvas &cv, const Range &sel = Range()) {
   const Chapter &c = bk.chapters[bk.ch]; int y = bk.textY;
   if (bk.page == 0) {   // chapter heading at the top of the first column
     std::string title; int num = chapterNum(c, title);
-    if (num) { char b[24]; snprintf(b, sizeof b, "CHAPTER %d", num); cv.textMid(F20S, bk.textX, y + 14, b, BLACK, LEFT, 2); y += 36; }
+    if (num) { char b[24]; snprintf(b, sizeof b, "CHAPTER %d", num); cv.textMid(F20S, bk.textX, y + 14, b, BLACK, LEFT, 1); y += 36; }
     for (auto &l : wrapTitle(title, titleFace(), bk.textW, cv)) { cv.textMid(titleFace(), bk.textX, y + 24, l.c_str()); y += 48; }
   }
   eachLine([&](const Line &L, int x, int ly) {
