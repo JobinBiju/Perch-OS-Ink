@@ -108,7 +108,8 @@ inline bool service(bool one = false) {
     did = true; if (one) return true;
   }
   if (pullWant) {
-    pullWant = false; std::string out; int code = http("GET", url + "/v1/pos/" + pullFile, key, "", out);
+    pullWant = false; std::string out, asked = pullFile; int code = http("GET", url + "/v1/pos/" + asked, key, "", out);
+    if (pullWant || asked != pullFile) return true;   // another book was opened meanwhile: this answer is not for it
     long ch = -1, rel = 0, len = 0, pct = 0, t = 0;
     gotOk = code == 200 && num(out, "t", t) && t > 0 && num(out, "ch", ch);
     if (gotOk) { num(out, "rel", rel); num(out, "len", len); num(out, "pct", pct); got = {(int)ch, (int)rel, (int)len, (int)pct, (uint32_t)t, str(out, "dev")}; }
@@ -116,8 +117,12 @@ inline bool service(bool one = false) {
     did = true; if (one) return true;
   }
   if (notesWant) {
-    notesWant = false; std::string out; int code = http("POST", url + "/v1/notes/" + notesFile, key, notesBody, out);
-    if (code == 200) { notesGot = out; notesDone = true; err.clear(); } else err = "notes " + std::to_string(code);
+    // The board may run the screen while the request is out, and a bookmark made then asks for another request. The
+    // answer to this one would not have that bookmark: taken, it would drop it here while the newer request still
+    // sends it, and marking the page again would give it a second id. So an answer is taken only if nothing newer waits.
+    notesWant = false; std::string out, f = notesFile, body = notesBody; uint32_t g = notesSentGen; int code = http("POST", url + "/v1/notes/" + f, key, body, out);
+    if (notesWant || g != notesSentGen || f != notesFile) {}   // superseded: the next pass sends the newer set
+    else if (code == 200) { notesGot = out; notesDone = true; err.clear(); } else err = "notes " + std::to_string(code);
     did = true;
   }
   return did;

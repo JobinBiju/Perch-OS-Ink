@@ -190,4 +190,11 @@ cp $SB/welcome.txt "$T/shc/shelf/"; printf '\n' >> "$T/shc/shelf/welcome.txt"
 printf '{"items":[{"f":"welcome.txt","size":%s,"t":103}]}' "$(sz "$T/shc/shelf/welcome.txt")" > "$T/shc/shelf/index.json"
 $SH tap:200,400 shelf >/dev/null; cmp -s "$T/sh/books/welcome.txt" $SB/welcome.txt || { echo "reader test: the open book is not replaced under the reader"; exit 1; }
 $SH open:books >/dev/null; cmp -s "$T/sh/books/welcome.txt" "$T/shc/shelf/welcome.txt" || { echo "reader test: a replaced book arrives once it is closed"; exit 1; }
+# one bookmark a place: the same page under two ids becomes one (the lower id), and the other is removed on the service
+mkdir -p "$T/dm/books" "$T/dmc"; cp sim-data/flash/books/welcome.txt "$T/dm/books/"
+printf '{"items":[{"id":900,"k":"m","ch":0,"rel":0,"len":100,"pct":0,"t":1700000100},{"id":500,"k":"m","ch":0,"rel":0,"len":100,"pct":0,"t":1700000000},{"id":700,"k":"m","ch":1,"rel":0,"len":100,"pct":40,"t":1700000200}]}' > "$T/dmc/welcome.txt.notes.json"
+$SIM -root "$T/dm" -keep -cloud "$T/dmc" $OPEN tick swipe:back >/dev/null; $SIM -root "$T/dm" -keep -cloud "$T/dmc" $OPEN tick >/dev/null
+DM="$(cat "$T/dmc/welcome.txt.notes.json")"
+echo "$DM" | grep -q '"id":900,"del":1' || { echo "reader test: the second id of a doubled bookmark is removed on the service: $DM"; exit 1; }
+echo "$DM" | grep -q '"id":500,"k":"m"' && echo "$DM" | grep -q '"id":700,"k":"m"' || { echo "reader test: the first id and other bookmarks stay: $DM"; exit 1; }
 echo "reader tests passed"

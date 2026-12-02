@@ -262,7 +262,8 @@ inline void loadPics() {
   }
   fclose(f);
 }
-inline void loadMarks(); inline void loadNotes(); inline void loadTombs(); inline void notesSync();
+inline void loadMarks(); inline void loadNotes(); inline void loadTombs(); inline void notesSync(); inline bool oneMarkAPlace(); inline void saveMarks(); inline void saveTombs();
+bool marksGivenIds = false;   // loadMarks() had to give a mark its id
 inline bool open(const Canvas &cv, const std::string &path) {
   FILE *f = fopen(path.c_str(), "rb"); if (!f) return false;
   fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
@@ -287,7 +288,9 @@ inline bool open(const Canvas &cv, const std::string &path) {
     const Chapter &c = bk.chapters[pl.ch]; long long len = c.end - c.text;
     openChapter(cv, pl.ch, c.text + (pl.len > 0 ? std::min(len, pl.rel * len / pl.len) : 0));
   } else openChapter(cv, 0);
-  loadMarks(); loadNotes(); loadTombs(); savePlace(); notesSync(); return true;
+  loadMarks(); loadNotes(); loadTombs();
+  if (oneMarkAPlace() || marksGivenIds) { saveMarks(); saveTombs(); store::save(); }   // an id, once given, is kept: a mark must never go out under two
+  savePlace(); notesSync(); return true;
 }
 // ---- cloud sync (sys/sync.h) ----
 inline uint32_t epoch() { uint32_t e = 0; hal::Clock *c = hal::board().clock; return c && c->now(e) ? e : 0; }
@@ -332,11 +335,12 @@ std::vector<Mark> marks;   // the open book's
 constexpr int MAX_MARKS = 32;
 inline std::string marksKey() { return "m" + keyFor(bk.path).substr(1); }
 inline void loadMarks() {
-  marks.clear(); std::string v = store::get(marksKey()); const char *q = v.c_str();
+  marks.clear(); marksGivenIds = false; std::string v = store::get(marksKey()); const char *q = v.c_str();
   while (*q && (int)marks.size() < MAX_MARKS) {
     Mark m; unsigned long id = 0, t = 0;
     if (sscanf(q, "%d %d %d %d %lu %lu", &m.ch, &m.rel, &m.len, &m.pct, &id, &t) >= 4 && m.ch >= 0 && m.ch < (int)bk.chapters.size()) {
-      m.id = id ? id : newId(); m.t = t; marks.push_back(m);   // older saves have no id: give one
+      if (!id) { id = newId(); marksGivenIds = true; }   // older saves have no id: give one, and open() saves it
+      m.id = id; m.t = t; marks.push_back(m);
     }
     const char *c = strchr(q, ','); if (!c) break; q = c + 1;
   }
@@ -627,6 +631,18 @@ inline uint32_t newId() {
   }
 }
 inline void forget(uint32_t id) { tombs.push_back({id, epoch()}); if ((int)tombs.size() > MAX_TOMBS) tombs.erase(tombs.begin()); }
+// One bookmark a place. Two at the same spot (one page that went out under two ids) become one: the lower id stays,
+// so every device keeps the same one, and the other is removed as any mark is, with a tombstone that takes the
+// service's copy too. True if any went.
+inline bool oneMarkAPlace() {
+  bool any = false;
+  for (size_t i = 0; i < marks.size(); i++) for (size_t j = i + 1; j < marks.size();) {
+    if (marks[i].ch != marks[j].ch || markAt(marks[i]) != markAt(marks[j])) { j++; continue; }
+    if (marks[j].id < marks[i].id) std::swap(marks[i], marks[j]);
+    forget(marks[j].id); marks.erase(marks.begin() + j); any = true;
+  }
+  return any;
+}
 // at most max bytes of s, cut before a character, not inside one
 inline std::string cutUtf8(std::string s, size_t max) {
   if (s.size() <= max) return s;
@@ -671,7 +687,10 @@ inline bool notesSynced() {
   std::sort(n2.begin(), n2.end(), [](const Note &a, const Note &b) { return a.ch != b.ch ? a.ch < b.ch : rangeOf(a).a < rangeOf(b).a; });
   if ((int)m2.size() > MAX_MARKS) m2.resize(MAX_MARKS); if ((int)n2.size() > MAX_NOTES) n2.resize(MAX_NOTES);
   if ((int)t2.size() > MAX_TOMBS) t2.erase(t2.begin(), t2.end() - MAX_TOMBS);
-  marks = m2; notes = n2; tombs = t2; saveMarks(); saveNotes(); saveTombs(); store::save(); showNotes(); return true;
+  marks = m2; notes = n2; tombs = t2; bool twice = oneMarkAPlace();
+  saveMarks(); saveNotes(); saveTombs(); store::save(); showNotes();
+  if (twice) { cloud::notesGen++; notesSync(); }   // the removal goes back to the service
+  return true;
 }
 
 }  // namespace book
