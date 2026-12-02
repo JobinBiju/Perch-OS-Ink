@@ -507,7 +507,7 @@ struct Library : Paged {
       if (b.stamp) { char pc[8]; snprintf(pc, sizeof pc, "%d%%", b.pct); bar(tx, y + 14, 120, b.pct, 6); text(F20M, tx + 132, y + 14, pc); }
       else { int pw = width(F20S, "New") + 20; outline(tx, y, pw, 28, 14); text(F20S, tx + pw / 2, y + 14, "New", CENTER); }
     }
-    if (p) { rule(0, 712, W()); text(F20M, W() / 2, 776, "Add books from a browser at perch.local", CENTER); }
+    if (p) rule(0, 712, W());
     drawPaging();
   }
   void activate(int i) override { if (book::open(cv, book::lib[i].path)) push(&pageScreen); }   // straight to the page, as on the LCD Perch
