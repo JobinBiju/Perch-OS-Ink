@@ -114,7 +114,7 @@ struct Define : Screen {
     if (page >= pages()) page = pages() - 1;
     if (structured()) {
       const Pg &p = pgs[page]; char cnt[24]; snprintf(cnt, sizeof cnt, posCount[p.pos] == 1 ? "\xc2\xb7 1 meaning" : "\xc2\xb7 %d meanings", posCount[p.pos]);
-      int cw = caption(24, 140, posNames[p.pos].c_str()); text(F20M, 24 + cw + 12, 140, cnt);
+      int cw = caption(24, 140, posNames[p.pos].c_str()); text(F20, 24 + cw + 12, 140, cnt);
       for (int c = 0, i = p.first; c < cols(); c++) {
         int y = senseTop();
         for (int k = 0; k < p.n[c]; k++, i++) {
@@ -123,7 +123,7 @@ struct Define : Screen {
         }
       }
       if (cols() == 2 && p.n[1]) fill(400, senseTop() + 16, 1, senseBottom() - senseTop() - 40);
-      text(F20M, 24, H() - 28, fit(F20M, dict::d.name, W() / 2 - 24 - 70));
+      text(F20, 24, H() - 28, fit(F20, dict::d.name, W() / 2 - 24 - 70));
       if (pages() > 1) dots(pages(), page);
       return;
     }
@@ -302,7 +302,7 @@ struct Notes : Paged {
     static const char *const F[] = {"All", "Highlights", "Bookmarks"};
     clamp(); cv.clear(); statusBar(); navHeader("Notes");
     bool p = portrait(); int per = perPage(), n = count();
-    segmented(filterRect(), F, 3, filter, p ? F22 : F20M, p ? F22S : F20S);
+    segmented(filterRect(), F, 3, filter, p ? F22 : F20, p ? F22S : F20S);
     if (!n) {
       static const char *const E[] = {"No notes yet", "No highlights yet", "No bookmarks yet"};
       int cy = (filterRect().y + filterRect().h + H()) / 2;
@@ -504,7 +504,7 @@ struct Library : Paged {
       std::string lines[2]; int nl = wrap(F24S, b.title, tw, 2, lines), h = nl * 30 + 4 + 28 + 4 + 28, y = cy - h / 2;
       for (int i = 0; i < nl; i++, y += 30) text(F24S, tx, y + 15, lines[i]);
       y += 4; text(F22, tx, y + 14, fit(F22, b.author, tw)); y += 28 + 4;
-      if (b.stamp) { char pc[8]; snprintf(pc, sizeof pc, "%d%%", b.pct); bar(tx, y + 14, 120, b.pct, 6); text(F20M, tx + 132, y + 14, pc); }
+      if (b.stamp) { char pc[8]; snprintf(pc, sizeof pc, "%d%%", b.pct); bar(tx, y + 14, 120, b.pct, 6); text(F20, tx + 132, y + 14, pc); }
       else { int pw = width(F20S, "New") + 20; outline(tx, y, pw, 28, 14); text(F20S, tx + pw / 2, y + 14, "New", CENTER); }
     }
     if (p) rule(0, 712, W());

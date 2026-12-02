@@ -49,21 +49,21 @@ struct Home : Paged {
     bool p = portrait(); char b[48]; card(r);
     int x0 = r.x + 22, x1 = r.x + r.w - 22, top = r.y + (p ? 16 : 12), rowH = p ? 60 : 52, cy = top + rowH / 2, bot = r.y + r.h - (p ? 16 : 12) - 14;
     if (!wx.valid) {   // two lines where one would run past the card
-      std::string l[2]; int n = wrap(F22M, "Weather appears once Wi-Fi is set up", r.w - 44, 2, l);
-      for (int i = 0; i < n; i++) text(F22M, r.x + r.w / 2, r.y + r.h / 2 + (2 * i - n + 1) * 14, l[i], CENTER);
+      std::string l[2]; int n = wrap(F22, "Weather appears once Wi-Fi is set up", r.w - 44, 2, l);
+      for (int i = 0; i < n; i++) text(F22, r.x + r.w / 2, r.y + r.h / 2 + (2 * i - n + 1) * 14, l[i], CENTER);
       return;
     }
     icon(p ? IC56 : IC48, x0 + (p ? 28 : 24), cy, weatherIcon(wx.code));
     snprintf(b, sizeof b, "%d°", shownTemp(wx.temp)); text(p ? F52B : F44B, x0 + (p ? 56 : 48) + 14, cy, b);
     text(F24S, x1, cy - 14, wx.cond, RIGHT);
-    snprintf(b, sizeof b, "H %d°   L %d°", shownTemp(wx.hi), shownTemp(wx.lo)); text(F22M, x1, cy + 14, b, RIGHT);
+    snprintf(b, sizeof b, "H %d°   L %d°", shownTemp(wx.hi), shownTemp(wx.lo)); text(F22, x1, cy + 14, b, RIGHT);
     rule(x0, (top + rowH + bot - 14) / 2, x1 - x0);
-    icon(IC22, x0 + 11, bot, IC_MAP_PIN); text(F22M, x0 + 30, bot, fit(F22M, cfg.city, 150));
+    icon(IC22, x0 + 11, bot, IC_MAP_PIN); text(F22, x0 + 30, bot, fit(F22, cfg.city, 150));
     if (st.envValid) {   // boards with a sensor show the room as well
-      snprintf(b, sizeof b, "%d%%", (int)(st.inHum + 0.5f)); int x = x1 - text(F22M, x1, bot, b, RIGHT) - 8;
+      snprintf(b, sizeof b, "%d%%", (int)(st.inHum + 0.5f)); int x = x1 - text(F22, x1, bot, b, RIGHT) - 8;
       icon(IC22, x - 11, bot, IC_DROPLETS); x -= 22 + 22;
       float t = cfg.fahrenheit ? st.inTemp * 9 / 5 + 32 : st.inTemp; snprintf(b, sizeof b, "%.1f°", t);
-      x -= text(F22M, x, bot, b, RIGHT) + 8; icon(IC22, x - 11, bot, IC_HOUSE);   // the room, not the forecast
+      x -= text(F22, x, bot, b, RIGHT) + 8; icon(IC22, x - 11, bot, IC_HOUSE);   // the room, not the forecast
     }
   }
   // cover, then the title over a bar that ends in "Ch 6 · 34%"; portrait has a caption above the title and a larger cover
@@ -72,7 +72,7 @@ struct Home : Paged {
     int cw = p ? 72 : 48, ch = p ? 108 : 72, x = r.x + (p ? 18 : 16), cy = r.y + r.h / 2, tx = x + cw + 16, tw = p ? 264 : 260;
     if (!last.valid) {
       icon(IC44, x + cw / 2, cy, IC_BOOK_OPEN);
-      text(F24S, tx, cy - 14, "Nothing open yet"); text(F22M, tx, cy + 16, "Pick a book from Books"); return;
+      text(F24S, tx, cy - 14, "Nothing open yet"); text(F22, tx, cy + 16, "Pick a book from Books"); return;
     }
     cover({x, cy - ch / 2, cw, ch}, last.title, F20B, last.path);
     std::string lines[2]; int n = wrap(F24S, last.title, tw, 2, lines), y = r.y + (p ? 16 : 8);
@@ -93,7 +93,7 @@ struct Home : Paged {
       int x = p ? (W() - tw - aw) / 2 : 20, base = cy + (f.ascent - f.descent + 1) / 2;
       cv.text(f, x, base, t.c_str(), BLACK, LEFT, -3); if (*ap) cv.text(F32S, x + tw + 12, base, ap);
     }
-    if (p) text(F28M, W() / 2, 210, d, CENTER); else text(F28M, 24, 194, d);
+    if (p) text(F28, W() / 2, 210, d, CENTER); else text(F28, 24, 194, d);
     weatherCard(slot(0)); continueCard(slot(1));
     for (int i = 0; i < NAPPS; i++) {
       Rect r = slot(2 + i); card(r);

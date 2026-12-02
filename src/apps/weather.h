@@ -13,7 +13,7 @@ struct Weather : Screen {
     snprintf(b[0], 24, "%d° / %d°", shownTemp(wx.hi), shownTemp(wx.lo)); snprintf(b[1], 24, "%d%%", wx.humidity); snprintf(b[2], 24, "%d km/h", wx.wind);
     for (int i = 0; i < 3; i++) {
       int x0 = r.x + r.w * i / 3, x1 = r.x + r.w * (i + 1) / 3, cx = (x0 + x1) / 2;
-      text(F24S, cx, r.y + r.h / 2 - 13, b[i], CENTER); text(F20M, cx, r.y + r.h / 2 + 17, L[i], CENTER);
+      text(F24S, cx, r.y + r.h / 2 - 13, b[i], CENTER); text(F20, cx, r.y + r.h / 2 + 17, L[i], CENTER);
       if (i < 2) fill(x1, r.y + 14, 1, r.h - 28);
     }
   }

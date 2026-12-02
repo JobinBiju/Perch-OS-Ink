@@ -21,7 +21,7 @@ W = {"": 400, "M": 500, "S": 600, "B": 700, "X": 800}
 
 # name, file, px, weight, optical size[, chars]
 SPECS = []
-for px, weights in ((20, "MSB"), (22, ["", "M", "S", "B"]), (24, ["", "M", "S", "B"]), (26, ["", "M", "S", "B"]), (28, ["", "M", "S", "B"]), (30, ["", "M", "S", "B"]), (32, "MSB")):
+for px, weights in ((20, ["", "M", "S", "B"]), (22, ["", "M", "S", "B"]), (24, ["", "M", "S", "B"]), (26, ["", "M", "S", "B"]), (28, ["", "M", "S", "B"]), (30, ["", "M", "S", "B"]), (32, "MSB")):
     for w in weights: SPECS.append((f"F{px}{w}", JAKARTA, px, W[w], 14))
 SPECS += [("F14M", JAKARTA, 14, 500, 14), ("F16S", JAKARTA, 16, 600, 14)]   # the continue-reading card's caption and its chapter and percent
 SPECS += [("F44B", JAKARTA, 44, 700, 24, ASCII + ["°"]), ("F52B", JAKARTA, 52, 700, 24, DIGITS)]

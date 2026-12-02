@@ -41,7 +41,7 @@ struct Spotify : Paged {
     std::string dev = "Playing on " + now.device; int dw = 22 + 8 + width(F22, dev), dx = p ? 240 - dw / 2 : 432, dy = p ? 522 : 182;
     icon(IC22, dx + 11, dy, IC_SMARTPHONE); text(F22, dx + 30, dy, dev);
     int by = p ? 560 : 224; bar(x0, by, w, now.durSec ? now.posSec * 100 / now.durSec : 0);
-    text(F20M, x0, by + 22, clock(now.posSec)); text(F20M, x0 + w, by + 22, clock(now.durSec), RIGHT);
+    text(F20, x0, by + 22, clock(now.posSec)); text(F20, x0 + w, by + 22, clock(now.durSec), RIGHT);
     Rect r = slot(PREV); outline(r.x, r.y, r.w, r.h, r.w / 2); icon(p ? IC32 : IC28, r.x + r.w / 2, r.y + r.h / 2, IC_SKIP_BACK);
     r = slot(TOGGLE); cv.fillCircle(r.x + r.w / 2, r.y + r.h / 2, r.w / 2, BLACK); icon(p ? IC42 : IC36, r.x + r.w / 2 + (now.playing ? 0 : 2), r.y + r.h / 2, now.playing ? IC_PAUSE : IC_PLAY, WHITE);
     r = slot(NEXT); outline(r.x, r.y, r.w, r.h, r.w / 2); icon(p ? IC32 : IC28, r.x + r.w / 2, r.y + r.h / 2, IC_SKIP_FORWARD);
