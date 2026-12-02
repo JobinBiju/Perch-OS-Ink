@@ -66,20 +66,22 @@ struct Home : Paged {
       x -= text(F22M, x, bot, b, RIGHT) + 8; icon(IC22, x - 11, bot, IC_HOUSE);   // the room, not the forecast
     }
   }
+  // cover, then the title over a bar that ends in "Ch 6 · 34%"; portrait has a caption above the title and a larger cover
   void continueCard(const Rect &r) {
     bool p = portrait(); char b[32]; card(r);
-    int cw = p ? 64 : 44, ch = p ? 96 : 66, x = r.x + 22, cy = r.y + r.h / 2, tx = x + cw + 18, right = r.x + r.w - 22, tw = right - tx;   // the text and the bar run to the same inset as the weather card
-    const Font &tf = p ? F26S : F24S; int lh = p ? 32 : 30; std::string lines[2];
+    int cw = p ? 72 : 44, ch = p ? 108 : 66, x = r.x + (p ? 18 : 22), cy = r.y + r.h / 2, tx = x + cw + (p ? 16 : 18), tw = p ? 264 : 260;
     if (!last.valid) {
       icon(IC44, x + cw / 2, cy, IC_BOOK_OPEN);
-      text(tf, tx, cy - 14, "Nothing open yet"); text(F22M, tx, cy + 16, "Pick a book from Books"); return;
+      text(F24S, tx, cy - 14, "Nothing open yet"); text(F22M, tx, cy + 16, "Pick a book from Books"); return;
     }
     cover({x, cy - ch / 2, cw, ch}, last.title, F20B, last.path);
-    int n = wrap(tf, last.title, tw, 2, lines), h = (p ? 24 + 4 : 0) + n * lh + 4 + 28, y = cy - h / 2;
-    if (p) { caption(tx, y + 12, "CONTINUE READING"); y += 28; }
-    for (int i = 0; i < n; i++, y += lh) text(tf, tx, y + lh / 2, lines[i]);
-    y += 4; snprintf(b, sizeof b, "%d%%", last.pct); int lw = text(F22S, right, y + 14, b, RIGHT);   // chapter, the bar, then the percent at its end
-    snprintf(b, sizeof b, "Ch %d", last.chapter); int cwid = text(F22M, tx, y + 14, b); bar(tx + cwid + 12, y + 14, tw - cwid - lw - 24, last.pct);
+    std::string lines[2]; int n = wrap(F24S, last.title, tw, 2, lines), y = r.y + (p ? 16 : 8);
+    if (p) { text(F16S, tx, y + 10, "CONTINUE READING"); y += 24; }
+    if (n < 2) y += 15;   // one line sits in the middle of the room for two
+    for (int i = 0; i < n; i++, y += 30) text(F24S, tx, y + 15, lines[i]);
+    int by = r.y + (p ? 120 : 84); bar(tx, by, 180, last.pct);
+    snprintf(b, sizeof b, "Ch %d \xC2\xB7 %d%%", last.chapter, last.pct); text(F14M, tx + 188, by, b);
+    icon(IC28, r.x + r.w - 32, cy, IC_CHEVRON_RIGHT);
   }
   void draw() override {
     bool p = portrait(); char d[40];
