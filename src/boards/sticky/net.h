@@ -2,6 +2,7 @@
 // The Sticky's network service: Wi-Fi from the Settings screen, the time from NTP into the clock chip, and the HTTPS
 // behind cloud sync and the cloud shelf. Everything runs from the main loop, so a request holds the screen while it
 // lasts (a second or two); a download is one file a pass. The network's name and password are kept with the settings.
+#include <esp32s3/rom/tjpgd.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -194,7 +195,7 @@ inline bool weather() {
 // is showing, the player is asked every ten seconds and after each command. A press shows at once: the screen is
 // changed first and the answer corrects it. Neither token is ever printed.
 namespace sp {
-std::string clientId, refresh, access, deviceId, err; uint32_t accessUntil = 0, polledAt = 0; int cmd = -1; bool polled = false;
+std::string clientId, refresh, access, deviceId, err, artUrl, artLoaded; uint32_t accessUntil = 0, polledAt = 0; int cmd = -1; bool polled = false;
 inline bool linked() { return !clientId.empty() && !refresh.empty(); }
 inline void load() { clientId = store::get("spcid"); refresh = store::get("sprt"); now.linked = linked(); }
 inline void save() { store::set("spcid", clientId); store::set("sprt", refresh); store::save(); now.linked = linked(); access.clear(); }
@@ -217,11 +218,12 @@ inline bool poll() {
   if (code == 204 || (code == 200 && out.size() < 10)) now.valid = false;
   else if (code == 200) {
     JsonDocument f; f["is_playing"] = true; f["progress_ms"] = true; f["device"]["name"] = true; f["device"]["id"] = true; f["device"]["volume_percent"] = true;
-    f["item"]["name"] = true; f["item"]["duration_ms"] = true; f["item"]["artists"][0]["name"] = true;
+    f["item"]["name"] = true; f["item"]["album"]["images"][0]["url"] = true; f["item"]["album"]["images"][0]["width"] = true; f["item"]["duration_ms"] = true; f["item"]["artists"][0]["name"] = true;
     JsonDocument d; if (deserializeJson(d, out, DeserializationOption::Filter(f))) { err = "player answer unreadable"; return false; }
     deviceId = (const char *)(d["device"]["id"] | "");
     now.valid = !d["item"].isNull(); now.playing = d["is_playing"] | false; now.posSec = (int)(d["progress_ms"] | 0) / 1000;
     now.title = (const char *)(d["item"]["name"] | ""); now.artist = (const char *)(d["item"]["artists"][0]["name"] | ""); now.durSec = (int)(d["item"]["duration_ms"] | 0) / 1000;
+    artUrl.clear(); for (JsonObject im : d["item"]["album"]["images"].as<JsonArray>()) { if (artUrl.empty() || (im["width"] | 0) >= 300) artUrl = (const char *)(im["url"] | ""); }   // widest first: this ends on the 300 px one
     now.device = (const char *)(d["device"]["name"] | ""); now.volume = d["device"]["volume_percent"] | 0; err.clear();
   } else { err = code == 403 ? "Spotify Premium needed" : "player " + std::to_string(code); return false; }
   return was.valid != now.valid || was.playing != now.playing || was.title != now.title || was.device != now.device || was.volume != now.volume || was.posSec != now.posSec;
@@ -240,12 +242,39 @@ inline void send(int c) {
   else code = api("PUT", "/volume?volume_percent=" + std::to_string(now.volume) + (dev.empty() ? "" : "&" + dev), out);
   if (code == 403 || code == 404) err = "no active device";
 }
+// The album cover: Spotify's 300 px JPEG, fetched when the track's cover changes and decoded by the chip's built-in
+// decoder into grey pixels for the screen to dither. A cover that cannot be had leaves the placeholder.
+struct ArtIn { const uint8_t *p; size_t n, at; } artIn;
+inline UINT artRead(JDEC *, BYTE *buf, UINT n) { size_t left = artIn.n - artIn.at; if (n > left) n = left; if (buf) memcpy(buf, artIn.p + artIn.at, n); artIn.at += n; return n; }
+inline UINT artWrite(JDEC *, void *bitmap, JRECT *r) {
+  const uint8_t *s = (const uint8_t *)bitmap; int w = spotify::artW, h = spotify::artH;
+  for (int y = r->top; y <= r->bottom; y++) for (int x = r->left; x <= r->right; x++, s += 3) if (x < w && y < h) spotify::art[y * w + x] = (s[0] * 77 + s[1] * 150 + s[2] * 29) >> 8;
+  return 1;
+}
+inline void loadArt() {
+  artLoaded = artUrl; spotify::art.clear(); spotify::artW = spotify::artH = 0;
+  if (artUrl.empty() || !job.done) return;
+  job.method = "GET"; job.url = artUrl; job.key.clear(); job.body.clear(); job.toMemory = true;
+  if (run("cover") == 200) {
+    static uint8_t pool[4096]; JDEC jd; artIn = {job.data, job.len, 0};
+    JRESULT res = jd_prepare(&jd, artRead, pool, sizeof pool, nullptr);
+    if (res == JDR_OK) {
+      int scale = 0; while (scale < 3 && (jd.width >> scale) > 400) scale++;
+      spotify::artW = jd.width >> scale; spotify::artH = jd.height >> scale; spotify::art.assign((size_t)spotify::artW * spotify::artH, 255);
+      res = jd_decomp(&jd, artWrite, scale);
+    }
+    if (res != JDR_OK) { spotify::art.clear(); spotify::artW = spotify::artH = 0; }
+    Serial.printf("spotify: cover %u bytes, %d x %d, %s\n", (unsigned)job.len, spotify::artW, spotify::artH, res == JDR_OK ? "decoded" : "could not be decoded");
+  }
+  free(job.data); job.data = nullptr;
+}
 // from the network service; true when the Spotify screen should be drawn again
 inline bool service() {
   if (!linked()) return false;
   bool showing = ui::top() == &spotify::spotifyScreen;
   if (cmd >= 0) { int c = cmd; cmd = -1; send(c); delay(300); poll(); return true; }   // a moment for Spotify to act on it, then what it says now
   if (showing && (!polled || millis() - polledAt > 10000)) return poll();
+  if (showing && now.valid && artUrl != artLoaded) { loadArt(); return true; }   // after the words are on the screen
   if (!showing) polled = false;   // asked afresh when the screen is next opened
   return false;
 }

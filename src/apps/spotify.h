@@ -9,6 +9,7 @@ using namespace ui;
 
 enum Cmd { PREV, TOGGLE, NEXT, VOL_DOWN, VOL_UP };
 void (*command)(int);   // set by the Spotify service
+std::vector<uint8_t> art; int artW = 0, artH = 0;   // the album cover as grey pixels, filled in by the service; empty until it has one
 
 struct Spotify : Paged {
   // five controls, in focus order
@@ -30,8 +31,11 @@ struct Spotify : Paged {
   void draw() override {
     bool p = portrait(); Rect art = p ? Rect{72, 72, 336, 336} : Rect{24, 72, 384, 384};
     cv.clear(); statusBar();
-    fillRound(art.x, art.y, art.w, art.h, 16, LIGHT); outline(art.x, art.y, art.w, art.h, 16);
-    fillRound(art.x + art.w / 2 - 44, art.y + art.h / 2 - 44, 88, 88, 44, WHITE); icon(IC56, art.x + art.w / 2, art.y + art.h / 2, IC_MUSIC);
+    if (now.valid && !spotify::art.empty()) greyImage(art, spotify::art, artW, artH, 2, 16, true);   // dithered to ink and paper, so the screen still refreshes fast
+    else {
+      fillRound(art.x, art.y, art.w, art.h, 16, LIGHT); outline(art.x, art.y, art.w, art.h, 16);
+      fillRound(art.x + art.w / 2 - 44, art.y + art.h / 2 - 44, 88, 88, 44, WHITE); icon(IC56, art.x + art.w / 2, art.y + art.h / 2, IC_MUSIC);
+    }
     int x0 = p ? 40 : 432, w = p ? 400 : 344, tx = p ? 240 : 432; Align al = p ? CENTER : LEFT; int tw = p ? 432 : 344;
     if (!now.valid) {
       text(F28B, tx, p ? 451 : 111, now.linked ? "Nothing playing" : "Not linked yet", al);
