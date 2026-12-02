@@ -57,8 +57,24 @@ inline bool open() {
     fclose(f);
     d.idx = fopen((base + ".idx").c_str(), "rb"); d.dat = fopen((base + ".dict").c_str(), "rb");
     if (!d.ok()) { if (d.idx) fclose(d.idx); if (d.dat) fclose(d.dat); d.idx = d.dat = nullptr; continue; }
-    d.base = base; d.marks.clear(); std::string w; uint32_t o, sz; long at = 0; int n = 0;
-    while (readEntry(d.idx, w, o, sz)) { if (n++ % 32 == 0) d.marks.push_back(at); at = ftell(d.idx); }
+    d.base = base; d.marks.clear();
+    // the marks are kept beside the dictionary once worked out, stamped with the size of the index they belong to
+    fseek(d.idx, 0, SEEK_END); uint32_t stamp = (uint32_t)ftell(d.idx), head[2] = {0, 0}; rewind(d.idx);
+    if (FILE *m = fopen((base + ".mrk").c_str(), "rb")) {
+      if (fread(head, 4, 2, m) == 2 && head[0] == stamp && head[1] && head[1] < 4000000) { d.marks.resize(head[1]); if (fread(d.marks.data(), 4, head[1], m) != head[1]) d.marks.clear(); }
+      fclose(m);
+    }
+    if (d.marks.empty()) {   // one pass over the index in large pieces: an entry is a word, a zero, then eight bytes. Reading it a byte at a time takes half a minute from a card.
+      std::vector<uint8_t> buf(65536); long at = 0, start = 0; int n = 0, skip = 0; bool inWord = true; size_t got;
+      while ((got = fread(buf.data(), 1, buf.size(), d.idx)) > 0) {
+        for (size_t i = 0; i < got; i++, at++) {
+          if (skip) { if (--skip == 0) { start = at + 1; inWord = true; } continue; }
+          if (inWord && buf[i] == 0) { if (n++ % 32 == 0) d.marks.push_back(start); skip = 8; inWord = false; }
+        }
+      }
+      clearerr(d.idx);
+      if (FILE *m = fopen((base + ".mrk").c_str(), "wb")) { head[0] = stamp; head[1] = (uint32_t)d.marks.size(); fwrite(head, 4, 2, m); fwrite(d.marks.data(), 4, head[1], m); fclose(m); }
+    }
     return true;
   }
   return false;

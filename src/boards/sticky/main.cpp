@@ -404,7 +404,8 @@ static void command() {
     else if (w == "sp") { net::sp::refresh = arg(i); net::sp::save(); Serial.println(net::sp::linked() ? "spotify: linked" : "spotify: token saved, client id still missing"); ui::invalidate(); }
     else if (w == "sp-off") { net::sp::clientId.clear(); net::sp::refresh.clear(); net::sp::save(); now.valid = false; Serial.println("spotify: sign-in removed"); ui::invalidate(); }
     else if (w == "get") {   // get <http address> <file>: a large file straight into storage (a dictionary, say). The screen waits meanwhile.
-      std::string url = arg(i), path = arg(i); files(); HTTPClient h; WiFiClient c; size_t got = 0; uint32_t t0 = millis();
+      // the connection is declared first so it outlives the request that uses it
+      std::string url = arg(i), path = arg(i); files(); WiFiClient c; HTTPClient h; size_t got = 0; uint32_t t0 = millis();
       if (url.compare(0, 7, "http://") || path.compare(0, 1, "/")) Serial.println("get: needs an http:// address and a file path");
       else if (!h.begin(c, url.c_str()) || h.GET() != 200) Serial.println("get: the address did not answer with the file");
       else {
