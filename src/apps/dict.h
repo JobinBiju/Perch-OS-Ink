@@ -27,8 +27,17 @@ inline bool readEntry(FILE *f, std::string &w, uint32_t &off, uint32_t &size) {
   off = b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3]; size = b[4] << 24 | b[5] << 16 | b[6] << 8 | b[7]; return true;
 }
 // open the first dictionary found in <volume>/dict; false when there is none
+// A volume that is switched off between uses (a card on some boards) takes the open files with it: the board calls
+// release() first, and open() takes them up again by name. The index marks, which cost a pass over the whole .idx,
+// are kept.
+inline void release() { if (d.idx) fclose(d.idx); if (d.dat) fclose(d.dat); d.idx = d.dat = nullptr; }
 inline bool open() {
   if (d.ok()) return true;
+  if (!d.base.empty()) {
+    d.idx = fopen((d.base + ".idx").c_str(), "rb"); d.dat = fopen((d.base + ".dict").c_str(), "rb");
+    if (d.ok()) return true;
+    release(); d = Dict();   // gone: look for one afresh
+  }
   for (hal::Storage *v : {hal::board().card, hal::board().storage}) {
     if (!v) continue;
     std::string dir = std::string(v->root()) + "/dict", ifo;

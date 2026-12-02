@@ -80,6 +80,8 @@ inline void navHeader(const std::string &title, int right = 0) {   // right: roo
 }
 static constexpr int EDGE_PX = 40;   // a swipe starting this close to the left edge is "back"
 inline bool edgeSwipe(const Event &e) { return e.type == Ev::Swipe && e.arg == DIR_RIGHT && e.x < EDGE_PX; }
+// a swipe up that starts in the bottom strip of the glass is "home", from anywhere; lists turn their pages with swipes that start higher
+inline bool homeSwipe(const Event &e) { return e.type == Ev::Swipe && e.arg == DIR_UP && e.y >= cv.H - EDGE_PX; }
 
 // ---- controls ----
 inline void toggle(int x, int cy, bool on) {   // 72 x 40
@@ -222,6 +224,7 @@ inline void dispatch(const Event &e) {
   if (overlay) { overlay->onEvent(e); return; }
   if (statusSheet && ((e.type == Ev::Swipe && e.arg == DIR_DOWN && e.y < SB_H) || (e.type == Ev::KeyLong && e.arg == hal::ACT_SELECT))) { overlay = statusSheet; overlay->enter(); invalid = true; return; }
   Screen *s = top(); if (!s) return;
+  if (depth >= 2 && homeSwipe(e)) { while (depth >= 2) { top()->onBack(); pop(); } return; }   // from the bottom edge: every screen closes, as "back" would close each, down to Home
   if (depth >= 2 && edgeSwipe(e)) { s->onBack(); pop(); return; }   // from the edge: back, whatever the screen does with swipes
   if (s->onEvent(e)) return;
   if (powerKey && e.type == Ev::Key && e.arg == hal::ACT_SELECT) { powerKey(); return; }   // on a board whose Select is also its power button, Home included

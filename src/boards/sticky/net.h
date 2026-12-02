@@ -7,6 +7,8 @@
 #include <HTTPClient.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
+#include <ArduinoJson.h>
+#include "../../apps/spotify.h"
 #include "../../sys/pairing.h"
 #include <time.h>
 #include "../../apps/network.h"
@@ -69,14 +71,15 @@ inline void takeScan() {
 // request at a time; asking for another from inside the pump is refused (-9), since the first is still in flight.
 // A download goes to memory first, so the worker never touches the file system or the card: the caller writes the
 // file when the bytes are all there. The certificate is not checked, as on the LCD Perch.
-struct Job { const char *method = "GET"; std::string url, key, body, out; bool toMemory = false; uint8_t *data = nullptr; size_t len = 0; int code = -1; volatile bool done = true; };
+struct Job { const char *method = "GET"; std::string url, key, body, out, ctype = "application/json"; bool toMemory = false; uint8_t *data = nullptr; size_t len = 0; int code = -1; volatile bool done = true; };
 Job job; TaskHandle_t worker = nullptr; void (*pump)() = nullptr; void (*filesReady)() = nullptr;
 static constexpr size_t MAX_DOWNLOAD = 6u << 20;
 inline void transfer() {   // on the worker
   WiFiClientSecure c; c.setInsecure(); HTTPClient h; h.setTimeout(job.toMemory ? 15000 : 8000); h.setConnectTimeout(8000);
   if (!h.begin(c, job.url.c_str())) { job.code = -1; return; }
   if (!job.key.empty()) h.addHeader("Authorization", ("Bearer " + job.key).c_str());
-  if (!job.body.empty()) h.addHeader("Content-Type", "application/json");
+  if (!job.body.empty()) h.addHeader("Content-Type", job.ctype.c_str());
+  else if (strcmp(job.method, "GET")) h.addHeader("Content-Length", "0");   // Spotify answers 411 to a bodiless PUT or POST without it
   int code = h.sendRequest(job.method, (uint8_t *)job.body.data(), job.body.size());
   if (code > 0 && !job.toMemory) job.out = h.getString().c_str();
   else if (code == 200) {
@@ -104,8 +107,13 @@ inline int run(const char *what) {   // hand the job over and keep the screen al
 }
 inline int http(const char *method, const std::string &url, const std::string &key, const std::string &body, std::string &out) {
   if (!job.done) return -9;
-  job.method = method; job.url = url; job.key = key; job.body = body; job.toMemory = false;
+  job.method = method; job.url = url; job.key = key; job.body = body; job.toMemory = false; job.ctype = "application/json";
   int code = run(method); if (code > 0) out = job.out; return code;
+}
+inline int form(const std::string &url, const std::string &body, std::string &out) {   // a form POST with no sign-in header
+  if (!job.done) return -9;
+  job.method = "POST"; job.url = url; job.key.clear(); job.body = body; job.toMemory = false; job.ctype = "application/x-www-form-urlencoded";
+  int code = run("POST"); if (code > 0) out = job.out; return code;
 }
 // GET into a file: downloaded to memory by the worker, then written here in one go
 inline int fetch(const std::string &url, const std::string &key, const std::string &path) {
@@ -180,6 +188,69 @@ inline bool weather() {
   wx.valid = true; wxErr.clear(); keepWeather(); Serial.printf("weather: %s %d C, %s, %d to %d\n", wxCity.c_str(), wx.temp, wx.cond, wx.lo, wx.hi); return true;
 }
 
+// ---- Spotify: a remote for whatever device is playing, as on the LCD Perch. The sign-in is made once on a computer
+// (tools/spotify_link.py, the PKCE flow, no secret) and arrives over USB as a client id and a refresh token, kept with
+// the settings; Spotify hands back a new refresh token at each refresh, which replaces it. While the Spotify screen
+// is showing, the player is asked every ten seconds and after each command. A press shows at once: the screen is
+// changed first and the answer corrects it. Neither token is ever printed.
+namespace sp {
+std::string clientId, refresh, access, deviceId, err; uint32_t accessUntil = 0, polledAt = 0; int cmd = -1; bool polled = false;
+inline bool linked() { return !clientId.empty() && !refresh.empty(); }
+inline void load() { clientId = store::get("spcid"); refresh = store::get("sprt"); now.linked = linked(); }
+inline void save() { store::set("spcid", clientId); store::set("sprt", refresh); store::save(); now.linked = linked(); access.clear(); }
+inline bool token() {
+  if (!access.empty() && (int32_t)(millis() - accessUntil) < 0) return true;
+  std::string out; int code = form("https://accounts.spotify.com/api/token", "grant_type=refresh_token&refresh_token=" + refresh + "&client_id=" + clientId, out);
+  JsonDocument d; if (code != 200 || deserializeJson(d, out) || !d["access_token"].is<const char *>()) { err = code == 400 ? "sign in again" : "token " + std::to_string(code); Serial.printf("spotify: no token (%d)\n", code); return false; }
+  access = (const char *)d["access_token"]; accessUntil = millis() + ((int)(d["expires_in"] | 3600) - 60) * 1000UL;
+  if (d["refresh_token"].is<const char *>()) { refresh = (const char *)d["refresh_token"]; store::set("sprt", refresh); store::save(); }
+  return true;
+}
+inline int api(const char *method, const std::string &path, std::string &out, const std::string &body = "") {
+  if (!token()) return -1;
+  int code = http(method, "https://api.spotify.com/v1/me/player" + path, access, body, out); if (code == 401) access.clear(); return code;
+}
+// ask the player; true when what the screen shows has changed
+inline bool poll() {
+  std::string out; int code = api("GET", "", out); polledAt = millis(); polled = true;
+  Playing was = now;
+  if (code == 204 || (code == 200 && out.size() < 10)) now.valid = false;
+  else if (code == 200) {
+    JsonDocument f; f["is_playing"] = true; f["progress_ms"] = true; f["device"]["name"] = true; f["device"]["id"] = true; f["device"]["volume_percent"] = true;
+    f["item"]["name"] = true; f["item"]["duration_ms"] = true; f["item"]["artists"][0]["name"] = true;
+    JsonDocument d; if (deserializeJson(d, out, DeserializationOption::Filter(f))) { err = "player answer unreadable"; return false; }
+    deviceId = (const char *)(d["device"]["id"] | "");
+    now.valid = !d["item"].isNull(); now.playing = d["is_playing"] | false; now.posSec = (int)(d["progress_ms"] | 0) / 1000;
+    now.title = (const char *)(d["item"]["name"] | ""); now.artist = (const char *)(d["item"]["artists"][0]["name"] | ""); now.durSec = (int)(d["item"]["duration_ms"] | 0) / 1000;
+    now.device = (const char *)(d["device"]["name"] | ""); now.volume = d["device"]["volume_percent"] | 0; err.clear();
+  } else { err = code == 403 ? "Spotify Premium needed" : "player " + std::to_string(code); return false; }
+  return was.valid != now.valid || was.playing != now.playing || was.title != now.title || was.device != now.device || was.volume != now.volume || was.posSec != now.posSec;
+}
+inline void command(int c) {   // from the screen: shown at once, sent at the next pass
+  if (!linked()) return; cmd = c;
+  if (c == spotify::TOGGLE) now.playing = !now.playing;
+  else if (c == spotify::VOL_UP) now.volume = now.volume > 90 ? 100 : now.volume + 10;
+  else if (c == spotify::VOL_DOWN) now.volume = now.volume < 10 ? 0 : now.volume - 10;
+}
+inline void send(int c) {
+  std::string out, dev = deviceId.empty() ? "" : "device_id=" + deviceId; int code = 0;   // the device last seen, so an idle phone wakes
+  if (c == spotify::TOGGLE) code = now.playing ? api("PUT", "/play?" + dev, out, "{}") : api("PUT", "/pause?" + dev, out);   // now.playing already holds what was asked for
+  else if (c == spotify::NEXT) code = api("POST", "/next?" + dev, out);
+  else if (c == spotify::PREV) code = api("POST", "/previous?" + dev, out);
+  else code = api("PUT", "/volume?volume_percent=" + std::to_string(now.volume) + (dev.empty() ? "" : "&" + dev), out);
+  if (code == 403 || code == 404) err = "no active device";
+}
+// from the network service; true when the Spotify screen should be drawn again
+inline bool service() {
+  if (!linked()) return false;
+  bool showing = ui::top() == &spotify::spotifyScreen;
+  if (cmd >= 0) { int c = cmd; cmd = -1; send(c); delay(300); poll(); return true; }   // a moment for Spotify to act on it, then what it says now
+  if (showing && (!polled || millis() - polledAt > 10000)) return poll();
+  if (!showing) polled = false;   // asked afresh when the screen is next opened
+  return false;
+}
+}  // namespace sp
+
 // ---- the setup page. While Settings > Portal is open the device answers at its address with one small form: the
 // code on its screen, the sync service's address and the home key. That is all it does: books come from the shelf.
 // The code is the same one-minute pairing code, with the same lock after five wrong tries. Plain HTTP on the local
@@ -229,7 +300,7 @@ inline bool portal() {
 inline void setup(hal::Clock *clock) {
   snprintf(st.host, sizeof st.host, "perch-ink.local"); rtc = clock; network::connect = connect; network::forget = forget; network::rescan = rescan;
   radiosChanged = [] { begin(); if (!wanted) { st.wifi = false; ui::invalidate(); } };
-  cloud::http = http; shelf::fetch = fetch; begin();
+  cloud::http = http; shelf::fetch = fetch; sp::load(); spotify::command = sp::command; begin();
 }
 // from the main loop; true when something the screens show has changed. A request holds the loop for a second or two,
 // so they are made only while `quiet`: when nobody has touched the device for a moment.
@@ -244,6 +315,7 @@ inline bool service(bool quiet) {
     } else Serial.println("wifi: disconnected");
   }
   if (!now && wanted && !scanning && millis() - triedAt > 30000) rescan();   // nothing joined: look again every half minute
+  if (now && sp::service()) { ui::invalidate(); return news; }   // the remote does not wait for a pause in use: it is the use
   if (!now || !quiet) return news;
   if (millis() - statAt > 10000) { statAt = millis(); int r = ::WiFi.RSSI(); if (r != st.rssi) st.rssi = r; shelf::check(false); }
   if (!timeSet) { time_t t = time(nullptr); if (t > 1700000000) { timeSet = true; if (rtc) rtc->set((uint32_t)t); Serial.printf("time: set from the network (%lu)\n", (unsigned long)t); news = true; } }

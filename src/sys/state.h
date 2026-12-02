@@ -26,7 +26,7 @@ struct Weather {
   Day days[5];                  // today first
 };
 // what Spotify is playing, as last polled
-struct Playing { bool valid = false, playing = false; std::string title, artist, device; int posSec = 0, durSec = 0, volume = 0; };
+struct Playing { bool valid = false, playing = false; std::string title, artist, device; int posSec = 0, durSec = 0, volume = 0; bool linked = true; };   // linked: the board has a Spotify sign-in
 struct Status {
   int hour = 0, min = 0, wday = 0, day = 1, month = 1;   // wday 0 = Sunday, month 1..12
   bool wifi = false; char ssid[33] = "";

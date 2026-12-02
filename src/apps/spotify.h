@@ -33,7 +33,10 @@ struct Spotify : Paged {
     fillRound(art.x, art.y, art.w, art.h, 16, LIGHT); outline(art.x, art.y, art.w, art.h, 16);
     fillRound(art.x + art.w / 2 - 44, art.y + art.h / 2 - 44, 88, 88, 44, WHITE); icon(IC56, art.x + art.w / 2, art.y + art.h / 2, IC_MUSIC);
     int x0 = p ? 40 : 432, w = p ? 400 : 344, tx = p ? 240 : 432; Align al = p ? CENTER : LEFT; int tw = p ? 432 : 344;
-    if (!now.valid) { text(F30B, tx, p ? 451 : 111, "Nothing playing", al); text(F24, tx, p ? 487 : 147, "Start music on a phone or computer", al); drawPaging(); return; }
+    if (!now.valid) {
+      text(F30B, tx, p ? 451 : 111, now.linked ? "Nothing playing" : "Not linked yet", al);
+      text(F24, tx, p ? 487 : 147, fit(F24, now.linked ? "Start music on a phone or computer" : "Sign in from a computer over USB", tw), al); drawPaging(); return;
+    }
     text(F30B, tx, p ? 451 : 111, fit(F30B, now.title, tw), al); text(F24, tx, p ? 487 : 147, fit(F24, now.artist, tw), al);
     std::string dev = "Playing on " + now.device; int dw = 22 + 8 + width(F22, dev), dx = p ? 240 - dw / 2 : 432, dy = p ? 522 : 182;
     icon(IC22, dx + 11, dy, IC_SMARTPHONE); text(F22, dx + 30, dy, dev);

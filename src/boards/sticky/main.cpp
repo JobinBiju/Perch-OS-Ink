@@ -287,8 +287,9 @@ struct StickyCard : hal::Storage {
     if (!seen) { seen = true; mkdir("/sd/books", 0755); total = SD.cardSize(); Serial.printf("card: %llu MB, ready in %lu ms\n", total >> 20, (unsigned long)(millis() - t0)); }
     mountMs = millis() - t0; if (switched) switched(); return true;
   }
-  void unmount() override { if (up) { SD.end(); up = false; if (switched) switched(); } pinMode(SD_EN, OUTPUT); digitalWrite(SD_EN, LOW); }
+  void unmount() override { if (up) { if (closing) closing(); SD.end(); up = false; if (switched) switched(); } pinMode(SD_EN, OUTPUT); digitalWrite(SD_EN, LOW); }
   void (*switched)() = nullptr;   // the card's supply went on or off
+  void (*closing)() = nullptr;    // the card is about to go off: whatever holds files open on it lets go
   const char *root() override { return "/sd"; }
   void count() { if (mount() && !counted) { uint32_t t0 = millis(); total = SD.totalBytes(); used = SD.usedBytes(); if (used > total) used = total; counted = true; Serial.printf("card: %llu MB of %llu MB free (counted in %lu ms)\n", (total - used) >> 20, total >> 20, (unsigned long)(millis() - t0)); } }
   bool usage(uint64_t &u, uint64_t &t) override { if (!seen) return false; u = used; t = total; return true; }   // until counted the card reads as empty: it is far larger than any book
@@ -399,6 +400,30 @@ static void command() {
     else if (w == "key") { std::string k = arg(i); ui::dispatch({ui::Ev::Key, 0, 0, (uint8_t)(k == "up" ? hal::ACT_PREV : k == "down" ? hal::ACT_NEXT : hal::ACT_SELECT)}); lastActive = millis(); }   // a button press, for testing
     else if (w == "portal") ui::push(&info::portalScreen);   // open Settings > Portal, for testing the setup page
     else if (w == "time") { uint32_t e = 0; bool ok = rtc.now(e); readStatus(); Serial.printf("time: clock chip %lu (%s), system %lu, shown %02d:%02d\n", (unsigned long)e, ok ? "running" : "NOT SET", (unsigned long)time(nullptr), st.hour, st.min); }
+    else if (w == "spc") { net::sp::clientId = arg(i); net::sp::save(); Serial.println("spotify: client id saved"); }   // from tools/spotify_link.py
+    else if (w == "sp") { net::sp::refresh = arg(i); net::sp::save(); Serial.println(net::sp::linked() ? "spotify: linked" : "spotify: token saved, client id still missing"); ui::invalidate(); }
+    else if (w == "sp-off") { net::sp::clientId.clear(); net::sp::refresh.clear(); net::sp::save(); now.valid = false; Serial.println("spotify: sign-in removed"); ui::invalidate(); }
+    else if (w == "get") {   // get <http address> <file>: a large file straight into storage (a dictionary, say). The screen waits meanwhile.
+      std::string url = arg(i), path = arg(i); files(); HTTPClient h; WiFiClient c; size_t got = 0; uint32_t t0 = millis();
+      if (url.compare(0, 7, "http://") || path.compare(0, 1, "/")) Serial.println("get: needs an http:// address and a file path");
+      else if (!h.begin(c, url.c_str()) || h.GET() != 200) Serial.println("get: the address did not answer with the file");
+      else {
+        std::string dir = path.substr(0, path.find_last_of('/')); mkdir(dir.c_str(), 0755);
+        FILE *f = fopen((path + ".part").c_str(), "wb"); int size = h.getSize(); WiFiClient *st = h.getStreamPtr(); uint8_t *buf = (uint8_t *)ps_malloc(32768); uint32_t idle = millis(), said = 0;
+        ::WiFi.setSleep(false);
+        while (f && buf && h.connected() && (size < 0 || got < (size_t)size) && millis() - idle < 15000) {
+          size_t n = st->available(); if (!n) { delay(1); continue; }
+          int r = st->read(buf, n > 32768 ? 32768 : n); if (r <= 0) continue;
+          if (fwrite(buf, 1, r, f) != (size_t)r) break; got += r; idle = millis();
+          if (millis() - said > 5000) { said = millis(); Serial.printf("get: %u of %d KB\n", (unsigned)(got >> 10), size >> 10); }
+        }
+        ::WiFi.setSleep(true); if (f) fclose(f); free(buf);
+        bool ok = f && size > 0 && got == (size_t)size; if (ok) { remove(path.c_str()); ok = !rename((path + ".part").c_str(), path.c_str()); } else remove((path + ".part").c_str());
+        Serial.printf("get: %s, %u bytes in %lu s\n", ok ? "saved" : "FAILED", (unsigned)got, (unsigned long)((millis() - t0) / 1000));
+      }
+      h.end(); lastActive = millis();
+    }
+    else if (w == "define") { std::string word = arg(i), raw, head; files(); uint32_t t0 = millis(); bool ok = dict::find(word, raw, head); Serial.printf("define: %s -> %s, %u bytes in %lu ms\n", word.c_str(), ok ? head.c_str() : "not found", (unsigned)raw.size(), (unsigned long)(millis() - t0)); }
     else if (w == "sleep") goToSleep();
     else if (w == "bat") Serial.printf("bat: gauge %d %%, %d mV, %d mA, usb %d, charge pin %d (0 = charging), shown %d %%\n", gauge(0x2C), gauge(0x08), gauge(0x0C), power.external(), digitalRead(CHG_STATE), power.percent());
     else if (w == "state") {
@@ -450,7 +475,7 @@ void setup() {
   home::openLastBook = reader::openLast; book::shelfSetup();
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
-  panel.bus = [] { if (cardVol.up) cardVol.unmount(); }; cardVol.switched = [] { panel.disturbed(); }; ui::powerKey = goToSleep; sleepNow = goToSleep;   // the top button, pressed with nothing to select, puts the device to sleep
+  panel.bus = [] { if (cardVol.up) cardVol.unmount(); }; cardVol.switched = [] { panel.disturbed(); }; cardVol.closing = [] { dict::release(); }; ui::powerKey = goToSleep; sleepNow = goToSleep;   // the top button, pressed with nothing to select, puts the device to sleep
   ui::push(&homeScreen);
   bool woke = power.wokeBy() != 0;
   if (woke && store::get("resume") == "1" && last.valid) reader::openLast();   // back to the page that was open
