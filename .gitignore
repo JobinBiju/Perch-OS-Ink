@@ -25,3 +25,6 @@ sim-data/flash/photos/*
 
 # dictionaries (large; make one with tools/wordnet_dict.py)
 sim-data/flash/dict/
+
+# Local research notes
+docs/research-usb-audio.md
