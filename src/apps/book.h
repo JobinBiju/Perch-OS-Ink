@@ -336,7 +336,7 @@ inline std::string syncApply(const Canvas &cv) {
 struct Mark { int ch = 0, rel = 0, len = 0, pct = 0; uint32_t id = 0, t = 0; };
 inline uint32_t newId();   // a fresh id, not one the book already has, below
 inline void notesChanged();   // save and sync, below
-inline void forget(uint32_t id);   // a tombstone for a removed note, below
+inline void forget(uint32_t id, uint32_t made);   // a tombstone for a removed note, below
 std::vector<Mark> marks;   // the open book's
 constexpr int MAX_MARKS = 32;
 inline std::string marksKey() { return "m" + keyFor(bk.path).substr(1); }
@@ -366,7 +366,7 @@ inline int markHere() {
   for (int i = 0; i < (int)marks.size(); i++) if (marks[i].ch == bk.ch) { const char *p = markAt(marks[i]); if (p >= a && p < b) return i; }
   return -1;
 }
-inline void removeMark(int i) { if (i >= 0 && i < (int)marks.size()) { forget(marks[i].id); marks.erase(marks.begin() + i); notesChanged(); } }
+inline void removeMark(int i) { if (i >= 0 && i < (int)marks.size()) { forget(marks[i].id, marks[i].t); marks.erase(marks.begin() + i); notesChanged(); } }
 // add a mark for this page, or take it away; false when the list is full
 inline bool toggleMark() {
   int i = markHere(); if (i >= 0) { removeMark(i); return true; }
@@ -606,12 +606,12 @@ inline bool addNote(const Range &r) {
   const Chapter &c = bk.chapters[bk.ch];
   Note n{bk.ch, (int)(r.a - c.text), (int)(r.b - c.text), (int)(c.end - c.text), (int)((r.a - bk.data.data()) * 100LL / (long long)bk.data.size()), newId(), epoch()};
   for (int i = (int)notes.size() - 1; i >= 0; i--) if (notes[i].ch == bk.ch) {   // overlapping highlights merge into one
-    Range h = rangeOf(notes[i]); if (h.a < r.b && h.b > r.a) { n.rel = std::min(n.rel, (int)(h.a - c.text)); n.end = std::max(n.end, (int)(h.b - c.text)); forget(notes[i].id); notes.erase(notes.begin() + i); }   // the merged one is new; the ones it replaces are removed
+    Range h = rangeOf(notes[i]); if (h.a < r.b && h.b > r.a) { n.rel = std::min(n.rel, (int)(h.a - c.text)); n.end = std::max(n.end, (int)(h.b - c.text)); forget(notes[i].id, notes[i].t); notes.erase(notes.begin() + i); }   // the merged one is new; the ones it replaces are removed
   }
   auto at = std::find_if(notes.begin(), notes.end(), [&](const Note &o) { return o.ch > n.ch || (o.ch == n.ch && rangeOf(o).a > c.text + n.rel); });
   notes.insert(at, n); notesChanged(); addClipping(plain(r.a, r.b), bk.ch, n.pct); return true;
 }
-inline void removeNote(int i) { if (i >= 0 && i < (int)notes.size()) { forget(notes[i].id); notes.erase(notes.begin() + i); notesChanged(); } }
+inline void removeNote(int i) { if (i >= 0 && i < (int)notes.size()) { forget(notes[i].id, notes[i].t); notes.erase(notes.begin() + i); notesChanged(); } }
 inline void goNote(const Canvas &cv, int i) { if (i >= 0 && i < (int)notes.size()) goTo(cv, notes[i].ch, rangeOf(notes[i]).a); }
 
 // ---- syncing notes (the Perch Cloud contract): every bookmark, highlight and tombstone of the book goes up, and the
@@ -636,7 +636,9 @@ inline uint32_t newId() {
     if (!used) return v;
   }
 }
-inline void forget(uint32_t id) { tombs.push_back({id, epoch()}); if ((int)tombs.size() > MAX_TOMBS) tombs.erase(tombs.begin()); }
+// The service keeps whichever of two entries for an id is newer, so a removal is stamped later than the thing removed:
+// a note made while the clock ran fast would otherwise outlive its own removal and come back.
+inline void forget(uint32_t id, uint32_t made) { tombs.push_back({id, std::max(epoch(), made + 1)}); if ((int)tombs.size() > MAX_TOMBS) tombs.erase(tombs.begin()); }
 // One bookmark a place. Two at the same spot (one page that went out under two ids) become one: the lower id stays,
 // so every device keeps the same one, and the other is removed as any mark is, with a tombstone that takes the
 // service's copy too. True if any went.
@@ -645,7 +647,7 @@ inline bool oneMarkAPlace() {
   for (size_t i = 0; i < marks.size(); i++) for (size_t j = i + 1; j < marks.size();) {
     if (marks[i].ch != marks[j].ch || markAt(marks[i]) != markAt(marks[j])) { j++; continue; }
     if (marks[j].id < marks[i].id) std::swap(marks[i], marks[j]);
-    forget(marks[j].id); marks.erase(marks.begin() + j); any = true;
+    forget(marks[j].id, marks[j].t); marks.erase(marks.begin() + j); any = true;
   }
   return any;
 }

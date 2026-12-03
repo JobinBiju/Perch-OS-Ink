@@ -119,6 +119,13 @@ NA; is "$(notes na)" 3 "a portal note with quotes and braces does not upset the 
 grep -q '{twice}' "$NF" || { echo "reader test: the portal note is kept"; exit 1; }
 NB tap:700,28; NA; is "$(notes na)" 2 "a removed bookmark is removed on the other device"
 grep -q '^x' "$T/na/perch.cfg" || { echo "reader test: the removal is kept as a tombstone"; exit 1; }
+# a highlight made while the clock ran fast carries a time still ahead of now; removing it must stick all the same
+# (the service keeps the newer of two entries for an id, so the removal is stamped after the highlight)
+FUT=$(( $(date +%s) + 600 ))
+sed -i.bak -E "s/^(h[0-9a-f]+ [0-9]+ [0-9]+ [0-9]+ [0-9]+ [0-9]+ [0-9]+) [0-9]+$/\\1 $FUT/" "$T/na/perch.cfg" && rm -f "$T/na/perch.cfg.bak"
+grep -q "^h.* $FUT$" "$T/na/perch.cfg" || { echo "reader test: could not set the highlight's time"; exit 1; }
+NA; NA long:60,220 tap:600,428; NA; is "$(notes na)" 1 "a highlight from a fast clock stays removed"
+NB; is "$(notes nb)" 1 "and is removed on the other device"
 
 # dictionary (a StarDict made from tests/wordnet-sample by tools/wordnet_dict.py): words are found in their base forms
 mkdir -p "$T/dict/books"; cp sim-data/flash/books/welcome.txt "$T/dict/books/"
