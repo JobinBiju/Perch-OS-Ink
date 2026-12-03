@@ -3,6 +3,8 @@
 #include "../ui/ui.h"
 #include "book.h"
 #include "../sys/pairing.h"
+#include "../sys/sync.h"
+#include "../gfx/qr.h"
 
 namespace info {
 using namespace ui;
@@ -75,12 +77,39 @@ struct About : Screen {
   }
 } aboutScreen;
 
+// Connect the Perch app: a QR code the phone app scans to join this home, in place of typing the sync address and the
+// home key. The code holds the key, so it is here only, a tap away from the Portal screen, and gone when the screen is
+// left. It is drawn dark on light whatever the mode (a scanner may not read it the other way round) and shown by a
+// full refresh, so nothing left on the glass gets in a scanner's way.
+struct Connect : Screen {
+  void enter() override { refresher.forceFull = true; }
+  void draw() override {
+    bool p = portrait(); cv.clear(); statusBar(); navHeader("Connect the app");
+    qr::Code q; std::string link = cloud::invite();
+    if (link.empty() || !qr::encode(link, q)) {
+      text(F28S, W() / 2, H() / 2 - 8, "Set up cloud sync first", CENTER); std::string l[3]; int n = wrap(F22, "Open the address on the Portal screen in a browser and enter your sync details there.", W() - 96, 3, l);
+      for (int i = 0; i < n; i++) text(F22, W() / 2, H() / 2 + 32 + i * 30, l[i], CENTER);
+      return;
+    }
+    int room = p ? 432 : H() - 112 - 16, px = room / (q.size + 8); if (px > 6) px = 6;   // four modules of quiet all round
+    int side = (q.size + 8) * px, x0 = p ? (W() - side) / 2 : 24, y0 = p ? 128 : 112 + (H() - 112 - side) / 2;
+    Ink paper = cfg.dark ? BLACK : WHITE, ink = cfg.dark ? WHITE : BLACK;   // turned over on the way out in dark mode: this keeps the code dark on light
+    fill(x0, y0, side, side, paper);
+    for (int y = 0; y < q.size; y++) for (int x = 0; x < q.size; x++) if (q.at(x, y)) fill(x0 + (x + 4) * px, y0 + (y + 4) * px, px, px, ink);
+    int tx = p ? 24 : x0 + side + 32, tw = W() - tx - 24, ty = p ? y0 + side + 36 : 152; std::string l[4];
+    text(F24S, p ? W() / 2 : tx, ty, "Scan with Perch on your iPhone", p ? CENTER : LEFT); ty += 44;
+    int n = wrap(F22, "This code holds your home key. Show it only to your own phone.", tw, 4, l);
+    for (int i = 0; i < n; i++) text(F22, p ? W() / 2 : tx, ty + i * 30, l[i], p ? CENTER : LEFT);
+  }
+} connectScreen;
+
 // Portal: where to browse to, and the code a new browser must type to pair. Codes are only accepted while this is open.
 struct Portal : Screen {
   void enter() override { pairing::showing = true; pairing::tick(); }
   // portrait: address card, the code in the middle, paired browsers at the foot. Landscape: address and paired browsers
   // on the left, the code on the right. The code changes once a minute, which is one small partial refresh.
-  Rect unpair() { return portrait() ? Rect{W() - 24 - 184, H() - 104, 184, 64} : Rect{24, 352, 184, 64}; }
+  Rect unpair() { return portrait() ? Rect{W() - 24 - 184, H() - 104, 184, 64} : Rect{24, 376, 184, 64}; }
+  Rect app() { return portrait() ? Rect{24, 560, 432, 64} : Rect{24, 248, 368, 64}; }   // to the code the phone app scans
   void draw() override {
     bool p = portrait(); char c[8], b[32];
     cv.clear(); statusBar(); navHeader("Portal");
@@ -94,12 +123,14 @@ struct Portal : Screen {
     text(F22, cx, cy + 68, "Type it on the portal page", CENTER); text(F22, cx, cy + 98, "A new code every minute", CENTER);
     int n = pairing::count(); snprintf(b, sizeof b, n == 1 ? "%d browser paired" : "%d browsers paired", n);
     if (p) { rule(24, H() - 128, W() - 48); text(F24, 24, H() - 72, b); }
-    else text(F24, 24, 280, b);
+    else text(F24, 24, 344, b);
     if (n) button(unpair(), "Unpair all", false, F22S);
+    button(app(), "Connect the Perch app", false, F22S);
   }
   bool onEvent(const Event &e) override {
     if (e.type == Ev::Tick) { pairing::tick(); return false; }
     if (e.type == Ev::Tap && pairing::count() && inside(unpair(), e.x, e.y)) { pairing::forgetAll(); invalidate(); return true; }
+    if (e.type == Ev::Tap && inside(app(), e.x, e.y)) { push(&connectScreen); return true; }
     return false;
   }
   void onBack() override { pairing::showing = false; }

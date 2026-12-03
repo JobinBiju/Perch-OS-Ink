@@ -34,6 +34,15 @@ std::string notesFile, notesBody, notesGot; bool notesWant = false, notesDone = 
 inline bool on() { return url.compare(0, 8, "https://") == 0 && key.size() >= 24 && key.size() <= 128; }
 inline void load() { url = store::get("surl"); key = store::get("skey"); }
 // what the portal's POST /api/sync does: an empty address turns sync off. false (and nothing changes) on a bad pair.
+// What the Perch app scans to join this home: the address and the home key as a link, each value percent-encoded
+// (everything but letters, digits and - . _ ~). It holds the key, so it is made only for the screen that someone
+// holding the device has asked for, and it is never printed or logged. Empty when sync is not set up.
+inline std::string invite() {
+  if (url.empty() || key.empty()) return "";
+  auto enc = [](const std::string &v) { static const char *H = "0123456789ABCDEF"; std::string o; for (unsigned char c : v) { if (isalnum(c) || c == '-' || c == '.' || c == '_' || c == '~') o += (char)c; else { o += '%'; o += H[c >> 4]; o += H[c & 15]; } } return o; };
+  std::string u = url; while (!u.empty() && u.back() == '/') u.pop_back();
+  return "perch://connect?u=" + enc(u) + "&k=" + enc(key);
+}
 inline bool configure(std::string u, std::string k) {
   while (!u.empty() && u.back() == '/') u.pop_back();
   if (!u.empty() && (u.compare(0, 8, "https://") != 0 || k.size() < 24 || k.size() > 128)) return false;

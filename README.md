@@ -96,6 +96,10 @@ Perch, so one portal page lists and fills both). The board's server must report 
 since the portal page sends the large `name.cvl` cover only to such devices, accept `.cvl` uploads, and delete
 `name.cvl` with its book.
 
+The Perch phone app joins a home by scanning a code: Settings > Portal > Connect the Perch app shows a QR code that
+says `perch://connect?u=<sync address>&k=<home key>`, both values percent-encoded (`src/gfx/qr.h` draws it). It holds
+the home key, so it is on that screen only, and gone when the screen is left.
+
 ## The Sticky's own web server
 
 The Sticky answers on port 80 whenever it is awake and on Wi-Fi, as `perch-ink.local`, and advertises a `_perch._tcp`

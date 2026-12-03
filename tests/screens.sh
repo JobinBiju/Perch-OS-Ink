@@ -100,4 +100,11 @@ is "$(echo "$A" | sed -n 2p)" "mac=$(python3 -c "import hmac,hashlib,sys; print(
 is "$(echo "$A" | sed -n 3p)" "print=$(python3 -c "import hmac,hashlib,sys; print(hmac.new(sys.argv[1].encode(), b'perch-fingerprint', hashlib.sha256).hexdigest()[:8])" $K)" "the home's fingerprint"
 is "$(echo "$A" | sed -n 5p)" "good=0 again=3 othername=4 nokey=1 old=3 locked=2 later=0" "nonces, wrong signatures and the lock"
 
+# The code the Perch app scans (Settings > Portal > Connect the Perch app) says the sync address and the home key as
+# a link, each percent-encoded; the screen comes up by a full refresh. Without sync set up there is no code.
+BARE=${SIM%% -root*}
+is "$($BARE -root "$T/inv" -sync https://perch-sync.example.workers.dev/ 'Made+up/key=for the sim&test%0123456789' invite)" "invite=perch://connect?u=https%3A%2F%2Fperch-sync.example.workers.dev&k=Made%2Bup%2Fkey%3Dfor%20the%20sim%26test%250123456789" "the app's invite link"
+is "$($BARE -root "$T/inv2" invite)" "invite=" "no invite without sync"
+$BARE -root "$T/inv" -sync https://perch-sync.example.workers.dev 'Made+up/key=for the sim&test%0123456789' tap:700,360 key:next key:next key:next tap:400,152 tap:200,280 expect:full key:select expect:text
+
 echo "screens tests passed"

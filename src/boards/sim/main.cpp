@@ -5,6 +5,7 @@
 //   swipe:left|right|up|down   from the middle of the screen
 //   swipe:back               from the left edge to the right: back, on every screen
 //   open:photos              the Photos grid
+//   open:connect             the code the Perch app scans (with -sync); invite prints what it says
 //   splash                   the startup screen
 //   auth:<key>               signed requests (sys/reqauth.h) with that made-up key: prints the checks tests/screens.sh reads
 //   work[:n]                 the top screen's slow work (preparing photos): n pieces, or all of it
@@ -290,6 +291,7 @@ static void run(const char *c, const char *prev) {
   auto is = [&](const char *name) { size_t n = strlen(name); return !strncmp(c, name, n) && (c[n] == ':' || !c[n]); };
   if (is("expect")) { if (strcmp(v, panel.last)) { fail((std::string("expected a ") + v + " refresh, got " + panel.last + ", after").c_str(), prev); } return; }
   if (is("log")) { panel.log = true; return; }
+  if (is("invite")) { printf("invite=%s\n", cloud::invite().c_str()); return; }   // what the Connect screen's code says; the simulator's key is a made-up one
   if (is("auth")) {   // signed requests, with a key made up for the test: the published check values, one signature for the test to compute as well, and the rules
     const std::string key = v; using namespace reqauth;
     printf("selftest=%d\nmac=%s\nprint=%s\n", (int)selfTest(), macHex(key, toSign("n1", "POST", "/photo", "a.jpg", "00ff")).c_str(), fingerprint(key).c_str());
@@ -335,6 +337,7 @@ static void run(const char *c, const char *prev) {
   else if (is("open") && !strcmp(v, "settings")) ui::push(&settingsScreen);
   else if (is("open") && !strcmp(v, "books")) ui::push(&reader::libraryScreen);
   else if (is("open") && !strcmp(v, "photos")) ui::push(&gallery::grid);
+  else if (is("open") && !strcmp(v, "connect")) ui::push(&info::connectScreen);
   else if (is("work")) { for (int i = 0, n = *v ? atoi(v) : 1000; i < n && ui::top() && ui::top()->busy(); i++) ui::top()->work(); }   // slow work a board does between touches: so many pieces, or all of it
   else fail("unknown command", c);
   cloud::service(); for (int i = 0; i < 64 && shelf::want; i++) shelf::service();   // the shelf: a file a call on a device, all of them here
