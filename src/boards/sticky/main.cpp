@@ -369,9 +369,11 @@ static void readStatus() {
 // it comes back to the book that was open, or to Home.
 static uint32_t lastActive = 0; static bool stayAwake = false;
 static void goToSleep() {
-  bool reading = book::bk.isOpen();
+  // "In a book" means the page is on the screen, or under a menu opened from it. A book stays loaded after it is left
+  // for Home, so that alone does not say the reader is where to come back to.
+  bool reading = false; for (int i = 0; i < ui::depth; i++) if (ui::stack[i] == &reader::pageScreen) reading = true;
   Serial.printf("sleep: after %lu s idle%s\n", (unsigned long)((millis() - lastActive) / 1000), reading ? ", in a book" : "");
-  if (reading) { book::savePlace(); book::syncPush(); }
+  if (book::bk.isOpen()) { book::savePlace(); book::syncPush(); }
   store::set("resume", reading ? "1" : "0"); store::save();
   if (sticky.card) cardVol.mount();   // the sleep screen's cover may be on the card
   asleep::show(); ui::flush(); cardVol.unmount(); panel.sleep(); touchOn = false; delay(30);   // the cover first, so the press is answered at once
