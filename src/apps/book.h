@@ -681,9 +681,9 @@ inline bool notesSynced() {
   size_t i = j.find("\"items\""); if (i == std::string::npos) return false;
   std::string it;
   while (cloud::nextItem(j, i, it)) {   // each item is a flat object
-    long id = 0, t = 0, del = 0, ch = 0, rel = 0, end = 0, len = 0, pct = 0;
-    if (!cloud::num(it, "id", id) || !id) continue; cloud::num(it, "t", t);
-    if (cloud::num(it, "del", del) && del) { t2.push_back({(uint32_t)id, (uint32_t)t}); continue; }
+    long del = 0, ch = 0, rel = 0, end = 0, len = 0, pct = 0; uint32_t id = 0, t = 0;
+    if (!cloud::unum(it, "id", id) || !id) continue; cloud::unum(it, "t", t);
+    if (cloud::num(it, "del", del) && del) { t2.push_back({id, t}); continue; }
     cloud::num(it, "ch", ch); cloud::num(it, "rel", rel); cloud::num(it, "len", len); cloud::num(it, "pct", pct);
     if (ch < 0 || ch >= (long)bk.chapters.size()) continue;
     std::string k = cloud::str(it, "k");

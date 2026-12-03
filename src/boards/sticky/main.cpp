@@ -440,6 +440,12 @@ static void command() {
       for (auto &p : places) Serial.printf(" [%s]", p.c_str());
       { uint64_t u = 0, t = 0; if (cardVol.usage(u, t)) Serial.printf("\n       card %llu MB, %llu MB free", t >> 20, (t - u) >> 20); else Serial.printf("\n       no card"); uint64_t fu = 0, ft = 0; flashVol.usage(fu, ft); Serial.printf("; flash %llu KB free; %d books", (ft - fu) >> 10, (int)book::lib.size()); } Serial.printf("\n       sleep %d min, full every %d, wifi %d, heap %u KB\n", cfg.sleepMin, cfg.fullEvery, st.wifi, (unsigned)(ESP.getFreeHeap() >> 10));
     }
+    else if (w == "notes") {   // the open book's highlights, bookmarks and removals as stored: ids and times only
+      Serial.printf("notes: now %lu, gen %lu sent %lu, sync \"%s\"\n", (unsigned long)book::epoch(), (unsigned long)cloud::notesGen, (unsigned long)cloud::notesSentGen, cloud::err.c_str());
+      for (auto &n : book::notes) Serial.printf("  h id %lu ch %d rel %d end %d len %d t %lu\n", (unsigned long)n.id, n.ch, n.rel, n.end, n.len, (unsigned long)n.t);
+      for (auto &m : book::marks) Serial.printf("  m id %lu ch %d rel %d t %lu\n", (unsigned long)m.id, m.ch, m.rel, (unsigned long)m.t);
+      for (auto &x : book::tombs) Serial.printf("  x id %lu t %lu\n", (unsigned long)x.id, (unsigned long)x.t);
+    }
     else if (w == "stay") { stayAwake = !stayAwake; Serial.println(stayAwake ? "staying awake until restart" : "sleeping when idle again"); }
     else if (w == "shelf") { shelf::check(); Serial.printf("shelf: checking (last error: %s)\n", shelf::err.c_str()); }
     else if (w == "tz") { store::set("tz", arg(i)); store::save(); Serial.println("tz: saved"); }

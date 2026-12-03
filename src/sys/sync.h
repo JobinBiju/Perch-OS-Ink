@@ -83,6 +83,12 @@ inline bool num(const std::string &j, const char *name, long &v) {
   size_t i = valueAt(j, name); if (i == std::string::npos) return false;
   char *e; const char *s = j.c_str() + i; v = strtol(s, &e, 10); return e != s;
 }
+// ids and times: the whole of 32 bits. A board's long is 32 bits and signed, so num() would stop at 2147483647 and
+// give every id above it that one value.
+inline bool unum(const std::string &j, const char *name, uint32_t &v) {
+  size_t i = valueAt(j, name); if (i == std::string::npos) return false;
+  char *e; const char *s = j.c_str() + i; v = (uint32_t)strtoull(s, &e, 10); return e != s;
+}
 inline std::string str(const std::string &j, const char *name) {
   size_t i = valueAt(j, name); if (i == std::string::npos) return "";
   i = j.find('"', i); if (i == std::string::npos) return "";
