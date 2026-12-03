@@ -313,7 +313,7 @@ inline void shelfSetup() {
   shelf::report = [] {
     scan(); hal::Board &b = hal::board(); uint64_t used = 0, total = 0; hal::Storage *v = b.card && b.card->usage(used, total) && total ? b.card : b.storage;
     if (v != b.card) v->usage(used, total);
-    char n[96]; std::string o = "{\"name\":" + cloud::jsonStr(store::get("name", "Perch Ink")) + ",\"kind\":" + cloud::jsonStr(b.name) + ",\"type\":\"epaper\"";
+    char n[96]; std::string o = "{\"name\":" + cloud::jsonStr(store::get("name", "Perch Ink")) + ",\"kind\":" + cloud::jsonStr(b.name) + ",\"type\":\"epaper\",\"fw\":\"" PERCH_VERSION "\"";
     snprintf(n, sizeof n, ",\"free\":%llu,\"books\":[", (unsigned long long)(total > used ? total - used : 0)); o += n;
     for (size_t i = 0; i < lib.size(); i++) { snprintf(n, sizeof n, "%s{\"f\":%s,\"pct\":%d}", i ? "," : "", cloud::jsonStr(cloud::nameOf(lib[i].path)).c_str(), lib[i].stamp ? lib[i].pct : -1); o += n; }
     snprintf(n, sizeof n, "],\"charging\":%d,\"bat\":%d}", st.external ? 1 : 0, st.batPct); return o + n;

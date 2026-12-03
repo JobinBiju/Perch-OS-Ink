@@ -115,6 +115,7 @@ $RN shelf >/dev/null; is "$(name)" "" "no name of its own until one is given"
 printf '{"ok":true,"rename":"Kitchen Sticky"}' > "$T/rcloud/dev-answer.json"; rm -f "$T/rn/perch.cfg.x"; sed -i.x '/^shrep/d' "$T/rn/perch.cfg"
 $RN shelf >/dev/null; is "$(name)" "Kitchen Sticky" "the new name is kept"
 grep -q '"name":"Kitchen Sticky"' "$T/rcloud/dev.json" || { echo "screens test: the new name is reported at once"; exit 1; }
+grep -q '"fw":"[0-9][0-9.]*"' "$T/rcloud/dev.json" || { echo "screens test: the report says the firmware version"; exit 1; }
 printf '{"rename":"Bad\\u0007name"}' > "$T/rcloud/dev-answer.json"; sed -i.x '/^shrep/d' "$T/rn/perch.cfg"; $RN shelf >/dev/null; is "$(name)" "Kitchen Sticky" "a name with a control character is not taken"
 printf '{"rename":"A name that goes on for far longer than thirty-two bytes"}' > "$T/rcloud/dev-answer.json"; sed -i.x '/^shrep/d' "$T/rn/perch.cfg"; $RN shelf >/dev/null; is "$(name)" "Kitchen Sticky" "a name that is too long is not taken"
 
