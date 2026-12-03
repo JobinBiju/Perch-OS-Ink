@@ -16,6 +16,9 @@
 #include "../../apps/network.h"
 #include "../../sys/shelf.h"
 #include "../../sys/photos.h"
+#include "../../sys/reqauth.h"
+#include <mbedtls/md.h>
+#include <mbedtls/sha256.h>
 
 namespace net {
 
@@ -292,7 +295,7 @@ inline bool service() {
 // code on its screen, the sync service's address and the home key. That is all it does: books come from the shelf.
 // The code is the same one-minute pairing code, with the same lock after five wrong tries. Plain HTTP on the local
 // network, as the LCD Perch's portal is. The key is never sent back or logged.
-WebServer web(80); bool serving = false, named = false; uint32_t servedAt = 0;
+WebServer web(80); bool serving = false, named = false; uint32_t servedAt = 0;   // servedAt: when a request was last let in (0: never)
 static const char SETUP_PAGE[] = R"HTML(<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Perch setup</title>
 <style>*{box-sizing:border-box}::placeholder{color:#6b665e}body{font:16px/1.5 system-ui,sans-serif;background:#f4f2ee;color:#1d1b18;margin:0;padding:32px 16px}form{max-width:480px;margin:auto;background:#fff;border:1px solid #d9d5cc;border-radius:20px;padding:28px;display:flex;flex-direction:column;gap:16px}
 h1{font-size:24px;margin:0}p{margin:0;color:#6b665e}label{display:flex;flex-direction:column;gap:6px;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:#6b665e}
@@ -330,17 +333,41 @@ async function run(){if(busy)return;busy=true;while(queue.length){const {f,b}=qu
 const d=new FormData();d.append("photo",blob,name+".jpg");const r=await fetch("/photo",{method:"POST",body:d}),t=await r.text();if(!r.ok)throw new Error(t);b.textContent="Sent";b.className="ok";sent++}
 catch(x){b.textContent=x.message=="Failed to fetch"?"Device not reached":x.message;b.className="bad"}msg.textContent=sent+(sent==1?" photo":" photos")+" sent"}busy=false;setTimeout(show,2500)}
 </script></html>)HTML";
-struct Upload { uint8_t *buf = nullptr; size_t len = 0; std::string name, err; } up_;
+struct Upload { uint8_t *buf = nullptr; size_t len = 0; std::string name, raw, err; } up_;   // raw: the file name as sent
 bool (*receiving)() = nullptr;   // set by the board: true while the device is showing a screen that takes photos
 static constexpr size_t MAX_PHOTO = 1u << 20;
+// ---- who may ask. The server is up whenever Wi-Fi is, so every route answers one question first: a request signed
+// with the home key (sys/reqauth.h) is taken at any time; an unsigned one only while the Portal screen or Photos is
+// open on the device, as before. Only /info and /auth/nonce answer anybody, and they say nothing private. A request
+// that gets through keeps the device awake a few minutes; one that is turned away does not.
+inline const char *methodName() { return web.method() == HTTP_POST ? "POST" : web.method() == HTTP_GET ? "GET" : "OTHER"; }
+inline bool isSigned() { return web.header("X-Perch-Auth").length() > 0; }
+inline bool openNow() { return pairing::showing || (receiving && receiving()); }
+// 1: signed, and the signature is good. 0: not signed. -1: signed and refused, and the answer has been sent.
+inline int signedBy(const std::string &name, const std::string &bodySha) {
+  if (!isSigned()) return 0;
+  switch (reqauth::check(web.header("X-Perch-Auth").c_str(), cloud::key, methodName(), web.uri().c_str(), name, bodySha)) {
+    case reqauth::OK: servedAt = millis(); return 1;
+    case reqauth::NO_KEY: web.send(401, "text/plain", "no-key: no home key is set on this Perch"); break;
+    case reqauth::LOCKED: web.send(429, "text/plain", "locked: too many wrong signatures, wait a minute"); break;
+    case reqauth::STALE: web.send(401, "text/plain", "nonce: that nonce is used or too old, ask for another"); break;
+    default: web.send(401, "text/plain", "signature: the signature does not match"); Serial.println("web: a signed request was refused"); break;
+  }
+  return -1;
+}
+inline bool allowed(const std::string &name = "", const std::string &bodySha = "") {
+  int by = signedBy(name, bodySha); if (by) return by > 0;
+  if (openNow()) { servedAt = millis(); return true; }
+  web.send(409, "text/plain", "closed: open Photos or the Portal on the device, or sign the request"); return false;
+}
 inline void photoChunk() {
-  HTTPUpload &u = web.upload(); servedAt = millis();
+  HTTPUpload &u = web.upload();
   if (u.status == UPLOAD_FILE_START) {
-    free(up_.buf); up_.buf = nullptr; up_.len = 0; up_.err.clear(); up_.name.clear();
+    free(up_.buf); up_.buf = nullptr; up_.len = 0; up_.err.clear(); up_.name.clear(); up_.raw = u.filename.c_str();
     for (char c : std::string(u.filename.c_str())) if (isalnum((unsigned char)c) || c == '.' || c == '-' || c == '_') up_.name += c;
     if (up_.name.size() > 44) up_.name = up_.name.substr(up_.name.size() - 44);
     if (!photos::isPhoto(up_.name)) up_.err = "Only JPEG pictures are taken.";
-    else if (!receiving || !receiving()) up_.err = "Open Photos on the device first.";
+    else if (!isSigned() && !openNow()) up_.err = "Open Photos on the device first.";   // a signed one is judged when all of it is here
     else if (!(up_.buf = (uint8_t *)ps_malloc(MAX_PHOTO))) up_.err = "The device is out of memory.";
   } else if (u.status == UPLOAD_FILE_WRITE && up_.err.empty()) {
     if (up_.len + u.currentSize > MAX_PHOTO) up_.err = "That picture is too large."; else { memcpy(up_.buf + up_.len, u.buf, u.currentSize); up_.len += u.currentSize; }
@@ -348,6 +375,10 @@ inline void photoChunk() {
 }
 inline void photoDone() {
   if (up_.err.empty() && (up_.len < 100 || up_.buf[0] != 0xFF || up_.buf[1] != 0xD8)) up_.err = "That is not a JPEG picture.";
+  if (isSigned()) {   // signed for this name and exactly these bytes, checked before anything is written
+    if (up_.err.empty() && up_.raw != up_.name) up_.err = "That file name cannot be used: letters, digits, dot, dash and underscore, 44 at most.";
+    if (signedBy(up_.raw, up_.buf ? reqauth::shaHex(up_.buf, up_.len) : "") < 0) { free(up_.buf); up_.buf = nullptr; return; }
+  } else if (up_.err.empty()) servedAt = millis();
   if (up_.err.empty()) {
     if (filesReady) filesReady();
     hal::Storage *v = hal::board().card && hal::board().card->mount() ? hal::board().card : hal::board().storage;
@@ -363,7 +394,8 @@ inline void photoDone() {
 }
 // what is on the device, for the photos page: the names, a thumbnail as a small grey BMP, and taking one off
 inline void photoList() {
-  servedAt = millis(); if (filesReady) filesReady();
+  if (!allowed()) return;
+  if (filesReady) filesReady();
   std::string where, out = "["; std::vector<std::string> found; photos::find(where, found);
   for (auto &n : found) {
     if (out.size() > 1) out += ','; out += '"';
@@ -374,7 +406,9 @@ inline void photoList() {
 }
 inline bool photoName(std::string &name) { name = web.arg("name").c_str(); return photos::isPhoto(name) && name.find('/') == std::string::npos && name.find('\\') == std::string::npos && name.size() < 120; }
 inline void photoThumb() {
-  servedAt = millis(); std::string name; if (!photoName(name)) { web.send(400, "text/plain", "no such photo"); return; }
+  std::string name; bool good = photoName(name);
+  if (!allowed(web.arg("name").c_str())) return;
+  if (!good) { web.send(400, "text/plain", "no such photo"); return; }
   if (filesReady) filesReady();
   std::string where; std::vector<std::string> found; photos::find(where, found); std::vector<uint8_t> px; int w = 0, h = 0;
   if (where.empty() || photos::load(where + "/.cache/" + name + ".pt", px, w, h) != 1) { web.send(404, "text/plain", "not prepared yet"); return; }
@@ -386,9 +420,9 @@ inline void photoThumb() {
   web.sendHeader("Cache-Control", "max-age=600"); web.send_P(200, "image/bmp", (const char *)b.data(), b.size());
 }
 inline void photoRemove() {
-  servedAt = millis(); std::string name;
-  if (!receiving || !receiving()) { web.send(409, "text/plain", "Open Photos on the device first."); return; }
-  if (!photoName(name)) { web.send(400, "text/plain", "no such photo"); return; }
+  std::string name; bool good = photoName(name);
+  if (!allowed(web.arg("name").c_str())) return;
+  if (!good) { web.send(400, "text/plain", "no such photo"); return; }
   if (filesReady) filesReady();
   std::string where; std::vector<std::string> found; photos::find(where, found);
   bool ok = !where.empty() && photos::eraseFile(where, name); if (ok) photos::changed = true;
@@ -397,10 +431,20 @@ inline void photoRemove() {
 }
 inline void portalStart() {
   if (!named) { named = MDNS.begin("perch-ink"); if (named) MDNS.addService("http", "tcp", 80); }
-  static bool routed = false; if (routed) { web.begin(); serving = true; servedAt = millis(); Serial.println("setup: page up"); return; } routed = true;
-  web.on("/", HTTP_GET, [] { servedAt = millis(); web.sendHeader("Cache-Control", "no-store"); web.send_P(200, "text/html", SETUP_PAGE); });
+  if (named) { static bool told = false; if (!told) { told = true; MDNS.addService("perch", "tcp", 80); MDNS.addServiceTxt("perch", "tcp", "type", "epaper"); } }   // what an app looks for
+  static bool routed = false; if (routed) { web.begin(); serving = true; Serial.println("web: up"); return; } routed = true;
+  static const char *keep[] = {"X-Perch-Auth"}; web.collectHeaders(keep, 1);
+  // the two that answer anybody: which Perch this is, and a nonce to sign with
+  web.on("/info", HTTP_GET, [] {
+    std::string j = std::string("{\"name\":\"Perch Ink\",\"type\":\"epaper\",\"firmware\":\"") + PERCH_VERSION + "\",\"host\":\"" + st.host + "\",\"auth\":\"perch-hmac-1\",\"key\":" + (cloud::key.empty() ? "false" : "true")
+                  + ",\"fingerprint\":\"" + reqauth::fingerprint(cloud::key) + "\",\"open\":" + (openNow() ? "true" : "false") + "}";
+    web.sendHeader("Cache-Control", "no-store"); web.send(200, "application/json", j.c_str());
+  });
+  web.on("/auth/nonce", HTTP_GET, [] { web.sendHeader("Cache-Control", "no-store"); if (reqauth::locked()) web.send(429, "text/plain", "locked: too many wrong signatures, wait a minute"); else web.send(200, "text/plain", reqauth::issue().c_str()); });
+  web.on("/", HTTP_GET, [] { if (!allowed()) return; web.sendHeader("Cache-Control", "no-store"); web.send_P(200, "text/html", SETUP_PAGE); });
   web.on("/setup", HTTP_POST, [] {
-    servedAt = millis(); std::string code; for (char c : web.arg("code")) if (isdigit((unsigned char)c)) code += c;
+    if (pairing::showing) servedAt = millis();
+    std::string code; for (char c : web.arg("code")) if (isdigit((unsigned char)c)) code += c;
     std::string url = web.arg("url").c_str(), key = web.arg("key").c_str(), token; while (!url.empty() && (url.back() == '/' || url.back() == ' ')) url.pop_back();
     if (url.compare(0, 8, "https://") != 0 || key.size() < 24 || key.size() > 128) { web.send(400, "text/plain", "Enter an https address and a key of 24 to 128 characters."); return; }
     switch (pairing::tryPair(code, false, token)) {
@@ -414,21 +458,27 @@ inline void portalStart() {
     Serial.println("setup: sync address and key saved from the setup page"); shelf::check(); ui::invalidate();
     web.send(200, "text/plain", "Saved. This Perch syncs your place and notes and collects books from your shelf.");
   });
-  web.on("/photos", HTTP_GET, [] { servedAt = millis(); web.sendHeader("Cache-Control", "no-store"); web.send_P(200, "text/html", PHOTOS_PAGE); });
+  web.on("/photos", HTTP_GET, [] { if (!allowed()) return; web.sendHeader("Cache-Control", "no-store"); web.send_P(200, "text/html", PHOTOS_PAGE); });
   web.on("/photo", HTTP_POST, photoDone, photoChunk);
   web.on("/photos/list", HTTP_GET, photoList); web.on("/photos/thumb", HTTP_GET, photoThumb); web.on("/photos/remove", HTTP_POST, photoRemove);
   web.onNotFound([] { web.send(404, "text/plain", "not found"); });
-  web.begin(); serving = true; servedAt = millis(); Serial.println("setup: page up");
+  web.begin(); serving = true; Serial.println("web: up");
 }
 // from the main loop: true while the page was used lately, so the device stays awake for it
 inline bool portal() {
-  bool want = (pairing::showing || (receiving && receiving())) && up();   // while the Portal screen or Photos is open
-  if (want && !serving) portalStart(); else if (!want && serving) { web.stop(); serving = false; Serial.println("setup: page down"); }
+  // Up whenever Wi-Fi is: listening costs nothing the radio is not already spending. What costs battery is staying
+  // awake, so only a request that was let in, or the Portal screen being opened, holds sleep off, for five minutes.
+  bool want = up();
+  if (want && !serving) portalStart(); else if (!want && serving) { web.stop(); serving = false; Serial.println("web: down"); }
+  static bool shown = false; if (pairing::showing != shown) { shown = pairing::showing; if (shown) servedAt = millis(); }
   if (serving) web.handleClient();
-  return serving && millis() - servedAt < 300000;
+  return serving && servedAt && millis() - servedAt < 300000;
 }
 
 inline void setup(hal::Clock *clock) {
+  // signatures are made with the chip's own library; `auth-test` over serial checks it against the published values
+  reqauth::sha256 = [](const uint8_t *p, size_t n, uint8_t out[32]) { mbedtls_sha256(p, n, out, 0); };
+  reqauth::hmac = [](const std::string &key, const std::string &msg, uint8_t out[32]) { mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), (const uint8_t *)key.data(), key.size(), (const uint8_t *)msg.data(), msg.size(), out); };
   snprintf(st.host, sizeof st.host, "perch-ink.local"); rtc = clock; network::connect = connect; network::forget = forget; network::rescan = rescan;
   radiosChanged = [] { begin(); if (!wanted) { st.wifi = false; ui::invalidate(); } };
   cloud::http = http; shelf::fetch = fetch; sp::load(); spotify::command = sp::command; begin();

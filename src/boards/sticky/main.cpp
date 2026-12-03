@@ -406,6 +406,7 @@ static void command() {
     else if (w == "spc") { net::sp::clientId = arg(i); net::sp::save(); Serial.println("spotify: client id saved"); }   // from tools/spotify_link.py
     else if (w == "sp") { net::sp::refresh = arg(i); net::sp::save(); Serial.println(net::sp::linked() ? "spotify: linked" : "spotify: token saved, client id still missing"); ui::invalidate(); }
     else if (w == "sp-state") Serial.printf("spotify: %s, client id %u chars, sign-in %u chars, screen %s, last answer \"%s\"\n", net::sp::linked() ? "linked" : "not linked", (unsigned)net::sp::clientId.size(), (unsigned)net::sp::refresh.size(), ui::top() == &spotify::spotifyScreen ? "showing" : "not showing", net::sp::err.c_str());   // lengths only, never the values
+    else if (w == "auth-test") Serial.printf("auth: this board's SHA-256 and HMAC %s the published values\n", reqauth::selfTest() ? "give" : "DO NOT give");
     else if (w == "sp-off") { net::sp::clientId.clear(); net::sp::refresh.clear(); net::sp::save(); now.valid = false; Serial.println("spotify: sign-in removed"); ui::invalidate(); }
     else if (w == "get") {   // get <http address> <file>: a large file straight into storage (a dictionary, say). The screen waits meanwhile.
       // the connection is declared first so it outlives the request that uses it

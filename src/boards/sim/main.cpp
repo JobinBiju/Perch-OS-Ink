@@ -6,6 +6,7 @@
 //   swipe:back               from the left edge to the right: back, on every screen
 //   open:photos              the Photos grid
 //   splash                   the startup screen
+//   auth:<key>               signed requests (sys/reqauth.h) with that made-up key: prints the checks tests/screens.sh reads
 //   work[:n]                 the top screen's slow work (preparing photos): n pieces, or all of it
 //   pull                     swipe down from the status bar: the control centre
 //   key:prev|next|select     keylong:...
@@ -53,6 +54,7 @@
 #include "../../sys/tilt.h"
 #include "../../apps/photos.h"
 #include "../../apps/splash.h"
+#include "../../sys/reqauth.h"
 #include <math.h>
 
 // ---- minimal PNG writer: 8-bit greyscale, stored (uncompressed) deflate blocks ----
@@ -288,6 +290,21 @@ static void run(const char *c, const char *prev) {
   auto is = [&](const char *name) { size_t n = strlen(name); return !strncmp(c, name, n) && (c[n] == ':' || !c[n]); };
   if (is("expect")) { if (strcmp(v, panel.last)) { fail((std::string("expected a ") + v + " refresh, got " + panel.last + ", after").c_str(), prev); } return; }
   if (is("log")) { panel.log = true; return; }
+  if (is("auth")) {   // signed requests, with a key made up for the test: the published check values, one signature for the test to compute as well, and the rules
+    const std::string key = v; using namespace reqauth;
+    printf("selftest=%d\nmac=%s\nprint=%s\n", (int)selfTest(), macHex(key, toSign("n1", "POST", "/photo", "a.jpg", "00ff")).c_str(), fingerprint(key).c_str());
+    auto sign = [&](const std::string &n, const char *name) { return n + "." + macHex(key, toSign(n, "POST", "/photos/remove", name, "")); };
+    std::string n = issue(); printf("nonce=%d\n", (int)n.size());
+    printf("good=%d ", (int)check(sign(n, "a.jpg"), key, "POST", "/photos/remove", "a.jpg", ""));
+    printf("again=%d ", (int)check(sign(n, "a.jpg"), key, "POST", "/photos/remove", "a.jpg", ""));   // a nonce is good once
+    n = issue(); printf("othername=%d ", (int)check(sign(n, "a.jpg"), key, "POST", "/photos/remove", "b.jpg", ""));   // signed for another photo
+    printf("nokey=%d ", (int)check(sign(issue(), "a.jpg"), "", "POST", "/photos/remove", "a.jpg", ""));
+    n = issue(); fakeMs += 31000; printf("old=%d ", (int)check(sign(n, "a.jpg"), key, "POST", "/photos/remove", "a.jpg", ""));
+    for (int i = 0; i < 4; i++) check(issue() + ".00", key, "POST", "/photos/remove", "a.jpg", "");   // with the one above, five wrong in a row
+    printf("locked=%d ", (int)check(sign(issue(), "a.jpg"), key, "POST", "/photos/remove", "a.jpg", ""));
+    fakeMs += 61000; printf("later=%d\n", (int)check(sign(issue(), "a.jpg"), key, "POST", "/photos/remove", "a.jpg", ""));
+    return;
+  }
   if (is("book")) {
     if (book::bk.isOpen()) printf("ch=%d page=%d/%d size=%d face=%d off=%d pct=%d lib=%d\n", book::bk.ch, book::bk.page + 1, book::bk.npages(), book::bk.size, book::bk.family, (int)(book::bk.pageStart(book::bk.page) - book::bk.data.data()), book::bk.percent(), (int)book::lib.size());
     else printf("closed lib=%d\n", (int)book::lib.size());

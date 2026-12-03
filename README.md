@@ -96,6 +96,70 @@ Perch, so one portal page lists and fills both). The board's server must report 
 since the portal page sends the large `name.cvl` cover only to such devices, accept `.cvl` uploads, and delete
 `name.cvl` with its book.
 
+## The Sticky's own web server
+
+The Sticky answers on port 80 whenever it is awake and on Wi-Fi, as `perch-ink.local`, and advertises a `_perch._tcp`
+service (TXT `type=epaper`) for an app to find. It is plain HTTP on the local network. A sleeping Sticky answers
+nothing: it has to be woken first.
+
+Two routes answer anybody and say nothing private:
+
+| Route | Answer |
+|---|---|
+| `GET /info` | JSON: `name`, `type` (`"epaper"`), `firmware`, `host`, `auth` (`"perch-hmac-1"`), `key` (whether a home key is set), `fingerprint`, `open` (whether unsigned requests are being taken now) |
+| `GET /auth/nonce` | a nonce as text, 32 hex digits; `429` while signed requests are locked |
+
+`fingerprint` is the first 8 hex digits of `HMAC-SHA256(home key, "perch-fingerprint")`: the same on every device
+that holds the same key, so an app can tell that a board belongs to its home before it signs anything.
+
+Every other route is taken in one of two ways:
+
+- **Unsigned**, only while the Portal screen or Photos is open on the device (otherwise `409 closed: ...`). This is
+  what the pages at `/` (sync set-up, which also needs the 6-digit code) and `/photos` use from a browser.
+- **Signed with the home key**, at any time the board is awake. No code, and no screen has to be open.
+
+| Route | Does | `name` | body hash |
+|---|---|---|---|
+| `GET /photos/list` | JSON array of the photo file names | empty | empty |
+| `GET /photos/thumb?name=<file>` | that photo's thumbnail, an 8-bit grey BMP up to 136 px on its short side; `404` until the board has prepared it | the file name | empty |
+| `POST /photo` | takes one JPEG as `multipart/form-data`, field `photo`, up to 1 MB; a baseline JPEG no larger than 800 px on its long side is what the board shows best | the part's file name | SHA-256 of the file's bytes |
+| `POST /photos/remove` | form field `name=<file>`: deletes that photo | the file name | empty |
+
+### Signing a request (`perch-hmac-1`)
+
+1. `GET /auth/nonce`. A nonce is good for one request and for 30 seconds; the board keeps the last four.
+2. Build the string to sign, five lines joined by `\n` (no trailing newline):
+
+   ```
+   <nonce>
+   <METHOD>            GET or POST
+   <path>              as sent, without the query string, e.g. /photos/thumb
+   <name>              the file name the request is about, or empty
+   <body hash>         lower-case hex SHA-256 of the uploaded file, or empty
+   ```
+
+3. Send the header `X-Perch-Auth: <nonce>.<hex HMAC-SHA256(home key, string to sign)>`. The key itself is never sent.
+
+The query string is not signed as text, because the board's server does not expose it as it was sent; the one
+parameter there is, `name`, is signed as its own line. An upload's file name must already be made of letters, digits,
+`.`, `-` and `_`, end in `.jpg` or `.jpeg`, and be at most 44 characters: a signed name is never altered, so one that
+would need altering is refused with `400`. An upload is held in memory, and its signature and hash are checked before
+any file is written, so a refused upload leaves nothing behind.
+
+| Answer | Meaning |
+|---|---|
+| `401 nonce: ...` | the nonce is unknown, used or older than 30 s: fetch another and sign again. Nothing is held against the caller |
+| `401 signature: ...` | the signature does not match (wrong key, or a different method, path, name or body) |
+| `401 no-key: ...` | no home key is set on the board (`"key": false` in `/info`) |
+| `429 locked: ...` | five wrong signatures in a row: signed requests and nonces are refused for a minute. Unsigned requests from the browser pages are not affected |
+| `409 closed: ...` | an unsigned request while neither Photos nor the Portal screen is open |
+
+Every attempt uses up its nonce, right or wrong, so each signed request costs one extra round trip. A request that is
+let in keeps the board awake for five minutes; one that is refused does not, and neither do `/info` and `/auth/nonce`.
+The code is `src/sys/reqauth.h` (the rules, with a plain SHA-256 and HMAC the simulator uses) and
+`src/boards/sticky/net.h` (the routes; the board signs with mbedtls). `tests/screens.sh` checks the rules against
+Python's `hmac`, and the serial line `auth-test` checks the board's own hashing against published values.
+
 ## Layout
 
 ```

@@ -90,4 +90,14 @@ is "$(wc -c < "$P/photos/.cache/sample-01-hills.jpg.vl" | tr -d ' ')" 96000 "a v
 is "$(od -An -tu1 -j2 -N4 "$P/photos/.cache/sample-11-turned.jpg.pv" | awk 'NF {print ($1+$2*256 > $3+$4*256)}')" 1 "a photo stored sideways is turned upright"
 is "$(wc -c < "$P/photos/.cache/sample-12-progressive.jpg.pv" | tr -d ' ')" 6 "a progressive JPEG is marked as one that cannot be shown"
 
+# Signed requests (sys/reqauth.h), with a key made up here. The hashing gives the published values; a signature is
+# what Python's own HMAC makes of the same five lines; a nonce works once, for one request, for half a minute; five
+# wrong signatures lock it for a minute. Results: 0 accepted, 1 no key, 2 locked, 3 nonce gone, 4 wrong.
+K=test-key-made-up-for-the-simulator-0123
+A=$(${SIM%% -root*} auth:$K)
+is "$(echo "$A" | sed -n 1p)" "selftest=1" "SHA-256 and HMAC give the published values"
+is "$(echo "$A" | sed -n 2p)" "mac=$(python3 -c "import hmac,hashlib,sys; print(hmac.new(sys.argv[1].encode(), b'n1\nPOST\n/photo\na.jpg\n00ff', hashlib.sha256).hexdigest())" $K)" "the signature is HMAC-SHA256 of the five lines"
+is "$(echo "$A" | sed -n 3p)" "print=$(python3 -c "import hmac,hashlib,sys; print(hmac.new(sys.argv[1].encode(), b'perch-fingerprint', hashlib.sha256).hexdigest()[:8])" $K)" "the home's fingerprint"
+is "$(echo "$A" | sed -n 5p)" "good=0 again=3 othername=4 nokey=1 old=3 locked=2 later=0" "nonces, wrong signatures and the lock"
+
 echo "screens tests passed"
