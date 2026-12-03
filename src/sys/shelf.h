@@ -3,7 +3,7 @@
 // (github.com/JobinBiju/Perch-Cloud, whose README is the contract).
 //   GET <url>/v1/shelf          {"items":[{"f":"book.txt","size":..,"t":..} | {"f":..,"del":1,"t":..}]}
 //   GET <url>/v1/shelf/<file>   the bytes
-//   PUT <url>/v1/dev/<id>       this device's report of itself, for the portal
+//   PUT <url>/v1/dev/<id>       this device's report of itself, for the portal; the answer may carry "rename", a new name for it
 // A file is book.txt or a sidecar (.cov, .cvl, .img). The `t` last applied for each name is kept in shelf.cfg, so a
 // file is fetched once per upload and a book deleted on the device stays deleted. check() asks for a pass; the board's
 // network service calls service(), which downloads at most one file a call so the screen is never held for long.
@@ -60,7 +60,20 @@ inline void sendReport() {
   char tag[40]; snprintf(tag, sizeof tag, "%lx", (unsigned long)h);
   long last = atol(store::get("shrept", "0").c_str());
   if (store::get("shreph") == tag && now - (uint32_t)last < REPORT_S) return;
-  std::string out; if (cloud::http("PUT", cloud::url + "/v1/dev/" + id, cloud::key, body, out) == 200) { store::set("shreph", tag); store::set("shrept", std::to_string(now)); store::save(); }
+  std::string out; if (cloud::http("PUT", cloud::url + "/v1/dev/" + id, cloud::key, body, out) != 200) return;
+  store::set("shreph", tag); store::set("shrept", std::to_string(now));
+  // A new name for this device, given in the phone app, comes back with the answer until a report carries it. It is
+  // kept with the settings and reported at once, so the service stops offering it.
+  std::string name = cloud::str(out, "rename"); bool ok = !name.empty() && name.size() <= 32 && name != store::get("name", "Perch Ink");
+  for (unsigned char c : name) if (c < 32 || c == 127) ok = false;
+  { size_t at = out.find("\"rename\""), end = at == std::string::npos ? at : out.find('"', out.find('"', at + 8) + 1);   // a \u escape is how a control character would arrive: not taken
+    while (end != std::string::npos && end && out[end - 1] == '\\') end = out.find('"', end + 1);
+    if (at != std::string::npos && out.substr(at, end == std::string::npos ? end : end - at).find("\\u") != std::string::npos) ok = false; }
+  if (ok) {
+    store::set("name", name); changed = true;
+    body = report(); if (cloud::http("PUT", cloud::url + "/v1/dev/" + id, cloud::key, body, out) != 200) store::set("shreph", "");   // not told yet: the next check tells it
+  }
+  store::save();
 }
 
 // one pass over the shelf; true when a file was downloaded and more may be waiting

@@ -107,4 +107,15 @@ is "$($BARE -root "$T/inv" -sync https://perch-sync.example.workers.dev/ 'Made+u
 is "$($BARE -root "$T/inv2" invite)" "invite=" "no invite without sync"
 $BARE -root "$T/inv" -sync https://perch-sync.example.workers.dev 'Made+up/key=for the sim&test%0123456789' tap:700,360 key:next key:next key:next tap:400,152 tap:200,280 expect:full key:select expect:text
 
+# A name given in the phone app comes back in the answer to this device's report: it is kept, and reported at once.
+# One with a control character in it, or longer than 32 bytes, is not taken.
+RN="$BARE -root $T/rn -keep -cloud $T/rcloud"; mkdir -p "$T/rcloud" "$T/rn/books"; cp sim-data/flash/books/welcome.* "$T/rn/books/"
+name() { grep "^name " "$T/rn/perch.cfg" | cut -d' ' -f2-; }
+$RN shelf >/dev/null; is "$(name)" "" "no name of its own until one is given"
+printf '{"ok":true,"rename":"Kitchen Sticky"}' > "$T/rcloud/dev-answer.json"; rm -f "$T/rn/perch.cfg.x"; sed -i.x '/^shrep/d' "$T/rn/perch.cfg"
+$RN shelf >/dev/null; is "$(name)" "Kitchen Sticky" "the new name is kept"
+grep -q '"name":"Kitchen Sticky"' "$T/rcloud/dev.json" || { echo "screens test: the new name is reported at once"; exit 1; }
+printf '{"rename":"Bad\\u0007name"}' > "$T/rcloud/dev-answer.json"; sed -i.x '/^shrep/d' "$T/rn/perch.cfg"; $RN shelf >/dev/null; is "$(name)" "Kitchen Sticky" "a name with a control character is not taken"
+printf '{"rename":"A name that goes on for far longer than thirty-two bytes"}' > "$T/rcloud/dev-answer.json"; sed -i.x '/^shrep/d' "$T/rn/perch.cfg"; $RN shelf >/dev/null; is "$(name)" "Kitchen Sticky" "a name that is too long is not taken"
+
 echo "screens tests passed"

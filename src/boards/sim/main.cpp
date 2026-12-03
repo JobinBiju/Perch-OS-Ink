@@ -213,7 +213,11 @@ static int simHttp(const char *method, const std::string &url, const std::string
     FILE *in = fopen((cloudDir + "/shelf/index.json").c_str(), "r"); out = "{\"items\":[]}"; if (!in) return 200;
     out.clear(); char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) out.append(b, n); fclose(in); return 200;
   }
-  if (url.find("/v1/dev/") != std::string::npos) { if (FILE *o = fopen((cloudDir + "/dev.json").c_str(), "w")) { fputs(body.c_str(), o); fclose(o); } out = "{}"; return 200; }
+  if (url.find("/v1/dev/") != std::string::npos) {   // the report is kept for tests to read; dev-answer.json, when there is one, is what the service says back
+    if (FILE *o = fopen((cloudDir + "/dev.json").c_str(), "w")) { fputs(body.c_str(), o); fclose(o); }
+    out = "{}"; if (FILE *a = fopen((cloudDir + "/dev-answer.json").c_str(), "r")) { char b[512]; size_t n = fread(b, 1, sizeof b - 1, a); b[n] = 0; fclose(a); out = b; }
+    return 200;
+  }
   std::string f = cloudDir + "/" + url.substr(url.find_last_of('/') + 1) + ".json", cur;
   if (url.find("/v1/notes/") != std::string::npos) f = cloudDir + "/" + url.substr(url.find_last_of('/') + 1) + ".notes.json";
   if (FILE *in = fopen(f.c_str(), "r")) { char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) cur.append(b, n); fclose(in); }

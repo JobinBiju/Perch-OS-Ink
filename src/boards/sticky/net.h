@@ -436,7 +436,7 @@ inline void portalStart() {
   static const char *keep[] = {"X-Perch-Auth"}; web.collectHeaders(keep, 1);
   // the two that answer anybody: which Perch this is, and a nonce to sign with
   web.on("/info", HTTP_GET, [] {
-    std::string j = std::string("{\"name\":\"Perch Ink\",\"type\":\"epaper\",\"firmware\":\"") + PERCH_VERSION + "\",\"host\":\"" + st.host + "\",\"auth\":\"perch-hmac-1\",\"key\":" + (cloud::key.empty() ? "false" : "true")
+    std::string j = std::string("{\"name\":") + cloud::jsonStr(store::get("name", "Perch Ink")) + ",\"type\":\"epaper\",\"firmware\":\"" + PERCH_VERSION + "\",\"host\":\"" + st.host + "\",\"auth\":\"perch-hmac-1\",\"key\":" + (cloud::key.empty() ? "false" : "true")
                   + ",\"fingerprint\":\"" + reqauth::fingerprint(cloud::key) + "\",\"open\":" + (openNow() ? "true" : "false") + "}";
     web.sendHeader("Cache-Control", "no-store"); web.send(200, "application/json", j.c_str());
   });

@@ -64,9 +64,9 @@ struct About : Screen {
   void draw() override {
     bool p = portrait(); hal::Board &b = hal::board(); char s[48]; uint64_t used = 0, total = 0;
     cv.clear(); statusBar(); navHeader("About");
-    std::string v[10]; static const char *const K[10] = {"Board", "Display", "Wi-Fi", "IP", "Signal", "Portal", "Location", "Battery", "Sensor", "Books"};
-    v[0] = b.name; v[1] = "800 × 480 · 4 greys"; v[2] = st.wifi ? st.ssid : "Off"; v[3] = st.wifi ? st.ip : "-";
-    snprintf(s, sizeof s, "%d dBm", st.rssi); v[4] = st.wifi ? s : "-"; v[5] = "perch.local"; v[6] = cfg.city;
+    std::string v[10]; static const char *const K[10] = {"Name", "Board", "Display", "Wi-Fi", "IP", "Signal", "Location", "Battery", "Sensor", "Books"};
+    v[0] = store::get("name", "Perch Ink"); v[1] = b.name; v[2] = "800 × 480 · 4 greys"; v[3] = st.wifi ? st.ssid : "Off"; v[4] = st.wifi ? st.ip : "-";   // the name is this device's own, given in the phone app
+    snprintf(s, sizeof s, "%d dBm", st.rssi); v[5] = st.wifi ? s : "-"; v[6] = cfg.city;
     snprintf(s, sizeof s, "%d.%02d V · %d%%", st.batMv / 1000, st.batMv % 1000 / 10, st.batPct); v[7] = s;
     if (st.envValid) { snprintf(s, sizeof s, "%.1f° · %d%%", st.inTemp, (int)(st.inHum + 0.5f)); v[8] = s; } else v[8] = "None";
     hal::Storage *vol = b.card ? b.card : b.storage; if (vol && vol->usage(used, total)) v[9] = std::string(b.card ? "SD · " : "Flash · ") + bytes(total - used) + " free";
