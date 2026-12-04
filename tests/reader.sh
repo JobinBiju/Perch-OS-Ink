@@ -204,4 +204,12 @@ $SIM -root "$T/dm" -keep -cloud "$T/dmc" $OPEN tick swipe:back >/dev/null; $SIM 
 DM="$(cat "$T/dmc/welcome.txt.notes.json")"
 echo "$DM" | grep -q '"id":900,"del":1' || { echo "reader test: the second id of a doubled bookmark is removed on the service: $DM"; exit 1; }
 echo "$DM" | grep -q '"id":500,"k":"m"' && echo "$DM" | grep -q '"id":700,"k":"m"' || { echo "reader test: the first id and other bookmarks stay: $DM"; exit 1; }
+# a cover that landed on the internal volume while its book went to the card is moved beside the book at the next
+# shelf check, and a new book's files all go to the card
+mkdir -p "$T/ru/books" "$T/ruc/books" "$T/rucl/shelf"; cp $SB/welcome.txt "$T/ruc/books/"; cp $SB/welcome.cov "$T/ru/books/"
+cp $SB/welcome.txt "$T/rucl/shelf/late.txt"; cp $SB/welcome.cov "$T/rucl/shelf/late.cov"
+printf '{"items":[{"f":"late.txt","size":%s,"t":7},{"f":"late.cov","size":%s,"t":7}]}' "$(sz $SB/welcome.txt)" "$(sz $SB/welcome.cov)" > "$T/rucl/shelf/index.json"
+$SIM -root "$T/ru" -card "$T/ruc" -keep -cloud "$T/rucl" open:books >/dev/null
+[ -e "$T/ruc/books/welcome.cov" ] && [ ! -e "$T/ru/books/welcome.cov" ] || { echo "reader test: a cover apart from its book is moved beside it"; exit 1; }
+[ -e "$T/ruc/books/late.txt" ] && [ -e "$T/ruc/books/late.cov" ] || { echo "reader test: a shelf book and its cover go to the same volume"; exit 1; }
 echo "reader tests passed"

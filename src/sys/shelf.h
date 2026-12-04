@@ -76,10 +76,40 @@ inline void sendReport() {
   store::save();
 }
 
+// A sidecar on one volume whose book is on the other is moved beside its book: that is where covers are looked for.
+// (Before the card was mounted at the start of each pass, where a file went depended on whether the card happened to
+// be on at that moment, so a book's cover could land on the internal volume and its text on the card.)
+inline void reunite() {
+  hal::Board &b = hal::board(); if (!b.card || !b.storage) return;
+  for (int k = 0; k < 2; k++) {
+    std::string from = std::string((k ? b.card : b.storage)->root()) + "/books", to = std::string((k ? b.storage : b.card)->root()) + "/books";
+    std::vector<std::string> move;
+    if (DIR *d = opendir(from.c_str())) {
+      while (dirent *e = readdir(d)) {
+        std::string f = e->d_name; if (!wanted(f) || f.compare(f.size() - 4, 4, ".txt") == 0) continue;
+        std::string txt = f.substr(0, f.size() - 4) + ".txt";
+        if (sizeOf(from + "/" + txt) < 0 && sizeOf(to + "/" + txt) >= 0) move.push_back(f);
+      }
+      closedir(d);
+    }
+    for (auto &f : move) {
+      FILE *in = fopen((from + "/" + f).c_str(), "rb"), *out = in ? fopen((to + "/" + f + ".part").c_str(), "wb") : nullptr; bool ok = in && out; static char buf[4096]; size_t n;
+      while (ok && (n = fread(buf, 1, sizeof buf, in)) > 0) ok = fwrite(buf, 1, n, out) == n;
+      if (in) fclose(in); if (out) ok = !fclose(out) && ok;
+      if (ok) { remove((to + "/" + f).c_str()); ok = !rename((to + "/" + f + ".part").c_str(), (to + "/" + f).c_str()); }
+      if (ok) { remove((from + "/" + f).c_str()); changed = true; } else remove((to + "/" + f + ".part").c_str());
+    }
+  }
+}
+
 // one pass over the shelf; true when a file was downloaded and more may be waiting
 inline bool pass() {
   std::string out; int code = cloud::http("GET", cloud::url + "/v1/shelf", cloud::key, "", out);
   if (code != 200) { err = "shelf " + std::to_string(code); return false; }
+  // The card is switched off whenever the screen is drawn, which may have happened while the request was out. It is
+  // put back before anything is decided: where a file goes, and what is already here, must not depend on that.
+  if (hal::board().card) hal::board().card->mount();
+  reunite();
   err.clear(); std::map<std::string, long> done = load(); bool dirty = false, more = false; std::string open = openBook ? openBook() : "";
   std::string openStem = open.size() > 4 ? open.substr(0, open.size() - 4) : "\x01";
   size_t at = out.find("\"items\""); if (at == std::string::npos) return false;
