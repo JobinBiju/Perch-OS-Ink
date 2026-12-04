@@ -46,13 +46,14 @@ struct StickyPanel : hal::Panel {
   // The controller forgets both of its frames whenever it is reset or put to sleep: what it wakes with is noise.
   // ramValid is true only while it has stayed awake since both were last sent whole; only then may rows be skipped.
   bool ramValid = false;
-  // An experiment (the "lut" serial line; never stored, so a restart ends it): fast updates drawn with a short waveform
-  // of our own in place of the controller's 470 ms one. A pixel that does not change gets no voltage at all; one
+  // Updates that only add dark pixels (typed characters, a mark appearing) are drawn with a short waveform of our own
+  // in place of the controller's 470 ms one: about 250 ms an update against 570. On unless "lut off" is typed on the
+  // serial line, which is remembered; the other "lut" settings are for experiments and last until a restart. A pixel that does not change gets no voltage at all; one
   // that changes is driven one way for lutFrames frames, lutPasses times over. The table goes into the controller's
   // working memory only (0x32), is sent again before each use, and any factory update loads the factory one back.
   // The drive voltages are never set here: the factory waveform is loaded first, without drawing, and they stay as
   // that leaves them. Shorter drive means weaker contrast and more ghosting.
-  bool lutOn = false, lutSwap = false, lutText = false, lutAdd = true;   // lutAdd: only for updates that add dark and erase nothing (erasing left ghosts even at 200 ms)
+  bool lutOn = true, lutSwap = false, lutText = true, lutAdd = true;   // lutAdd: only for updates that add dark and erase nothing (erasing left ghosts even at 200 ms)
    int lutFrames = 12, lutPasses = 1, lutWhite = 0; uint8_t lutRate = 0x8F;   // lutWhite: more frames for pixels going light only (seen: 12 frames draw dark well but leave what they erase as a grey ghost)
   void loadLut() {
     uint8_t t[105] = {0};   // five rows of voltage choices (kept dark, dark to light, light to dark, kept light, common), ten timing groups, five frame rates
@@ -432,7 +433,7 @@ static void command() {
     }
     else if (w == "lut") {   // lut on|off, lut frames n, lut passes n, lut swap 0|1, lut text 0|1, lut rate n: the short-waveform experiment
       std::string n = arg(i), v = arg(i); int x = (int)strtol(v.c_str(), nullptr, 0);
-      if (n == "on") panel.lutOn = true; else if (n == "off") panel.lutOn = false;
+      if (n == "on" || n == "off") { panel.lutOn = n == "on"; store::set("lut", panel.lutOn ? "1" : "0"); store::save(); }
       else if (n == "time") { for (int f : {1, 6, 12, 24, 40}) { int keep = panel.lutFrames; panel.lutFrames = f; Serial.printf("lut: %d frames -> %lu ms\n", f, (unsigned long)panel.timeLut()); panel.lutFrames = keep; } ui::refresher.forceFull = true; ui::invalidate(); }
       else if (n == "frames") panel.lutFrames = x < 1 ? 1 : x > 40 ? 40 : x;
       else if (n == "white") panel.lutWhite = x < 0 ? 0 : x > 60 ? 60 : x;
@@ -516,7 +517,7 @@ void setup() {
   uint32_t t0 = millis(); bool fs = flashVol.mount(); Serial.printf("flash: %s in %lu ms, %u KB free\n", fs ? "mounted" : "FAILED", (unsigned long)(millis() - t0), fs ? (unsigned)((LittleFS.totalBytes() - LittleFS.usedBytes()) >> 10) : 0);
   if (cardVol.mount()) sticky.card = &cardVol;   // a second library, and where new books go
   if (fs) { firstBooks(); store::begin("/flash"); store::loadSettings(); pairing::load(); cloud::load(); book::loadLast(); }
-  if (fs) { panel.fastTemp = atoi(store::get("fasttemp", "-1").c_str()); panel.optAwake = store::get("optawake", "1") == "1"; panel.optTemp = store::get("opttemp", "1") == "1"; panel.optRows = store::get("optrows", "1") == "1"; panel.optBooster = store::get("optbooster", "1") == "1"; }
+  if (fs) { panel.fastTemp = atoi(store::get("fasttemp", "-1").c_str()); panel.optAwake = store::get("optawake", "1") == "1"; panel.lutOn = store::get("lut", "1") == "1"; panel.optTemp = store::get("opttemp", "1") == "1"; panel.optRows = store::get("optrows", "1") == "1"; panel.optBooster = store::get("optbooster", "1") == "1"; }
   if (fs && sticky.card) {   // the free space as last counted, if that was within a day
     uint32_t e = 0; rtc.now(e); uint32_t at = strtoul(store::get("cardat", "0").c_str(), nullptr, 10);
     if (at && e && e - at < 86400) { cardVol.used = (uint64_t)strtoul(store::get("cardused", "0").c_str(), nullptr, 10) << 10; cardVol.counted = true; }
