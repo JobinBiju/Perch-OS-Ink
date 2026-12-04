@@ -8,8 +8,8 @@
 // The Worker reads MangaDex for these (its pages are progressive JPEGs, which the board cannot decode) and turns them
 // into what the board can. The board never talks to MangaDex itself.
 // On the card: manga/<series>/series (what is known of it), cover.jpg then cover.pl, and <chapter>/ with NN.jpg as
-// downloaded, then NN.pp (the page upright), NN.pa and NN.pb (its top and bottom halves, for the screen turned
-// sideways; a page wider than it is tall has only NN.pa, the whole of it). A prepared file is "MP", width and height
+// downloaded, then NN.pp (the page upright, fitted to the screen) and NN.pl (the page at the full width of the screen
+// turned sideways, taller than it, shown a screen at a time: three stops for a usual page). A prepared file is "MP", width and height
 // (two bytes each, little-endian), then rows of four greys at two bits a pixel, 0 ink to 3 paper, each row PackBits.
 // A followed series gets its newest chapter at once and, after that, every chapter that comes out; any other chapter
 // in its list is fetched when asked for. Once a chapter is read to its end it counts as finished, and only the three
@@ -35,7 +35,8 @@ namespace manga {
 
 static constexpr int KEEP_READ = 3, MAX_PAGES = 200, FAILS = 3;
 static constexpr uint32_t LIST_EVERY_MS = 15 * 60000, CHAPTERS_EVERY_S = 6 * 3600, OPENED_EVERY_S = 10 * 60;
-static constexpr int PW = 480, PH = 800, LW = 800, LH = 480;   // the page upright, and a half with the screen sideways
+static constexpr int PW = 480, PH = 800, LW = 800, LH = 480;   // the page upright; the screen sideways
+static constexpr int MAX_TALL = 4000, OVERLAP = 40;   // a page sideways, at the full width: as tall as it comes, read a screen at a time
 
 enum : uint8_t { WANT = 1, ASKED = 2, FAILED = 4 };
 struct Chapter {
@@ -281,18 +282,18 @@ inline bool writePacked(const std::string &path, const std::vector<uint8_t> &lum
   if (!ok) remove(part.c_str());
   return ok;
 }
-// one page made ready: decoded, then the upright page and the two halves; the download is then removed
+// one page made ready: decoded, then the page sideways and the page upright; the download is then removed
 inline bool preparePage(const Series &s, Chapter &c, int i) {
   std::string src = pagePath(s, c, i, "jpg"); std::vector<uint8_t> lum; int w = 0, h = 0;
   bool ok = photos::decode && photos::decode(src, LW, lum, w, h) && w > 0 && h > 0 && lum.size() >= (size_t)w * h;
-  if (ok && h > w) {
-    int cut = h / 2, over = h / 50;   // the halves overlap a little, so a line of text cut by the middle is whole in one of them
-    ok = writePacked(pagePath(s, c, i, "pa"), lum, w, 0, std::min(h, cut + over), LW, LH) && writePacked(pagePath(s, c, i, "pb"), lum, w, std::max(0, cut - over), h, LW, LH);
-  } else if (ok) { remove(pagePath(s, c, i, "pb").c_str()); ok = writePacked(pagePath(s, c, i, "pa"), lum, w, 0, h, LW, LH); }   // a spread: whole, sideways
+  if (ok) ok = writePacked(pagePath(s, c, i, "pl"), lum, w, 0, h, LW, MAX_TALL);   // sideways: the full width, read in stops
   if (ok) ok = writePacked(pagePath(s, c, i, "pp"), lum, w, 0, h, PW, PH);   // last: its presence says the page is ready
   if (!ok) { remove(src.c_str()); c.got--; fails[c.id]++; if (fails[c.id] >= FAILS) c.flags |= FAILED; return false; }   // a page that cannot be decoded is fetched again, a few times
   remove(src.c_str()); c.ready++; return true;
 }
+// how many screens a page takes sideways, and where the n-th starts: evenly spread so neighbours overlap a little
+inline int stops(int tall) { return tall <= LH ? 1 : (tall - LH + (LH - OVERLAP) - 1) / (LH - OVERLAP) + 1; }
+inline int stopAt(int tall, int k) { int n = stops(tall); return n < 2 ? 0 : (int)((long long)(tall - LH) * k / (n - 1)); }
 inline bool prepareCover(Series &s) {
   std::string src = seriesDir(s) + "/cover.jpg"; std::vector<uint8_t> lum, small; int w = 0, h = 0;
   if (photos::decode && photos::decode(src, 300, lum, w, h) && w > 0 && h > 0) {

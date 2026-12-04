@@ -2,7 +2,8 @@
 // Manga: the series followed in the portal, a series' chapters, and the page viewer. Pages are prepared ahead of
 // time (sys/manga.h), so the viewer reads one packed file and shows it in four greys. Manga reads right to left: a tap
 // on the left of the page, a swipe to the right or Next goes on; the right of the page, a swipe left or Prev goes
-// back. Upright, the whole page; turned sideways, its top half and then its bottom half, larger.
+// back. Upright, the whole page; turned sideways, the page at the full width, a screen at a time (three for a usual
+// page), each overlapping the last a little.
 #include "../ui/ui.h"
 #include "../sys/manga.h"
 #include "../sys/photos.h"
@@ -15,7 +16,7 @@ inline bool packedSize(const std::string &path, int &w, int &h) {
   FILE *f = fopen(path.c_str(), "rb"); if (!f) return false; uint8_t hd[6]; bool ok = fread(hd, 1, 6, f) == 6 && hd[0] == 'M' && hd[1] == 'P'; fclose(f);
   if (ok) { w = hd[2] | hd[3] << 8; h = hd[4] | hd[5] << 8; } return ok && w > 0 && h > 0;
 }
-inline bool drawPacked(const std::string &path, int x, int y) {
+inline bool drawPacked(const std::string &path, int x, int y, int from = 0, int rows = 1 << 20) {   // rows [from, from + rows) of it, at y
   FILE *f = fopen(path.c_str(), "rb"); if (!f) return false;
   static char buf[16384]; setvbuf(f, buf, _IOFBF, sizeof buf);
   uint8_t hd[6]; if (fread(hd, 1, 6, f) != 6 || hd[0] != 'M' || hd[1] != 'P') { fclose(f); return false; }
@@ -27,7 +28,8 @@ inline bool drawPacked(const std::string &path, int x, int y) {
       if (c < 128) { int k = c + 1; if (n + k > stride || fread(row.data() + n, 1, k, f) != (size_t)k) { ok = false; break; } n += k; }
       else if (c > 128) { int k = 257 - c, v = fgetc(f); if (v < 0 || n + k > stride) { ok = false; break; } memset(row.data() + n, v, k); n += k; }
     }
-    if (ok) for (int i = 0; i < w; i++) cv.set(x + i, y + r, (Ink)(((row[i >> 2] >> ((3 - (i & 3)) * 2)) & 3) ^ flip));
+    if (ok && r >= from) for (int i = 0; i < w; i++) cv.set(x + i, y + r - from, (Ink)(((row[i >> 2] >> ((3 - (i & 3)) * 2)) & 3) ^ flip));
+    if (r + 1 >= from + rows) break;
   }
   fclose(f); return ok;
 }
@@ -52,7 +54,7 @@ inline void remember(const manga::Series &s, const manga::Chapter &c, int page) 
 
 // ---- the page viewer ----
 struct Viewer : Screen {
-  std::string sid, cid; int page = 0, half = 0, turns = 0; bool end = false, info = false;
+  std::string sid, cid; int page = 0, stop = 0, turns = 0; bool end = false, info = false;
   manga::Series *series() { return manga::find(sid); }
   manga::Chapter *chapter() { manga::Series *s = series(); if (!s) return nullptr; for (auto &c : s->chapters) if (c.id == cid) return &c; return nullptr; }
   manga::Chapter *following() {   // the chapter after this one: the next one out, which is listed above it
@@ -62,11 +64,12 @@ struct Viewer : Screen {
   }
   void open(manga::Series &s, manga::Chapter &c, bool fromStart = false) {
     sid = s.id; cid = c.id; manga::Place p = manga::place(c.id); page = fromStart || p.done ? 0 : std::min(std::max(p.page, 0), std::max(c.pages - 1, 0));
-    half = 0; end = info = false; turns = 0; if (ui::top() != this) push(this); else invalidate();
+    stop = 0; end = info = false; turns = 0; if (ui::top() != this) push(this); else invalidate();
     remember(s, c, page);
   }
   std::string file(const char *ext) { manga::Series *s = series(); manga::Chapter *c = chapter(); return s && c ? manga::pagePath(*s, *c, page + 1, ext) : ""; }
-  bool halves() { return !portrait() && manga::sizeOf(file("pb")) > 0; }
+  int tall() { int w = 0, h = 0; return !portrait() && packedSize(file("pl"), w, h) ? h : 0; }   // the page sideways, or 0
+  int nstops() { int t = tall(); return t ? manga::stops(t) : 1; }
   bool ready() { manga::Series *s = series(); return s && chapter() && manga::sizeOf(file("pp")) > 0; }
   bool grey() const override { return !end && const_cast<Viewer *>(this)->ready(); }
   void save() {
@@ -77,13 +80,13 @@ struct Viewer : Screen {
   void go(int d) {
     manga::Chapter *c = chapter(); if (!c) return;
     if (end) { if (d < 0) { end = false; invalidate(); } return; }
-    if (d > 0 && halves() && half == 0) { half = 1; invalidate(); return; }
-    if (d < 0 && halves() && half == 1) { half = 0; invalidate(); return; }
+    if (d > 0 && stop + 1 < nstops()) { stop++; invalidate(); return; }
+    if (d < 0 && stop > 0) { stop--; invalidate(); return; }
     int p = page + d;
     if (p >= c->pages) { end = true; manga::Series *s = series(); if (s) manga::finished(*s, *c); save(); invalidate(); return; }
     if (p < 0) return;
     page = p; info = false;
-    half = d < 0 && !portrait() && manga::sizeOf(file("pb")) > 0 ? 1 : 0;   // going back sideways lands on the bottom half
+    stop = d < 0 ? nstops() - 1 : 0;   // going back sideways lands on the foot of the page before
     if (++turns % 5 == 0) save(); else { manga::Series *s = series(); if (s) remember(*s, *c, page); }
     invalidate();
   }
@@ -106,13 +109,14 @@ struct Viewer : Screen {
     if (end) { statusBar(); drawEnd(*c); return; }
     char b[32]; snprintf(b, sizeof b, "Page %d of %d", page + 1, c->pages);
     if (!ready()) { statusBar(); message(IC_IMAGE, (c->flags & manga::FAILED) ? "This page couldn't be fetched" : "This page is on its way", b); return; }
-    std::string f = halves() ? file(half ? "pb" : "pa") : portrait() ? file("pp") : file("pa");
-    if (manga::sizeOf(f) < 0) f = file("pp");   // turned sideways before the halves were made: the page as it is, smaller
-    int w = 0, h = 0;
-    if (!packedSize(f, w, h) || w > W() || h > H() || !drawPacked(f, (W() - w) / 2, (H() - h) / 2)) { cv.clear(); statusBar(); message(IC_IMAGE, "This page can't be shown", b); return; }
+    int w = 0, h = 0, t = tall(); std::string f = t ? file("pl") : file("pp");
+    if (!t && !portrait()) f = file("pp");   // turned sideways before the wide page was made: the page as it is, smaller
+    if (stop >= nstops()) stop = nstops() - 1;
+    int from = t ? manga::stopAt(t, stop) : 0;
+    if (!packedSize(f, w, h) || w > W() || (!t && h > H()) || !drawPacked(f, (W() - w) / 2, t ? 0 : (H() - h) / 2, from, t ? H() : h)) { cv.clear(); statusBar(); message(IC_IMAGE, "This page can't be shown", b); return; }
     // how far through the chapter: a hairline along the foot of the page, filled up to here
     int bw = W() - 48, done = bw * (page + 1) / c->pages; fill(24, H() - 6, bw, 1); fill(24, H() - 8, done, 4);
-    if (halves()) text(F14M, W() - 16, H() - 20, half ? "2/2" : "1/2", RIGHT);
+    if (nstops() > 1) { char sb[8]; snprintf(sb, sizeof sb, "%d/%d", stop + 1, nstops()); int sw = width(F14M, sb) + 12; fillRound(W() - 16 - sw, H() - 34, sw, 20, 10, WHITE); text(F14M, W() - 16 - sw / 2, H() - 24, sb, CENTER); }
     if (info) {   // the chapter and the page, over the top of the page
       fill(0, 0, W(), SB_H + 56, WHITE); statusBar(); rule(0, SB_H + 56, W());
       manga::Series *s = series(); std::string t = (s ? s->title + " \xC2\xB7 " : "") + chapterName(*c);
@@ -137,7 +141,7 @@ struct Viewer : Screen {
       if (e.x < W() / 3) go(1); else if (e.x >= W() * 2 / 3) go(-1); else { info = !info; invalidate(); }
       return true;
     }
-    if (e.type == Ev::Rotate) { half = 0; return false; }
+    if (e.type == Ev::Rotate) { stop = 0; return false; }
     return false;   // Select: back to the series
   }
 } viewer;

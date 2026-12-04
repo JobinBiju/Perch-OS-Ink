@@ -16,20 +16,20 @@ printf '{"items":[%s,%s,%s]}' "$(ch $C3 3 3 1795390000)" "$(ch $C2 2 2 179520000
 # a new follow: its list of chapters, its cover, and the newest chapter only, every page prepared
 is "$($M mangacheck manga)" "series=Sample Series|cover 3:1:3/3/3:0 2:0:0/0/2:0 1:0:0/0/2:0" "a new series brings its newest chapter"
 D="$T/card/manga/$A/$C3"
-[ -s "$D/01.pp" ] && [ -s "$D/03.pa" ] && [ -s "$D/03.pb" ] && [ ! -e "$D/01.jpg" ] || { echo "manga test: a page is prepared upright and in halves, and the download goes"; exit 1; }
+[ -s "$D/01.pp" ] && [ -s "$D/03.pl" ] && [ ! -e "$D/01.jpg" ] || { echo "manga test: a page is prepared upright and sideways, and the download goes"; exit 1; }
 [ -s "$T/card/manga/$A/cover.pl" ] && [ ! -e "$T/card/manga/$A/cover.jpg" ] || { echo "manga test: the cover is prepared"; exit 1; }
 head -c 2 "$D/01.pp" | grep -q MP || { echo "manga test: a prepared page starts MP"; exit 1; }
 W=$(od -An -tu1 -j2 -N4 "$D/01.pp" | awk 'NF{print $1+$2*256 "x" $3+$4*256}'); is "$W" "480x681" "an upright page fills the width"
-W=$(od -An -tu1 -j2 -N4 "$D/01.pa" | awk 'NF{print $1+$2*256 "x" $3+$4*256}'); is "$W" "650x480" "a half fills the height, turned sideways"
+W=$(od -An -tu1 -j2 -N4 "$D/01.pl" | awk 'NF{print $1+$2*256 "x" $3+$4*256}'); is "$W" "800x1136" "sideways, the page fills the width"
 # a chapter that comes out after the follow is fetched by itself; an older one waits to be asked for
 printf '{"items":[%s,%s,%s,%s]}' "$(ch $C4 4 1 1795395000)" "$(ch $C3 3 3 1795390000)" "$(ch $C2 2 2 1795200000)" "$(ch $C1 1 2 1795100000)" > "$T/cloud/manga/$A.json"
 sed -i.x 's/^checked .*/checked 2/' "$T/card/manga/$A/series"
 is "$($M mangacheck manga)" "series=Sample Series|cover 4:1:1/1/1:0 3:1:3/3/3:0 2:0:0/0/2:0 1:0:0/0/2:0" "a new chapter comes by itself"
 is "$($M mangaask:1 manga)" "series=Sample Series|cover 4:1:1/1/1:0 3:1:3/3/3:0 2:0:0/0/2:0 1:1:2/2/2:0" "an older chapter comes when asked for"
-# a wider page has one sideways view, the whole of it
+# a wider page is shorter sideways
 mkdir -p "$T/cloud/manga/$C2"; cp sim-data/manga/spread.jpg "$T/cloud/manga/$C2/1.jpg"
 $M mangaask:2 >/dev/null
-[ -s "$T/card/manga/$A/$C2/01.pa" ] && [ ! -e "$T/card/manga/$A/$C2/01.pb" ] && [ -s "$T/card/manga/$A/$C2/02.pb" ] || { echo "manga test: a spread has one sideways view"; exit 1; }
+W=$(od -An -tu1 -j2 -N4 "$T/card/manga/$A/$C2/01.pl" | awk 'NF{print $1+$2*256 "x" $3+$4*256}'); is "$W" "800x568" "a spread sideways"
 # only the three chapters finished last keep their pages
 $M mangadone:1 mangadone:2 mangadone:3 >/dev/null
 [ -d "$T/card/manga/$A/$C1" ] || { echo "manga test: three finished chapters all stay"; exit 1; }
@@ -50,10 +50,10 @@ printf '{"items":[%s,%s]}' "$(ch $C3 3 3 1795390000)" "$(ch $C2 2 2 1795200000)"
 MU="$SIM -root $U/root -card $U/card -keep -cloud $U/cloud"
 OPENM="open:manga tap:110,200 tap:200,160"
 $MU $OPENM expect:grey >/dev/null
-# sideways, a page is its top half then its bottom half: Next twice reaches page 2; a tap on the left goes on as well
-is "$($MU $OPENM key:next key:next swipe:back manga | sed 's/.*|cover //' | cut -d' ' -f1)" "3:1:3/3/3:1" "sideways, Next shows the bottom half, then the next page"
-is "$($MU $OPENM tap:100,240 tap:100,240 swipe:back manga | sed 's/.*|cover //' | cut -d' ' -f1)" "3:1:3/3/3:2" "a tap on the left goes on (right to left), and the place is kept"
-is "$($MU $OPENM tap:700,240 tap:700,240 swipe:back manga | sed 's/.*|cover //' | cut -d' ' -f1)" "3:1:3/3/3:1" "a tap on the right goes back, through the bottom half"
+# sideways, a page is read in three screens at the full width: Next three times reaches page 2; a tap on the left goes on as well
+is "$($MU $OPENM key:next key:next key:next swipe:back manga | sed 's/.*|cover //' | cut -d' ' -f1)" "3:1:3/3/3:1" "sideways, Next goes down the page, then to the next"
+is "$($MU $OPENM tap:100,240 tap:100,240 tap:100,240 swipe:back manga | sed 's/.*|cover //' | cut -d' ' -f1)" "3:1:3/3/3:2" "a tap on the left goes on (right to left), and the place is kept"
+is "$($MU $OPENM tap:700,240 tap:700,240 swipe:back manga | sed 's/.*|cover //' | cut -d' ' -f1)" "3:1:3/3/3:1" "a tap on the right goes back, to the foot of the page before"
 # upright, one view a page; the last page leads to the end, which finishes the chapter
 is "$($MU rot:1 $OPENM key:next swipe:back manga | sed 's/.*|cover //' | cut -d' ' -f1)" "3:1:3/3/3:2" "upright, Next is the next page, from where reading stopped"
 is "$($MU rot:1 $OPENM key:next swipe:back manga | sed 's/.*|cover //' | cut -d' ' -f1)" "3:1:3/3/3:read" "past the last page the chapter is finished"
