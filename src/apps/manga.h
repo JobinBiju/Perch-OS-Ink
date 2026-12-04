@@ -54,7 +54,7 @@ inline void remember(const manga::Series &s, const manga::Chapter &c, int page) 
 
 // ---- the page viewer ----
 struct Viewer : Screen {
-  std::string sid, cid; int page = 0, stop = 0, turns = 0; bool end = false, info = false;
+  std::string sid, cid; int page = 0, stop = 0, turns = 0, fromPage = 0; uint32_t since = 0; bool end = false, info = false;   // since, fromPage: this stretch of reading
   manga::Series *series() { return manga::find(sid); }
   manga::Chapter *chapter() { manga::Series *s = series(); if (!s) return nullptr; for (auto &c : s->chapters) if (c.id == cid) return &c; return nullptr; }
   manga::Chapter *following() {   // the chapter after this one: the next one out, which is listed above it
@@ -62,9 +62,18 @@ struct Viewer : Screen {
     for (size_t i = 1; i < s->chapters.size(); i++) if (s->chapters[i].id == cid) return &s->chapters[i - 1];
     return nullptr;
   }
+  // the stretch of reading ends (the chapter is left, finished, or the device sleeps): sent as a session
+  void endSession() {
+    manga::Series *s = series(); manga::Chapter *c = chapter(); uint32_t now = manga::epoch();
+    if (s && c && since && now && (page != fromPage || end || now - since >= 30)) manga::addSession(*s, *c, fromPage + 1, end ? c->pages : page + 1, end, since, now);
+    since = 0;
+  }
   void open(manga::Series &s, manga::Chapter &c, bool fromStart = false) {
-    sid = s.id; cid = c.id; manga::Place p = manga::place(c.id); page = fromStart || p.done ? 0 : std::min(std::max(p.page, 0), std::max(c.pages - 1, 0));
-    stop = 0; end = info = false; turns = 0; if (ui::top() != this) push(this); else invalidate();
+    if (since) endSession();
+    sid = s.id; cid = c.id; manga::Place p = manga::place(c.id);
+    if (p.done) { p.done = false; p.page = 0; manga::setPlace(c.id, p); }   // read again: from the start, and finished again at its end
+    page = fromStart ? 0 : std::min(std::max(p.page, 0), std::max(c.pages - 1, 0));
+    stop = 0; end = info = false; turns = 0; since = manga::epoch(); fromPage = page; if (ui::top() != this) push(this); else invalidate();
     remember(s, c, page);
   }
   std::string file(const char *ext) { manga::Series *s = series(); manga::Chapter *c = chapter(); return s && c ? manga::pagePath(*s, *c, page + 1, ext) : ""; }
@@ -76,14 +85,14 @@ struct Viewer : Screen {
     manga::Chapter *c = chapter(); manga::Series *s = series(); if (!c || !s) return;
     manga::Place p = manga::place(cid); p.page = page; p.t = manga::epoch(); manga::setPlace(cid, p); remember(*s, *c, page);
   }
-  void onBack() override { save(); }
+  void onBack() override { save(); endSession(); }
   void go(int d) {
     manga::Chapter *c = chapter(); if (!c) return;
     if (end) { if (d < 0) { end = false; invalidate(); } return; }
     if (d > 0 && stop + 1 < nstops()) { stop++; invalidate(); return; }
     if (d < 0 && stop > 0) { stop--; invalidate(); return; }
     int p = page + d;
-    if (p >= c->pages) { end = true; manga::Series *s = series(); if (s) manga::finished(*s, *c); save(); invalidate(); return; }
+    if (p >= c->pages) { end = true; manga::Series *s = series(); if (s) manga::finished(*s, *c); save(); endSession(); invalidate(); return; }
     if (p < 0) return;
     page = p; info = false;
     stop = d < 0 ? nstops() - 1 : 0;   // going back sideways lands on the foot of the page before
@@ -333,5 +342,8 @@ inline void openLast() {
   for (auto &c : s->chapters) if (c.id == p.substr(sl + 1)) { viewer.open(*s, c); return; }
   seriesScreen.sid = s->id; push(&seriesScreen);
 }
+
+// the device is going to sleep: what was being read is a session too
+inline void sleeping() { if (viewer.since) { viewer.save(); viewer.endSession(); } }
 
 }  // namespace mangaui

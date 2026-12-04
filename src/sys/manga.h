@@ -5,6 +5,7 @@
 //   GET <url>/v1/manga/<id>/chapters   the newest English chapters: {"items":[{"c":..,"n":"112","title":..,"pages":19,"t":..}]}
 //   GET <url>/v1/manga/cover/<id>      the cover, a grey baseline JPEG
 //   GET <url>/v1/manga/page/<c>/<i>    page i (from 1) of chapter c, a grey baseline JPEG 800 px wide
+//   POST <url>/v1/manga/<id>/session   a stretch of reading: {"c":..,"n":"112","from":4,"to":11,"pages":19,"done":0,"start":..,"end":..,"dev":..}
 // The Worker reads MangaDex for these (its pages are progressive JPEGs, which the board cannot decode) and turns them
 // into what the board can. The board never talks to MangaDex itself.
 // On the card: manga/<series>/series (what is known of it), cover.jpg then cover.pl, and <chapter>/ with NN.jpg as
@@ -197,6 +198,38 @@ inline void applyChapters(Series &s, const std::string &out) {
   s.chapters = next; s.checked = epoch() ? epoch() : 1; save(s);   // 1: listed, with no clock to say when
 }
 
+// ---- reading sessions: what was read, from which page to which, when, on this device. The portal and the phone app
+// show them. Kept in manga.sess on the internal volume until the service has them, oldest first, at most fifty ----
+static constexpr int MAX_SESSIONS = 50;
+inline std::string sessPath() { hal::Storage *v = hal::board().storage; return v ? std::string(v->root()) + "/manga.sess" : ""; }
+inline std::vector<std::string> sessions() {
+  std::vector<std::string> out; FILE *f = fopen(sessPath().c_str(), "r"); if (!f) return out;
+  char line[512]; while (fgets(line, sizeof line, f)) { line[strcspn(line, "\r\n")] = 0; if (*line) out.push_back(line); }
+  fclose(f); return out;
+}
+inline void keepSessions(const std::vector<std::string> &v) {
+  std::string p = sessPath(), tmp = p + ".tmp"; if (v.empty()) { remove(p.c_str()); return; }
+  FILE *f = fopen(tmp.c_str(), "w"); if (!f) return; for (auto &l : v) fprintf(f, "%s\n", l.c_str());
+  if (!fclose(f)) { remove(p.c_str()); rename(tmp.c_str(), p.c_str()); } else remove(tmp.c_str());
+}
+// pages from 1; done: read to the end
+inline void addSession(const Series &s, const Chapter &c, int from, int to, bool done, uint32_t start, uint32_t end) {
+  if (!start || !end || sessPath().empty()) return;
+  std::string dev = store::get("devid"); char b[400];
+  snprintf(b, sizeof b, "%s {\"c\":\"%s\",\"n\":\"%s\",\"from\":%d,\"to\":%d,\"pages\":%d,\"done\":%d,\"start\":%lu,\"end\":%lu,\"dev\":\"%s\"}",
+           s.id.c_str(), c.id.c_str(), c.num.c_str(), from, to, c.pages, (int)done, (unsigned long)start, (unsigned long)end, dev.c_str());
+  std::vector<std::string> v = sessions(); v.push_back(b); if ((int)v.size() > MAX_SESSIONS) v.erase(v.begin(), v.end() - MAX_SESSIONS);
+  keepSessions(v); want = true;
+}
+inline bool sendSession() {   // the oldest one; true when one was tried
+  std::vector<std::string> v = sessions(); if (v.empty()) return false;
+  size_t sp = v[0].find(' '); std::string id = v[0].substr(0, sp), out;
+  if (sp == std::string::npos || !safeId(id)) { v.erase(v.begin()); keepSessions(v); return true; }
+  int code = cloud::http("POST", cloud::url + "/v1/manga/" + id + "/session", cloud::key, v[0].substr(sp + 1), out);
+  if (code == 200 || (code >= 400 && code < 500)) { v.erase(v.begin()); keepSessions(v); return true; }   // taken, or never will be
+  err = "session " + std::to_string(code); return false;   // later
+}
+
 // ---- the network, one request a call ----
 inline bool chaptersDue(const Series &s) {
   uint32_t now = epoch(); if (!s.checked) return true; if (!now) return false;
@@ -224,6 +257,7 @@ inline bool pass() {
     if (code != 200) { err = "manga list " + std::to_string(code); return false; }
     if (!card()) return false; applyList(out); err.clear(); return true;
   }
+  if (sendSession()) return true;
   for (auto &s : all) if (chaptersDue(s)) {
     int code = cloud::http("GET", cloud::url + "/v1/manga/" + s.id + "/chapters", cloud::key, "", out);
     if (!card()) return false;

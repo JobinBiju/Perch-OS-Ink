@@ -223,6 +223,10 @@ static int simHttp(const char *method, const std::string &url, const std::string
     FILE *in = fopen((cloudDir + "/shelf/index.json").c_str(), "r"); out = "{\"items\":[]}"; if (!in) return 200;
     out.clear(); char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) out.append(b, n); fclose(in); return 200;
   }
+  if (url.find("/v1/manga/") != std::string::npos && url.find("/session") != std::string::npos) {   // reading sessions, kept for tests to read
+    if (FILE *o = fopen((cloudDir + "/manga/sessions.log").c_str(), "a")) { fprintf(o, "%s %s\n", url.substr(url.find("/v1/")).c_str(), body.c_str()); fclose(o); }
+    out = "{}"; return 200;
+  }
   if (url.find("/v1/manga") != std::string::npos) {   // the series followed: <dir>/manga/index.json; a series' chapters: <dir>/manga/<id>.json
     size_t c = url.find("/chapters"); std::string f = cloudDir + "/manga/index.json";
     if (c != std::string::npos) { std::string id = url.substr(0, c); f = cloudDir + "/manga/" + id.substr(id.find_last_of('/') + 1) + ".json"; }
@@ -367,7 +371,7 @@ static void run(const char *c, const char *prev) {
   else if (is("key")) key(v, 100);
   else if (is("keylong")) key(v, 900);
   else if (is("tick")) { int n = *v ? atoi(v) : 1; st.min += n; st.hour = (st.hour + st.min / 60) % 24; st.min %= 60; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
-  else if (is("sleep")) asleep::show();
+  else if (is("sleep")) { mangaui::sleeping(); asleep::show(); }
   else if (is("splash")) splash::show();   // the startup screen
   else if (is("tilt")) tiltGesture(v);
   else if (is("rot")) { panel.held = atoi(v) & 3; ui::dispatch({ui::Ev::Rotate, 0, 0, (uint8_t)panel.held}); }

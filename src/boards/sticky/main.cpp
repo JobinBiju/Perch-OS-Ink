@@ -412,10 +412,11 @@ static void goToSleep() {
   bool reading = false; for (int i = 0; i < ui::depth; i++) if (ui::stack[i] == &reader::pageScreen) reading = true;
   Serial.printf("sleep: after %lu s idle%s\n", (unsigned long)((millis() - lastActive) / 1000), reading ? ", in a book" : "");
   if (book::bk.isOpen()) { book::savePlace(); book::syncPush(); }
+  mangaui::sleeping();
   store::set("resume", reading ? "1" : "0"); store::save();
   if (sticky.card) cardVol.mount();   // the sleep screen's cover may be on the card
   asleep::show(); ui::flush(); cardVol.unmount(); panel.sleep(); touchOn = false; delay(30);   // the cover first, so the press is answered at once
-  if (net::up()) cloud::service();   // then the place goes to the cloud, before the radio stops
+  if (net::up()) { cloud::service(); if (sticky.card) cardVol.mount(); manga::sendSession(); }   // then the place and any reading session go to the cloud, before the radio stops
   ::WiFi.disconnect(true); ::WiFi.mode(WIFI_OFF);
   power.deepSleep(hal::WAKE_KEY, mangaWake());
 }

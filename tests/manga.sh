@@ -72,4 +72,12 @@ $MU open:settings key:next key:next key:next tap:400,152 tap:200,352 >/dev/null;
 # the sleep screen's count of new chapters goes once the app is opened
 echo "manganew 2" >> "$U/root/perch.cfg"; $MU sleep expect:grey open:manga >/dev/null
 grep -q '^manganew 0' "$U/root/perch.cfg" || { echo "manga test: opening the app clears the new-chapter count"; exit 1; }
+# reading sessions: leaving a chapter, finishing it or sleeping sends where reading started and stopped
+rm -f "$U/cloud/manga/sessions.log"
+$MU rot:1 open:manga tap:90,200 tap:200,312 key:next key:next swipe:back >/dev/null
+L=$(tail -1 "$U/cloud/manga/sessions.log")
+echo "$L" | grep -q "^/v1/manga/$A/session " && echo "$L" | grep -q "\"c\":\"$C3\",\"n\":\"3\",\"from\":1,\"to\":3,\"pages\":3,\"done\":0" || { echo "manga test: a session says the chapter and the pages read: $L"; exit 1; }
+$MU rot:1 open:manga tap:90,200 tap:200,312 key:next sleep >/dev/null
+tail -1 "$U/cloud/manga/sessions.log" | grep -q '"from":3,"to":3,"pages":3,"done":1' || { echo "manga test: finishing ends a session, read to the end: $(tail -1 "$U/cloud/manga/sessions.log")"; exit 1; }
+[ ! -s "$U/root/manga.sess" ] || { echo "manga test: sent sessions are not kept"; exit 1; }
 echo "manga tests passed"
