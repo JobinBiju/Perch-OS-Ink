@@ -517,13 +517,15 @@ struct Library : Paged {
     }
   }
   int count() override { build(); return (int)items.size(); }
-  int perPage() override { return 4; }
+  int chips() { return mode == SEARCH ? 56 : 0; }   // a search's results start under its chip
+  int perPage() override { return mode == SEARCH && portrait() ? 3 : mode == SEARCH ? 2 : 4; }
   int dotsY() override { return portrait() ? H() - 45 : H() - 17; }
-  Rect slot(int k) override { return portrait() ? Rect{0, CONTENT_Y + k * 148, W(), 148} : Rect{24 + (k % 2) * 384, 128 + (k / 2) * 156, 368, 140}; }
+  Rect slot(int k) override { return portrait() ? Rect{0, CONTENT_Y + chips() + k * 148, W(), 148} : Rect{24 + (k % 2) * 384, 128 + chips() + (k / 2) * 156, 368, 140}; }
+  Rect chipRect() { std::string q = "\xE2\x80\x9C" + query + "\xE2\x80\x9D"; int w = std::min(width(F22S, q) + 16 + 24 + 16, W() - 2 * M - 120); return {M, CONTENT_Y + 4, w, 40}; }
   Rect focusRect(int k) override { Rect r = slot(k); return portrait() ? Rect{8, r.y + 4, r.w - 16, r.h - 8} : r; }
   // the header's controls: the magnifier at the end, the order before it (not in search results, which keep it)
   Rect searchRect() { return {W() - M - 48, SB_H + 8, 48 + M, 48}; }
-  Rect sortRect() { int w = 28 + 8 + width(F22S, book::SORT_NAMES[cfg.librarySort]) + 16; return {W() - M - 48 - 8 - w, SB_H + 8, w, 48}; }
+  Rect sortRect() { int w = 16 + 24 + 8 + width(F22S, book::SORT_NAMES[cfg.librarySort]) + 16; return {W() - M - 48 - 12 - w, SB_H + 12, w, 40}; }
   void enter() override {
     page = 0; focus = -1;
     if (mode == TOP) { book::scan(); shelf::check(); }   // and see what the cloud shelf holds
@@ -542,18 +544,21 @@ struct Library : Paged {
   bool onEvent(const Event &e) override {   // books that arrived from the shelf, or left
     if (e.type == Ev::Tick && shelf::changed) { shelf::changed = false; book::scan(); invalidate(); }
     if (e.type == Ev::Tap && inside(searchRect(), e.x, e.y)) { ask(); return true; }
-    if (e.type == Ev::Tap && mode != SEARCH && inside(sortRect(), e.x, e.y)) { push(&sortsScreen); return true; }
+    if (e.type == Ev::Tap && inside(sortRect(), e.x, e.y)) { push(&sortsScreen); return true; }
+    if (e.type == Ev::Tap && mode == SEARCH && inside(chipRect(), e.x, e.y)) { pop(); return true; }   // the chip's cross: the search is done
     return Paged::onEvent(e);
   }
-  std::string title() { return mode == SEARCH ? "\xE2\x80\x9C" + query + "\xE2\x80\x9D" : mode == FOLDER ? folder : "Library"; }
+  std::string title() { return mode == FOLDER ? folder : "Library"; }
   void header() {
-    Rect s = searchRect(); int cy = s.y + s.h / 2, room = W() - s.x + 8;
+    Rect s = searchRect(), o = sortRect(); int cy = SB_H + NAV_H / 2;
     icon(IC28, s.x + 24, cy, IC_SEARCH);
-    if (mode != SEARCH) {
-      Rect o = sortRect(); room = W() - o.x + 8;
-      icon(IC24, o.x + 8 + 12, cy, IC_ARROW_UP_DOWN); text(F22S, o.x + 8 + 28 + 6, cy, book::SORT_NAMES[cfg.librarySort]);
+    outline(o.x, o.y, o.w, o.h, o.h / 2); icon(IC24, o.x + 16 + 12, cy, IC_ARROW_UP_DOWN); text(F22S, o.x + 16 + 24 + 8, cy, book::SORT_NAMES[cfg.librarySort]);
+    navHeader(title(), W() - o.x + 8 - M);
+    if (mode == SEARCH) {   // what was searched for, in a chip that clears it, and how many books it found
+      Rect c = chipRect(); int ccy = c.y + c.h / 2; char n[24]; snprintf(n, sizeof n, items.size() == 1 ? "1 book" : "%d books", (int)items.size());
+      outline(c.x, c.y, c.w, c.h, c.h / 2); text(F22S, c.x + 16, ccy, fit(F22S, "\xE2\x80\x9C" + query + "\xE2\x80\x9D", c.w - 16 - 24 - 16)); icon(IC22, c.x + c.w - 16 - 11, ccy, IC_X);
+      text(F22, W() - M, ccy, n, RIGHT); rule(0, CONTENT_Y + chips() - 4, W());
     }
-    navHeader(title(), room - M);
   }
   void drawFolder(const Rect &r, const Item &it, bool p) {
     int cy = r.y + r.h / 2, cw = p ? 80 : 72, ch = p ? 120 : 108, x = r.x + (p ? 24 : 18), tx = x + cw + 20, tw = r.x + r.w - (p ? 24 : 18) - tx - 40;

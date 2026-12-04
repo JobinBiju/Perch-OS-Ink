@@ -90,18 +90,46 @@ struct Viewer : Screen {
     if (++turns % 5 == 0) save(); else { manga::Series *s = series(); if (s) remember(*s, *c, page); }
     invalidate();
   }
-  // the end of the chapter: on to the next one, or ask for it
-  Rect nextRect() { return {W() / 2 - 160, H() / 2 + 40, 320, 64}; }
-  Rect backRect() { return {W() / 2 - 160, H() / 2 + 120, 320, 64}; }
+  // the end of the chapter: the next one in a card, Read next (or Get it), Back to series
+  Rect nextRect() { return {M, H() / 2 + 116, W() - 2 * M, 64}; }
+  Rect backRect() { return {M, H() / 2 + 196, W() - 2 * M, 64}; }
   void drawEnd(manga::Chapter &c) {
-    manga::Chapter *n = following(); int cy = H() / 2 - 80;
-    icon(IC48, W() / 2, cy - 64, IC_CHECK); text(F28B, W() / 2, cy, "End of " + chapterName(c), CENTER);
-    std::string line = !n ? "You're up to date" : n->ready == n->pages && n->pages ? "Next: " + chapterName(*n) : (n->flags & manga::WANT) && !(n->flags & manga::FAILED) ? chapterName(*n) + " is on its way" : "Next: " + chapterName(*n);
-    text(F22, W() / 2, cy + 40, fit(F22, line, W() - 48), CENTER);
+    manga::Series *s = series(); manga::Chapter *n = following(); bool p = portrait();
+    int top = p ? 150 : 72; std::string cap = s ? s->title : ""; for (auto &ch : cap) if (ch >= 'a' && ch <= 'z') ch -= 32;
+    text(F20S, W() / 2, top, fit(F20S, cap, W() - 48), CENTER, BLACK, 1); text(F32B, W() / 2, top + 44, "End of " + chapterName(c), CENTER);
     Rect a = nextRect(), b = backRect();
-    if (n && n->pages && n->ready == n->pages) { fillRound(a.x, a.y, a.w, a.h, 32); text(F24S, a.x + a.w / 2, a.y + a.h / 2, "Read next", CENTER, WHITE); }
-    else if (n && (!(n->flags & manga::WANT) || (n->flags & manga::FAILED))) { fillRound(a.x, a.y, a.w, a.h, 32); text(F24S, a.x + a.w / 2, a.y + a.h / 2, "Get " + chapterName(*n), CENTER, WHITE); }
-    outline(b.x, b.y, b.w, b.h, 32); text(F24S, b.x + b.w / 2, b.y + b.h / 2, "Back to series", CENTER);
+    if (!p) { a = {M, H() - 88, (W() - 3 * M) / 2, 64}; b = {a.x + a.w + M, a.y, a.w, 64}; }
+    if (n) {   // the next chapter, in a card
+      Rect k = {M, p ? H() / 2 - 120 : top + 84, W() - 2 * M, p ? 192 : 120}; card(k);
+      int cw = p ? 72 : 56, chh = p ? 108 : 84, x = k.x + 20, tx = x + cw + 20, tw = k.x + k.w - 20 - tx, cy = k.y + k.h / 2;
+      if (s) seriesCover({x, cy - chh / 2, cw, chh}, *s, F20B);
+      char d[40]; bool here = n->pages && n->ready == n->pages;
+      if (here) snprintf(d, sizeof d, "%d pages Â· on the card", n->pages);
+      else if ((n->flags & manga::WANT) && !(n->flags & manga::FAILED)) snprintf(d, sizeof d, "On its way Â· %d/%d", n->ready, n->pages);
+      else snprintf(d, sizeof d, "%d pages Â· not on the card", n->pages);
+      int y = cy - (n->title.empty() ? 46 : 62);
+      text(F16S, tx, y, "NEXT", LEFT, BLACK, 1); y += 34; text(F28S, tx, y, fit(F28S, chapterName(*n), tw)); y += 34;
+      if (!n->title.empty()) { text(F22, tx, y, fit(F22, n->title, tw)); y += 32; }
+      text(F20, tx, y, d);
+      if (here) { fillRound(a.x, a.y, a.w, a.h, 8); text(F24S, a.x + a.w / 2, a.y + a.h / 2, "Read next", CENTER, WHITE); }
+      else if (!(n->flags & manga::WANT) || (n->flags & manga::FAILED)) { fillRound(a.x, a.y, a.w, a.h, 8); text(F24S, a.x + a.w / 2, a.y + a.h / 2, "Get " + chapterName(*n), CENTER, WHITE); }
+    } else text(F24, W() / 2, top + 110, "You're up to date", CENTER);
+    outline(b.x, b.y, b.w, b.h, 8); text(F24S, b.x + b.w / 2, b.y + b.h / 2, "Back to series", CENTER);
+  }
+  // the menu: the series over the top, and at the foot the chapter, the page and a slider that runs right to left
+  Rect slider() { return {M, H() - 128, W() - 2 * M, 40}; }
+  void drawMenu(const manga::Chapter &c) {
+    manga::Series *s = series(); fill(0, 0, W(), SB_H + 64, WHITE); statusBar(); rule(0, SB_H + 64, W());
+    text(F28S, M, SB_H + 32, fit(F28S, s ? s->title : "", W() - 2 * M));
+    int y = H() - 228; fill(0, y, W(), H() - y, WHITE); rule(0, y, W());
+    char b[32]; snprintf(b, sizeof b, "Page %d of %d", page + 1, c.pages);
+    std::string a = chapterName(c); if (s && !s->chapters.empty() && !c.num.empty() && !s->chapters[0].num.empty()) a += " of " + s->chapters[0].num;   // of the newest out
+    text(F24S, M, y + 32, fit(F24S, a, W() - 2 * M - width(F22, b) - 16)); text(F22, W() - M, y + 32, b, RIGHT);
+    Rect r = slider(); int cy = r.y + r.h / 2, x = r.x + r.w - (r.w * page) / std::max(1, c.pages - 1);   // page 1 at the right
+    fill(r.x, cy - 2, r.w, 4, LIGHT); fill(x, cy - 2, r.x + r.w - x, 4); cv.fillCircle(x, cy, 12, BLACK);
+    char n1[8]; snprintf(n1, sizeof n1, "%d", c.pages); text(F20, r.x, cy + 32, n1); text(F20, r.x + r.w, cy + 32, "1", RIGHT);
+    rule(M, H() - 60, W() - 2 * M);
+    icon(IC28, M + 14, H() - 30, IC_ROTATE_CW); text(F22, M + 40, H() - 30, portrait() ? "Turn sideways to zoom" : "Turn upright for the whole page");
   }
   void draw() override {
     cv.clear(); manga::Chapter *c = chapter();
@@ -114,14 +142,10 @@ struct Viewer : Screen {
     if (stop >= nstops()) stop = nstops() - 1;
     int from = t ? manga::stopAt(t, stop) : 0;
     if (!packedSize(f, w, h) || w > W() || (!t && h > H()) || !drawPacked(f, (W() - w) / 2, t ? 0 : (H() - h) / 2, from, t ? H() : h)) { cv.clear(); statusBar(); message(IC_IMAGE, "This page can't be shown", b); return; }
-    // how far through the chapter: a hairline along the foot of the page, filled up to here
-    int bw = W() - 48, done = bw * (page + 1) / c->pages; fill(24, H() - 6, bw, 1); fill(24, H() - 8, done, 4);
-    if (nstops() > 1) { char sb[8]; snprintf(sb, sizeof sb, "%d/%d", stop + 1, nstops()); int sw = width(F14M, sb) + 12; fillRound(W() - 16 - sw, H() - 34, sw, 20, 10, WHITE); text(F14M, W() - 16 - sw / 2, H() - 24, sb, CENTER); }
-    if (info) {   // the chapter and the page, over the top of the page
-      fill(0, 0, W(), SB_H + 56, WHITE); statusBar(); rule(0, SB_H + 56, W());
-      manga::Series *s = series(); std::string t = (s ? s->title + " \xC2\xB7 " : "") + chapterName(*c);
-      text(F22S, 24, SB_H + 28, fit(F22S, t, W() - 48 - 120)); text(F22, W() - 24, SB_H + 28, b + 5, RIGHT);
-    }
+    // how far through the chapter: a hairline along the foot, filled from the right, the way the pages go
+    int bw = W() - 48, done = bw * (page + 1) / c->pages; fill(24, H() - 6, bw, 1); fill(24 + bw - done, H() - 8, done, 4);
+    if (nstops() > 1) { char sb[8]; snprintf(sb, sizeof sb, "%d/%d", stop + 1, nstops()); int sw = 52; fillRound(W() - M - sw, H() - 56, sw, 36, 18, WHITE); outline(W() - M - sw, H() - 56, sw, 36, 18); text(F20S, W() - M - sw / 2, H() - 38, sb, CENTER); }
+    if (info) drawMenu(*c);
   }
   bool onEvent(const Event &e) override {
     if (e.type == Ev::Tick && manga::changed) { manga::changed = false; invalidate(); return false; }
@@ -137,6 +161,14 @@ struct Viewer : Screen {
     if (e.type == Ev::Swipe && (e.arg == DIR_LEFT || e.arg == DIR_RIGHT)) { go(e.arg == DIR_RIGHT ? 1 : -1); return true; }   // right to left: the page is pulled to the right
     if (e.type == Ev::Swipe) return true;
     if (e.type == Ev::Key && e.arg != hal::ACT_SELECT) { go(e.arg == hal::ACT_NEXT ? 1 : -1); return true; }
+    if (e.type == Ev::Tap && info) {
+      Rect r = slider(); manga::Chapter *c = chapter();
+      if (c && e.y >= r.y - 16 && e.y < r.y + r.h + 16) {   // right to left: the right end is page 1
+        int p = (r.x + r.w - e.x) * (c->pages - 1) * 2 / std::max(1, r.w); p = (p + 1) / 2;
+        page = std::min(std::max(p, 0), c->pages - 1); stop = 0; save(); invalidate(); return true;
+      }
+      info = false; invalidate(); return true;
+    }
     if (e.type == Ev::Tap) {
       if (e.x < W() / 3) go(1); else if (e.x >= W() * 2 / 3) go(-1); else { info = !info; invalidate(); }
       return true;
@@ -146,46 +178,59 @@ struct Viewer : Screen {
   }
 } viewer;
 
-// ---- a series: its chapters, newest first ----
+// ---- a series: its cover and how far it is read, then its chapters, newest first ----
 struct SeriesScreen : Paged {
-  std::string sid; static constexpr int CROW = 96;
+  std::string sid; static constexpr int CROW = 64;
   manga::Series *series() { return manga::find(sid); }
+  int top() { return portrait() ? CONTENT_Y + 168 : CONTENT_Y; }   // upright, the cover and the details above the list
   int count() override { manga::Series *s = series(); return s ? (int)s->chapters.size() : 0; }
-  int perPage() override { return (H() - CONTENT_Y - 56) / CROW; }
-  Rect slot(int k) override { return {0, CONTENT_Y + k * CROW, W(), CROW}; }
+  int perPage() override { return (H() - top() - 56) / CROW; }
+  Rect slot(int k) override { return {0, top() + k * CROW, W(), CROW}; }
   void enter() override { page = 0; focus = -1; }
   bool onEvent(const Event &e) override {
     if (e.type == Ev::Tick && manga::changed) { manga::changed = false; invalidate(); }
     return Paged::onEvent(e);
   }
-  // what a chapter's row says at its end, and whether it is inked as new
-  std::string state(const manga::Chapter &c, bool &isNew) {
-    manga::Place p = manga::place(c.id); isNew = false; char b[24];
-    if (c.pages && c.ready == c.pages) {
-      if (p.done) return "Read";
-      if (p.page > 0) { snprintf(b, sizeof b, "p %d/%d", p.page + 1, c.pages); return b; }
-      isNew = true; return "New";
+  // the chapter being read: opened and not finished, the most recent
+  const manga::Chapter *reading(const manga::Series &s) {
+    const manga::Chapter *best = nullptr; uint32_t bt = 0;
+    for (auto &c : s.chapters) { manga::Place p = manga::place(c.id); if (!p.done && p.t && p.t >= bt && c.ready) { best = &c; bt = p.t; } }
+    return best;
+  }
+  void details(const manga::Series &s) {
+    int x = M, y = CONTENT_Y + 4, cw = 96, ch = 144; seriesCover({x, y, cw, ch}, s, F28B);
+    int tx = x + cw + 20, tw = W() - M - tx; char b[48];
+    snprintf(b, sizeof b, "%d chapter%s here", (int)s.chapters.size(), s.chapters.size() == 1 ? "" : "s");
+    text(F24, tx, y + 18, b); text(F24, tx, y + 52, "English \xC2\xB7 reads right to left");
+    const manga::Chapter *r = reading(s);
+    if (r && !s.chapters.empty()) {
+      snprintf(b, sizeof b, "Ch %s of %s", r->num.c_str(), s.chapters[0].num.c_str()); int bw = width(F22, b);
+      int at = 0; for (size_t i = 0; i < s.chapters.size(); i++) if (&s.chapters[i] == r) at = (int)(s.chapters.size() - i);
+      bar(tx, y + 120, tw - bw - 16, at * 100 / (int)s.chapters.size()); text(F22, W() - M, y + 120, b, RIGHT);
     }
-    if (c.flags & manga::FAILED) return "Retry";
-    if (c.flags & manga::WANT) { snprintf(b, sizeof b, "%d/%d", c.ready, c.pages); return b; }
-    return "Get";
+    rule(0, top() - 4, W());
   }
   void draw() override {
     int n = count(); clamp(); cv.clear(); statusBar(); manga::Series *s = series();
     navHeader(s ? s->title : "Manga");
     if (!s || !n) { message(IC_LIST, "No chapters yet", "English chapters appear here once the service has them."); return; }
-    int per = perPage();
+    if (portrait()) details(*s);
+    int per = perPage(); const manga::Chapter *cur = reading(*s);
     for (int k = 0; k < per && page * per + k < n; k++) {
-      const manga::Chapter &c = s->chapters[page * per + k]; Rect r = slot(k); int cy = r.y + r.h / 2; bool isNew;
-      std::string st = state(c, isNew); int sw = width(F22S, st) + 24, right = W() - M;
-      if (isNew) { fillRound(right - sw, cy - 16, sw, 32, 16); text(F22S, right - sw / 2, cy, st, CENTER, WHITE); }
-      else if (st == "Read") { icon(IC24, right - 12, cy, IC_CHECK); sw = 24; }
-      else if (st == "Get" || st == "Retry") { outline(right - sw, cy - 18, sw, 36, 18); text(F22S, right - sw / 2, cy, st, CENTER); }
-      else text(F22, right, cy, st, RIGHT);
-      int tw = right - sw - 16 - M;
-      text(F24S, M, cy - (c.title.empty() ? 0 : 15), fit(F24S, chapterName(c), tw));
-      if (!c.title.empty()) text(F20, M, cy + 17, fit(F20, c.title, tw));
-      if (k < per - 1 && page * per + k < n - 1) rule(M, r.y + r.h - 1, W() - 2 * M);
+      const manga::Chapter &c = s->chapters[page * per + k]; Rect r = slot(k); int cy = r.y + r.h / 2, right = W() - M;
+      manga::Place pl = manga::place(c.id); bool here = c.pages && c.ready == c.pages, on = &c == cur; Ink ink = on ? WHITE : BLACK; char b[24];
+      if (on) fill(0, r.y, W(), r.h);
+      text(F24S, M, cy, c.num.empty() ? "1" : c.num, LEFT, ink);
+      int w = 0;   // the state, at the end of the row
+      if (on) { snprintf(b, sizeof b, "p %d/%d", pl.page + 1, c.pages); w = text(F22S, right, cy, b, RIGHT, WHITE); }
+      else if (pl.done) { icon(IC24, right - 12, cy, IC_CHECK); w = 24; }
+      else if (here) { w = width(F20S, "New") + 20; outline(right - w, cy - 15, w, 30, 15); text(F20S, right - w / 2, cy, "New", CENTER); }
+      else if (c.flags & manga::FAILED) { icon(IC24, right - 12, cy, IC_REFRESH_CW); w = 24 + 10 + text(F22, right - 34, cy, "Failed", RIGHT); }
+      else if (c.flags & manga::WANT) { snprintf(b, sizeof b, "%d/%d", c.ready, c.pages); int tw = text(F22, right, cy, b, RIGHT); icon(IC24, right - tw - 22, cy, IC_ARROW_DOWN_TO_LINE); w = tw + 34; }
+      else { icon(IC24, right - 12, cy, IC_ARROW_DOWN_TO_LINE); w = 24; }
+      std::string t = c.title.empty() ? chapterName(c) : c.title;
+      text(on ? F24S : F24, 88, cy, fit(on ? F24S : F24, t, right - w - 16 - 88), LEFT, ink);
+      if (!on && k < per - 1 && page * per + k < n - 1 && &s->chapters[page * per + k + 1] != cur) rule(M, r.y + r.h - 1, W() - 2 * M);
     }
     drawPaging();
   }
@@ -198,14 +243,14 @@ struct SeriesScreen : Paged {
   }
 } seriesScreen;
 
-// ---- the series followed: covers, two across upright, four across sideways ----
+// ---- the series followed: a card each, cover and title, two across upright, four across sideways ----
 struct Library : Paged {
   int count() override { return (int)manga::all.size(); }
-  int perPage() override { return portrait() ? 6 : 4; }
-  int dotsY() override { return portrait() ? H() - 45 : H() - 17; }
-  Rect slot(int k) override {   // covers in the shape of a book's, the title under each
-    if (portrait()) return {M + (k % 3) * 152, CONTENT_Y + 8 + (k / 3) * 296, 136, 280};
-    return {M + k * 188, CONTENT_Y + 8, 176, 328};
+  int perPage() override { return 4; }
+  int dotsY() override { return portrait() ? H() - 38 : H() - 17; }
+  Rect slot(int k) override {
+    if (portrait()) return {M + (k % 2) * 224, CONTENT_Y + 4 + (k / 2) * 300, 208, 284};
+    return {M + k * 188, CONTENT_Y + 4, 176, 324};
   }
   void enter() override {
     page = 0; focus = -1; if (!manga::loaded) manga::load(); manga::check(true);
@@ -215,20 +260,27 @@ struct Library : Paged {
     return Paged::onEvent(e);
   }
   void draw() override {
-    int n = count(); clamp(); bool p = portrait(); cv.clear(); statusBar(); navHeader("Manga");
+    int n = count(); clamp(); cv.clear(); statusBar();
+    char hb[24]; snprintf(hb, sizeof hb, n == 1 ? "1 series" : "%d series", n);
+    if (n) text(F22, W() - M, SB_H + NAV_H / 2, hb, RIGHT);
+    navHeader("Manga", n ? width(F22, hb) + 16 : 0);
     if (!hal::board().card) { message(IC_HARD_DRIVE, "Insert a microSD card", "Manga is kept on the card."); return; }
     if (!cloud::on()) { message(IC_GLOBE, "Connect to the Portal", "Series you follow in the Portal come here. Settings > Portal."); return; }
-    if (!n) { message(IC_BOOK_OPEN, "No series yet", "Follow series in the Portal, under Manga."); return; }
+    if (!n) { message(IC_PANELS_TOP_LEFT, "No series yet", "Follow series in the Portal, under Manga."); return; }
     int per = perPage();
     for (int k = 0; k < per && page * per + k < n; k++) {
-      const manga::Series &s = manga::all[page * per + k]; Rect r = slot(k);
-      int cw = r.w, ch = p ? 196 : 248; Rect c = {r.x, r.y, cw, ch};
+      const manga::Series &s = manga::all[page * per + k]; Rect r = slot(k); card(r);
+      int cw = 144, ch = 216; Rect c = {r.x + (r.w - cw) / 2, r.y + 16, cw, ch};
       seriesCover(c, s, F32B);
+      if (manga::downloading(s)) {   // the chapter on its way, in a strip across the foot of the cover
+        const manga::Chapter *g = nullptr; for (auto &x : s.chapters) if ((x.flags & manga::WANT) && !(x.flags & manga::FAILED) && x.ready < x.pages) g = &x;
+        char b[16]; snprintf(b, sizeof b, "%d/%d", g ? g->ready : 0, g ? g->pages : 0); int bw = width(F20, b);
+        fill(c.x + 1, c.y + c.h - 33, c.w - 2, 32, WHITE); rule(c.x, c.y + c.h - 33, c.w);
+        icon(IC22, c.x + c.w / 2 - (bw + 30) / 2 + 11, c.y + c.h - 17, IC_ARROW_DOWN_TO_LINE); text(F20, c.x + c.w / 2 - (bw + 30) / 2 + 30, c.y + c.h - 17, b);
+      }
       int u = manga::unread(s);
-      if (u) { char b[16]; snprintf(b, sizeof b, "%d new", u); int bw = width(F20S, b) + 20; fillRound(c.x + c.w - bw - 8, c.y + 8, bw, 32, 16); text(F20S, c.x + c.w - 8 - bw / 2, c.y + 24, b, CENTER, WHITE); }
-      std::string l[2]; int nl = wrap(F22S, s.title, r.w, 2, l), y = c.y + c.h + 10;
-      for (int i = 0; i < nl; i++, y += 28) text(F22S, r.x, y + 14, l[i]);
-      if (manga::downloading(s)) { icon(IC22, r.x + 11, y + 14, IC_REFRESH_CW); text(F20, r.x + 28, y + 14, fit(F20, "Getting", r.w - 28)); }
+      if (u) { char b[16]; snprintf(b, sizeof b, "%d new", u); int bw = width(F20S, b) + 20; fillRound(r.x + r.w - 12 - bw, r.y + 10, bw, 30, 15, WHITE); outline(r.x + r.w - 12 - bw, r.y + 10, bw, 30, 15); text(F20S, r.x + r.w - 12 - bw / 2, r.y + 25, b, CENTER); }
+      text(F24S, r.x + r.w / 2, r.y + r.h - 26, fit(F24S, s.title, r.w - 24), CENTER);
     }
     drawPaging();
   }
