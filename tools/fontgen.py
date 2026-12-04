@@ -50,7 +50,7 @@ for pre, reg, ital, bold, boldital, wreg, scale in READER:
 # icon sizes and the stroke width (in the 24-unit drawing) the design gives each; None = every icon
 WEATHER = ["sun", "cloud-sun", "cloud", "cloud-fog", "cloud-drizzle", "cloud-rain", "cloud-snow", "cloud-lightning", "moon"]
 ICON_SETS = [(22, 2, None), (24, 2, None), (26, 2, None), (28, 2, None), (32, 2, None), (36, 1.75, None), (40, 1.75, None), (42, 2, None),
-             (44, 1.75, None), (48, 1.75, None), (56, 1.6, None), (96, 1.75, ["bird"]), (100, 1.4, WEATHER), (112, 1.4, WEATHER)]   # 96: the mark on the startup screen
+             (44, 1.75, None), (48, 1.75, None), (56, 1.6, None), (160, 1.75, ["bird"]), (100, 1.4, WEATHER), (112, 1.4, WEATHER)]   # 160: the mark on the startup screen
 ICONS = sorted(os.path.splitext(os.path.basename(f))[0] for f in glob.glob(os.path.join(ROOT, "icons", "*.svg")))
 CODE = {n: 0xE000 + i for i, n in enumerate(ICONS)}
 
