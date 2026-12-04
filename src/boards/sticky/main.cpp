@@ -46,6 +46,19 @@ struct StickyPanel : hal::Panel {
   // The controller forgets both of its frames whenever it is reset or put to sleep: what it wakes with is noise.
   // ramValid is true only while it has stayed awake since both were last sent whole; only then may rows be skipped.
   bool ramValid = false;
+  // An experiment (the "lut" serial line; never stored, so a restart ends it): fast updates drawn with a short waveform
+  // of our own in place of the controller's 470 ms one. A pixel that does not change gets no voltage at all; one
+  // that changes is driven one way for lutFrames frames, lutPasses times over. The table goes into the controller's
+  // working memory only (0x32), is sent again before each use, and any factory update loads the factory one back.
+  // The drive voltages are never set here: they stay as the factory partial update left them, which is why this path
+  // is taken only once one has run since the controller woke. Shorter drive means weaker contrast and more ghosting.
+  bool lutOn = false, lutSwap = false, lutText = false; int lutFrames = 12, lutPasses = 1; uint8_t lutRate = 0x8F;
+  void loadLut() {
+    uint8_t t[105] = {0};   // five rows of voltage choices (kept dark, dark to light, light to dark, kept light, common), ten timing groups, five frame rates
+    t[10] = lutSwap ? 0x40 : 0x80; t[20] = lutSwap ? 0x80 : 0x40;   // first phase of the first group: 10 the low source voltage, 01 the high one
+    t[50] = (uint8_t)lutFrames; for (int k = 100; k < 105; k++) t[k] = lutRate;
+    cmd(0x32); data(t, sizeof t);
+  }
   // The card's supply switching on beside the controller can cost it its settings or part of a frame (seen as bands
   // of the old picture left on the glass). disturbed() is called at each switch: the next update sends everything again.
   void disturbed() { awake = false; ramValid = false; }
@@ -90,7 +103,7 @@ struct StickyPanel : hal::Panel {
     digitalWrite(EPD_RST, LOW); delay(10); digitalWrite(EPD_RST, HIGH); delay(10); wait(5000); return true;
   }
   void refresh(const uint8_t *fb, Rect area, hal::Refresh mode) override {
-    uint32_t t0 = millis(); digitalWrite(EPD_EN, HIGH); bits(fb, next, 1); uint32_t t1 = millis();
+    uint32_t t0 = millis(); digitalWrite(EPD_EN, HIGH); bits(fb, next, 1); uint32_t t1 = millis(); bool custom = false;
     if (mode == hal::Refresh::Grey) {
       // The four-grey waveform reads its two planes the other way up from the mono ones: 0 is the light end. (Sent as
       // they stand, covers and picture pages came out as negatives.) The mono plane is put back for the next update.
@@ -101,6 +114,7 @@ struct StickyPanel : hal::Panel {
       init(0x01, true); plane(0x26, next); plane(0x24, next);
       cd(0x22, {0xF7});   // (supplying the room's temperature, as partial updates do, makes no difference to how long this takes: 1.7 s either way)
     } else {   // a partial update leaves the controller awake and its voltages up, which saves most of a second on the next one
+      custom = lutOn && optAwake && awake && ramValid && (mode == hal::Refresh::Fast || lutText);
       if (!awake || !optAwake) { init(0x80, false); awake = true; ramValid = false; }
       if (!optRows || !ramValid) { area.y = 0; area.h = Canvas::PH; oldY0 = 0; oldY1 = Canvas::PH; }   // everything, after a reset
       else {   // a margin of unchanged rows round the change: lines lying on the first and last rows sent were left on the glass
@@ -111,12 +125,14 @@ struct StickyPanel : hal::Panel {
       int a = area.y < oldY0 ? area.y : oldY0, b = area.y + area.h > oldY1 ? area.y + area.h : oldY1;
       rows(0x26, glass, a, b - a); rows(0x24, next, area.y, area.h); oldY0 = area.y; oldY1 = area.y + area.h; ramValid = true;
       int t = fastTemp >= 0 ? fastTemp : optTemp ? roomTemp : -1;
-      if (!optAwake) cd(0x22, {0xFF}); else if (t >= 0) { cd(0x1A, {(uint8_t)t, 0x00}); cd(0x22, {0xDC}); } else cd(0x22, {0xFC});   // 0xDC: as 0xFC, without reading the controller's own sensor
+      if (custom) { loadLut(); cd(0x22, {0xCC}); }   // as 0xDC without loading the factory waveform
+      else if (!optAwake) cd(0x22, {0xFF}); else if (t >= 0) { cd(0x1A, {(uint8_t)t, 0x00}); cd(0x22, {0xDC}); } else cd(0x22, {0xFC});   // 0xDC: as 0xFC, without reading the controller's own sensor
     }
     uint32_t t2 = millis(); cmd(0x20); wait(20000);
+    if (custom) for (int k = 1; k < lutPasses; k++) { cd(0x22, {0xCC}); cmd(0x20); wait(20000); }   // the same pixels again
     if (mode == hal::Refresh::Grey || mode == hal::Refresh::Full || !optAwake) { awake = false; ramValid = false; }   // those updates end with the voltages off
     memcpy(glass, next, N); lastMs = millis() - t0; lastAt = millis();
-    Serial.printf("panel: %s refresh, %lu ms (%lu preparing, %lu sending, %lu drawing)\n", mode == hal::Refresh::Grey ? "grey" : mode == hal::Refresh::Full ? "full" : mode == hal::Refresh::Text ? "partial" : "fast", (unsigned long)lastMs, (unsigned long)(t1 - t0), (unsigned long)(t2 - t1), (unsigned long)(millis() - t2));
+    Serial.printf("panel: %s refresh, %lu ms (%lu preparing, %lu sending, %lu drawing)\n", mode == hal::Refresh::Grey ? "grey" : mode == hal::Refresh::Full ? "full" : custom ? "custom" : mode == hal::Refresh::Text ? "partial" : "fast", (unsigned long)lastMs, (unsigned long)(t1 - t0), (unsigned long)(t2 - t1), (unsigned long)(millis() - t2));
   }
   // how long the partial waveform for a given temperature runs, without changing the picture (both frames the same)
   uint32_t timeWave(int temp) {
@@ -400,6 +416,14 @@ static void command() {
       std::string n = arg(i); bool v = atoi(arg(i).c_str()); bool *o = n == "awake" ? &panel.optAwake : n == "temp" ? &panel.optTemp : n == "rows" ? &panel.optRows : n == "booster" ? &panel.optBooster : nullptr;
       if (o) { *o = v; store::set("opt" + n, v ? "1" : "0"); store::save(); }
       Serial.printf("opt: awake %d, temp %d, rows %d, booster %d\n", panel.optAwake, panel.optTemp, panel.optRows, panel.optBooster); ui::refresher.forceFull = true; ui::invalidate();
+    }
+    else if (w == "lut") {   // lut on|off, lut frames n, lut passes n, lut swap 0|1, lut text 0|1, lut rate n: the short-waveform experiment
+      std::string n = arg(i), v = arg(i); int x = (int)strtol(v.c_str(), nullptr, 0);
+      if (n == "on") panel.lutOn = true; else if (n == "off") panel.lutOn = false;
+      else if (n == "frames") panel.lutFrames = x < 1 ? 1 : x > 40 ? 40 : x;
+      else if (n == "passes") panel.lutPasses = x < 1 ? 1 : x > 4 ? 4 : x;
+      else if (n == "swap") panel.lutSwap = x; else if (n == "text") panel.lutText = x; else if (n == "rate") panel.lutRate = (uint8_t)x;
+      Serial.printf("lut: %s, %d frames x %d passes, swap %d, page turns too %d, rate 0x%02X\n", panel.lutOn ? "on" : "off", panel.lutFrames, panel.lutPasses, panel.lutSwap, panel.lutText, panel.lutRate);
     }
     else if (w == "card") cardTest("on request");
     else if (w == "key") { std::string k = arg(i); ui::dispatch({ui::Ev::Key, 0, 0, (uint8_t)(k == "up" ? hal::ACT_PREV : k == "down" ? hal::ACT_NEXT : hal::ACT_SELECT)}); lastActive = millis(); }   // a button press, for testing
