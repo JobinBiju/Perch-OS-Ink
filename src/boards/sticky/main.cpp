@@ -28,6 +28,7 @@
 #include "../../apps/manga.h"
 #include "../../apps/splash.h"
 #include "jpeg.h"
+#include <miniz.h>   // the inflater in the chip's ROM
 #include "../../apps/sleep.h"
 #include "net.h"
 using namespace pin;
@@ -521,6 +522,13 @@ static void command() {
   }
 }
 
+// raw deflate into exactly outLen bytes, by the ROM's inflater; its state (some 11 KB) on the heap, not the stack
+static bool romInflate(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen) {
+  tinfl_decompressor *d = (tinfl_decompressor *)malloc(sizeof(tinfl_decompressor)); if (!d) return false;
+  tinfl_init(d); size_t il = inLen, ol = outLen;
+  tinfl_status st = tinfl_decompress(d, in, &il, out, out, &ol, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+  free(d); return st == TINFL_STATUS_DONE && ol == outLen;
+}
 static uint32_t lastUser = 0; static bool slow = false; static void uiStep();
 
 // Woken by the timer, not by a person: new manga chapters are fetched and prepared with the screen left as it is,
@@ -572,7 +580,7 @@ void setup() {
   cv.setRotation(cfg.rot); readStatus(); st.bootPct = st.batPct; lastMin = st.min;
 
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
-  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; home::target[5] = &mangaui::libraryScreen; photos::decode = jpeg::decode; net::receiving = [] { return ui::top() == &gallery::grid || ui::top() == &gallery::viewer || ui::top() == &info::portalScreen; };
+  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; home::target[5] = &mangaui::libraryScreen; photos::decode = jpeg::decode; manga::inflate = romInflate; net::receiving = [] { return ui::top() == &gallery::grid || ui::top() == &gallery::viewer || ui::top() == &info::portalScreen; };
   home::openLastBook = [] { if (last.kind == 1) mangaui::openLast(); else reader::openLast(); }; book::shelfSetup();
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen; settings::sub[settings::R_MANGA] = &mangaui::settingsScreen;

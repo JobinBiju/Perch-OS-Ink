@@ -6,7 +6,7 @@ SRC := $(shell find src -name '*.h' -o -name '*.cpp')
 
 $(SIM): $(SRC)
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Wall -Wextra -o $@ src/boards/sim/main.cpp
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -o $@ src/boards/sim/main.cpp -lz
 
 sim: $(SIM)
 	python3 tools/simview.py

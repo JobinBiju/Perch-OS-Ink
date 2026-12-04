@@ -59,17 +59,18 @@
 #include "../../sys/reqauth.h"
 #include "../../sys/manga.h"
 #include <math.h>
+#include <zlib.h>
 
 // ---- minimal PNG writer: 8-bit greyscale, stored (uncompressed) deflate blocks ----
 static uint32_t crcTable[256];
-static uint32_t crc32(uint32_t c, const uint8_t *p, size_t n) {
+static uint32_t pngCrc(uint32_t c, const uint8_t *p, size_t n) {
   if (!crcTable[1]) for (uint32_t i = 0; i < 256; i++) { uint32_t k = i; for (int j = 0; j < 8; j++) k = k & 1 ? 0xEDB88320u ^ (k >> 1) : k >> 1; crcTable[i] = k; }
   c = ~c; while (n--) c = crcTable[(c ^ *p++) & 0xFF] ^ (c >> 8); return ~c;
 }
 static void chunk(FILE *f, const char *type, const std::vector<uint8_t> &d) {
   uint8_t len[4] = {(uint8_t)(d.size() >> 24), (uint8_t)(d.size() >> 16), (uint8_t)(d.size() >> 8), (uint8_t)d.size()};
   fwrite(len, 1, 4, f); fwrite(type, 1, 4, f); if (!d.empty()) fwrite(d.data(), 1, d.size(), f);
-  uint32_t c = crc32(crc32(0, (const uint8_t *)type, 4), d.data(), d.size());
+  uint32_t c = pngCrc(pngCrc(0, (const uint8_t *)type, 4), d.data(), d.size());
   uint8_t cb[4] = {(uint8_t)(c >> 24), (uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c}; fwrite(cb, 1, 4, f);
 }
 static bool writePng(const char *path, int w, int h, const std::vector<uint8_t> &grey) {
@@ -272,6 +273,11 @@ static int simHttp(const char *method, const std::string &url, const std::string
   if (cur.empty() || tn > tc) { FILE *o = fopen(f.c_str(), "w"); if (!o) return 500; fputs(body.c_str(), o); fclose(o); }
   out = "{}"; return 200;
 }
+static bool simInflate(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen) {   // raw deflate, as a board's ROM does it
+  z_stream z{}; if (inflateInit2(&z, -15) != Z_OK) return false;
+  z.next_in = (Bytef *)in; z.avail_in = (uInt)inLen; z.next_out = out; z.avail_out = (uInt)outLen;
+  int r = inflate(&z, Z_FINISH); bool ok = r == Z_STREAM_END && z.total_out == outLen; inflateEnd(&z); return ok;
+}
 static uint32_t seed = 0x5EED1234;   // fixed, so pairing codes repeat from run to run
 uint32_t hal::entropy() { seed = seed * 1664525u + 1013904223u; return seed ^ (seed >> 15); }
 
@@ -416,7 +422,7 @@ int main(int argc, char **argv) {
   if (keep) { store::begin(flash.dir); store::loadSettings(); pairing::load(); cloud::load(); book::loadLast(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
   radiosChanged = [] { st.wifi = cfg.wifiOn; if (st.wifi) strcpy(st.ssid, "Home"); };
-  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; home::target[5] = &mangaui::libraryScreen; photos::decode = simJpeg;
+  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; home::target[5] = &mangaui::libraryScreen; photos::decode = simJpeg; manga::inflate = simInflate;
   spotify::command = [](int c) {
     if (c == spotify::TOGGLE) now.playing = !now.playing; else if (c == spotify::VOL_UP) now.volume = now.volume > 90 ? 100 : now.volume + 10; else if (c == spotify::VOL_DOWN) now.volume = now.volume < 10 ? 0 : now.volume - 10;
     else now.posSec = 0;

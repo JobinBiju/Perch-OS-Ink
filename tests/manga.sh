@@ -85,4 +85,14 @@ printf '{"items":[%s]}' "$(ch $C6 1 2 1795399500)" > "$U/cloud/manga/$A.json"; s
 mkdir -p "$U/cloud/manga/$C6"; cp sim-data/manga/imported.jpg "$U/cloud/manga/$C6/1.pg"; cp sim-data/manga/imported.jpg "$U/cloud/manga/$C6/2.pg"
 $MU mangacheck >/dev/null
 [ -s "$U/card/manga/$A/$C6/01.pp" ] && [ -s "$U/card/manga/$A/$C6/02.pl" ] || { echo "manga test: JPEG pages are prepared"; exit 1; }
+# a page that came deflated (as the board asks for when it can inflate) is the same page
+python3 -I -c "
+import sys, zlib
+b = open(sys.argv[1], 'rb').read(); c = zlib.compressobj(9, zlib.DEFLATED, -15)
+open(sys.argv[2], 'wb').write(b[:3] + bytes([1]) + b[4:8] + c.compress(b[8:]) + c.flush())" sim-data/manga/page.pg "$U/cloud/manga/page-z.pg"
+printf '{"items":[%s,%s]}' "$(ch $C5 5 1 1795399800)" "$(ch $C6 1 2 1795399500)" > "$U/cloud/manga/$A.json"; sed -i.x 's/^checked .*/checked 2/' "$U/card/manga/$A/series"
+mkdir -p "$U/cloud/manga/$C5"; cp "$U/cloud/manga/page-z.pg" "$U/cloud/manga/$C5/1.pg"
+$MU mangacheck >/dev/null
+[ -s "$U/card/manga/$A/$C5/01.pp" ] || { echo "manga test: a deflated page is inflated and prepared"; exit 1; }
+cmp -s "$U/card/manga/$A/$C5/01.pp" "$U/card/manga/$A/$C3/01.pp" 2>/dev/null || [ ! -e "$U/card/manga/$A/$C3/01.pp" ] || { echo "manga test: deflated or not, the page comes out the same"; exit 1; }
 echo "manga tests passed"

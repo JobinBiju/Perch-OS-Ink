@@ -7,9 +7,11 @@
 //   GET <url>/v1/manga/page/<c>/<i>    page i (from 1) of chapter c, as grey pixels at most 800 px wide
 //   POST <url>/v1/manga/<id>/session   a stretch of reading: {"c":..,"n":"112","from":4,"to":11,"pages":19,"done":0,"start":..,"end":..,"dev":..}
 // The Worker reads MangaDex for these (its pages are progressive JPEGs, which the board cannot decode) and sends the
-// pixels instead: "PG", bits a pixel (4 asked for: sixteen greys), flags (0: not compressed), width and height (two
-// bytes each, little-endian), then rows top to bottom, each a whole number of bytes, the left pixel in the high bits,
-// 0 black. The board never talks to MangaDex itself.
+// pixels instead: "PG", bits a pixel (4 asked for: sixteen greys), flags (bit 0: the rows are deflated, raw RFC 1951,
+// asked for when the board can inflate), width and height (two bytes each, little-endian), then rows top to bottom,
+// each a whole number of bytes, the left pixel in the high bits, 0 black. Deflated, a page is about half the bytes,
+// and the bytes are what take the time: the board's network stack takes a page in at some 20 KB a second.
+// The board never talks to MangaDex itself.
 // On the card: manga/<series>/series (what is known of it), cover.pg then cover.pl, and <chapter>/ with NN.pg as
 // downloaded, then NN.pp (the page upright, fitted to the screen) and NN.pl (the page at the full width of the screen
 // turned sideways, taller than it, shown a screen at a time: three stops for a usual page). A prepared file is "MP", width and height
@@ -249,29 +251,34 @@ inline Next nextPage() {
   }
   return best;
 }
+// set by the board: raw deflate into exactly outLen bytes; null where there is none (then pages come uncompressed)
+bool (*inflate)(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen) = nullptr;
 // grey pixels as the Worker sends them: its header, and as many bytes as it promises
-inline bool pgHeader(FILE *f, int &bits, int &w, int &h) {
+inline bool pgHeader(FILE *f, int &bits, int &w, int &h, bool *packed = nullptr) {
   uint8_t hd[8]; if (fread(hd, 1, 8, f) != 8 || hd[0] != 'P' || hd[1] != 'G') return false;
-  bits = hd[2]; w = hd[4] | hd[5] << 8; h = hd[6] | hd[7] << 8;
-  return (bits == 1 || bits == 2 || bits == 4 || bits == 8) && hd[3] == 0 && w > 0 && h > 0 && w <= 2048 && h <= 8192;
+  bits = hd[2]; w = hd[4] | hd[5] << 8; h = hd[6] | hd[7] << 8; if (packed) *packed = hd[3] & 1;
+  return (bits == 1 || bits == 2 || bits == 4 || bits == 8) && (hd[3] == 0 || (hd[3] == 1 && inflate)) && w > 0 && h > 0 && w <= 2048 && h <= 8192;
 }
 // an imported chapter's pages (and its cover) come as the Portal made them: grey baseline JPEGs, kept as they are
 inline bool isJpeg(const std::string &p) { FILE *f = fopen(p.c_str(), "rb"); if (!f) return false; int a = fgetc(f), b = fgetc(f); fclose(f); return a == 0xFF && b == 0xD8; }
 inline bool isPicture(const std::string &p) {
   if (isJpeg(p)) return sizeOf(p) > 100;
-  FILE *f = fopen(p.c_str(), "rb"); if (!f) return false; int bits, w, h; bool ok = pgHeader(f, bits, w, h); fclose(f);
-  return ok && sizeOf(p) == 8 + (long)((w * bits + 7) / 8) * h;
+  FILE *f = fopen(p.c_str(), "rb"); if (!f) return false; int bits, w, h; bool packed = false, ok = pgHeader(f, bits, w, h, &packed); fclose(f);
+  return ok && (packed ? sizeOf(p) > 8 : sizeOf(p) == 8 + (long)((w * bits + 7) / 8) * h);   // deflated: its length is known once inflated
 }
 // a "PG" file, or a JPEG, as 8-bit grey; false when it is neither
 inline bool loadPicture(const std::string &p, std::vector<uint8_t> &lum, int &w, int &h, int need = 800) {
   if (isJpeg(p)) return photos::decode && photos::decode(p, need, lum, w, h) && w > 0 && h > 0 && lum.size() >= (size_t)w * h;   // the board's decoder; a progressive one is refused
-  FILE *f = fopen(p.c_str(), "rb"); if (!f) return false; int bits; if (!pgHeader(f, bits, w, h)) { fclose(f); return false; }
-  int stride = (w * bits + 7) / 8, per = 8 / bits, mask = (1 << bits) - 1, scale = 255 / mask; std::vector<uint8_t> row(stride); lum.resize((size_t)w * h); bool ok = true;
-  for (int y = 0; y < h && ok; y++) {
-    ok = fread(row.data(), 1, stride, f) == (size_t)stride;
-    for (int x = 0; ok && x < w; x++) lum[(size_t)y * w + x] = ((row[x / per] >> ((per - 1 - x % per) * bits)) & mask) * scale;
-  }
-  fclose(f); return ok;
+  FILE *f = fopen(p.c_str(), "rb"); if (!f) return false; int bits; bool packed = false; if (!pgHeader(f, bits, w, h, &packed)) { fclose(f); return false; }
+  int stride = (w * bits + 7) / 8, per = 8 / bits, mask = (1 << bits) - 1, scale = 255 / mask; std::vector<uint8_t> rows; bool ok = true;
+  if (packed) {   // all of it inflated at once: a page is a few hundred KB, in PSRAM
+    long n = sizeOf(p) - 8; std::vector<uint8_t> in(n > 0 ? n : 0); ok = n > 0 && fread(in.data(), 1, n, f) == (size_t)n;
+    rows.resize((size_t)stride * h); ok = ok && inflate(in.data(), in.size(), rows.data(), rows.size());
+  } else { rows.resize((size_t)stride * h); ok = fread(rows.data(), 1, rows.size(), f) == rows.size(); }
+  fclose(f); if (!ok) return false;
+  lum.resize((size_t)w * h);
+  for (int y = 0; y < h; y++) { const uint8_t *row = rows.data() + (size_t)y * stride; for (int x = 0; x < w; x++) lum[(size_t)y * w + x] = ((row[x / per] >> ((per - 1 - x % per) * bits)) & mask) * scale; }
+  return true;
 }
 inline bool pass() {
   if (!card()) return false;
@@ -293,14 +300,14 @@ inline bool pass() {
   if (!shelf::fetch) return false;
   for (auto &s : all) if (!s.hasCover && !s.coverWaiting && !fails.count(s.id)) {
     std::string dst = seriesDir(s) + "/cover.pg", part = dst + ".part"; mkdir(seriesDir(s).c_str(), 0755);
-    int code = shelf::fetch(cloud::url + "/v1/manga/cover/" + s.id + "?bits=4", cloud::key, part); card();
+    int code = shelf::fetch(cloud::url + "/v1/manga/cover/" + s.id + (inflate ? "?bits=4&z=1" : "?bits=4"), cloud::key, part); card();
     if (code == 200 && isPicture(part) && !rename(part.c_str(), dst.c_str())) { s.coverWaiting = true; return true; }
     remove(part.c_str()); fails[s.id] = 1; return true;   // no cover: the title's letters stand in for it
   }
   Next n = nextPage(); if (!n.c) return false;
   mkdir(chapterDir(*n.s, *n.c).c_str(), 0755);
   std::string dst = pagePath(*n.s, *n.c, n.page, "pg"), part = dst + ".part";
-  int code = shelf::fetch(cloud::url + "/v1/manga/page/" + n.c->id + "/" + std::to_string(n.page) + "?bits=4", cloud::key, part); card();
+  int code = shelf::fetch(cloud::url + "/v1/manga/page/" + n.c->id + "/" + std::to_string(n.page) + (inflate ? "?bits=4&z=1" : "?bits=4"), cloud::key, part); card();
   if (code == 200 && isPicture(part) && !rename(part.c_str(), dst.c_str())) { n.c->got++; changed = true; return true; }
   remove(part.c_str()); err = "page " + std::to_string(code);
   if (++fails[n.c->id] >= FAILS) { n.c->flags |= FAILED; save(*n.s); changed = true; }
