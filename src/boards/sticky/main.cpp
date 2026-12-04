@@ -497,6 +497,18 @@ static void command() {
     }
     else if (w == "stay") { stayAwake = !stayAwake; Serial.println(stayAwake ? "staying awake until restart" : "sleeping when idle again"); }
     else if (w == "shelf") { shelf::check(); Serial.printf("shelf: checking (last error: %s)\n", shelf::err.c_str()); }
+    // manga: each series and its chapters as known (flags 1 wanted, 2 asked, 4 failed; pages here / prepared / in all);
+    // "manga get <n>" asks for the n newest chapters of every series, for testing more than the newest one
+    else if (w == "manga") {
+      files(); if (!manga::loaded) manga::load(); std::string sub = arg(i); int n = atoi(arg(i).c_str());
+      if (sub == "get" && n > 0) for (auto &se : manga::all) for (int k = 0; k < n && k < (int)se.chapters.size(); k++) if (se.chapters[k].ready < se.chapters[k].pages) manga::ask(se, se.chapters[k]);
+      if (sub == "check" || sub == "get") manga::check(true);
+      Serial.printf("manga: %d series, want %d, last error \"%s\"\n", (int)manga::all.size(), (int)manga::want, manga::err.c_str());
+      for (auto &se : manga::all) {
+        Serial.printf("  %s (%d chapters)\n", se.title.c_str(), (int)se.chapters.size());
+        for (auto &c : se.chapters) Serial.printf("    ch %s flags %d pages %d/%d/%d%s\n", c.num.c_str(), c.flags, c.got, c.ready, c.pages, manga::place(c.id).done ? " read" : "");
+      }
+    }
     else if (w == "tz") { store::set("tz", arg(i)); store::save(); Serial.println("tz: saved"); }
     else if (w == "wifi") { std::string ssid = arg(i); while (i < l.size() && l[i] == ' ') i++; net::connect(ssid, l.substr(i)); }   // a name without spaces; the rest is the password
     else if (w == "sync") {
@@ -578,7 +590,7 @@ void setup() {
   if (woke) { uint32_t t0 = millis(); while (keys.held() && millis() - t0 < 3000) delay(10); Serial.println("woke from sleep"); }   // the press that woke it is not also a command
   Serial.printf("up %lu ms after reset (setup began at %lu, first screen sent at %lu)\n", (unsigned long)millis(), (unsigned long)began, (unsigned long)drawAt);
   lastActive = lastUser = millis(); net::pump = uiStep; net::filesReady = files;
-  Serial.println("ready. serial lines: r (turn), f (full refresh), t (touch log), sleep, stay, wifi <name> <password>, sync <address> <key>, sync address <address>, sync off, tz <minutes east>, shelf");
+  Serial.println("ready. serial lines: r (turn), f (full refresh), t (touch log), sleep, stay, wifi <name> <password>, sync <address> <key>, sync address <address>, sync off, tz <minutes east>, shelf, manga [check | get <n>]");
 }
 
 // Touches, buttons and the redraw they cause. The loop runs it every pass, and the network service runs it while a
