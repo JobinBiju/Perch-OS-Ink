@@ -43,4 +43,24 @@ $M mangacheck manga | grep -q " 5:5:0/0/1:" || { echo "manga test: a chapter tha
 printf '{"items":[{"id":"%s","del":1,"t":1795399000}]}' $A > "$T/cloud/manga/index.json"
 is "$($M mangacheck manga)" "series=" "an unfollowed series is removed"
 [ ! -d "$T/card/manga/$A" ] || { echo "manga test: its files go too"; exit 1; }
+# the screens (landscape, the simulator's way up): the series, its chapters, the page in grey, right to left
+U="$T/ui"; mkdir -p "$U/root" "$U/card" "$U/cloud/manga"; cp sim-data/manga/page.jpg sim-data/manga/cover.jpg "$U/cloud/manga/"
+printf '{"items":[{"id":"%s","title":"Sample Series","t":1795300000}]}' $A > "$U/cloud/manga/index.json"
+printf '{"items":[%s,%s]}' "$(ch $C3 3 3 1795390000)" "$(ch $C2 2 2 1795200000)" > "$U/cloud/manga/$A.json"
+MU="$SIM -root $U/root -card $U/card -keep -cloud $U/cloud"
+OPENM="open:manga tap:110,200 tap:200,160"
+$MU $OPENM expect:grey >/dev/null
+# sideways, a page is its top half then its bottom half: Next twice reaches page 2; a tap on the left goes on as well
+is "$($MU $OPENM key:next key:next swipe:back manga | sed 's/.*|cover //' | cut -d' ' -f1)" "3:1:3/3/3:1" "sideways, Next shows the bottom half, then the next page"
+is "$($MU $OPENM tap:100,240 tap:100,240 swipe:back manga | sed 's/.*|cover //' | cut -d' ' -f1)" "3:1:3/3/3:2" "a tap on the left goes on (right to left), and the place is kept"
+is "$($MU $OPENM tap:700,240 tap:700,240 swipe:back manga | sed 's/.*|cover //' | cut -d' ' -f1)" "3:1:3/3/3:1" "a tap on the right goes back, through the bottom half"
+# upright, one view a page; the last page leads to the end, which finishes the chapter
+is "$($MU rot:1 $OPENM key:next swipe:back manga | sed 's/.*|cover //' | cut -d' ' -f1)" "3:1:3/3/3:2" "upright, Next is the next page, from where reading stopped"
+is "$($MU rot:1 $OPENM key:next swipe:back manga | sed 's/.*|cover //' | cut -d' ' -f1)" "3:1:3/3/3:read" "past the last page the chapter is finished"
+# Home's card goes back to the chapter
+$MU rot:0 open:manga tap:110,200 tap:200,240 >/dev/null   # chapter 2: not here, so asked for; it arrives
+is "$($MU manga | sed 's/.*|cover //' | cut -d' ' -f2)" "2:1:2/2/2:0" "a chapter not on the card is fetched when tapped"
+$MU rot:1 open:manga tap:90,200 tap:200,250 key:next swipe:back swipe:back swipe:back >/dev/null   # upright: page 2 of chapter 2, then Home
+$MU rot:1 tap:240,470 expect:grey >/dev/null
+is "$($MU rot:1 tap:240,470 key:next swipe:back manga | sed 's/.*|cover //' | cut -d' ' -f2)" "2:1:2/2/2:read" "Home's card opens the chapter at its page"
 echo "manga tests passed"

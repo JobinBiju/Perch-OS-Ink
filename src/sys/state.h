@@ -48,7 +48,7 @@ struct KnownPlace { const char *name; float lat, lon; };
 static const KnownPlace KNOWN_PLACES[] = {{"Kalamassery", 10.0614f, 76.3263f}, {"Kochi", 9.9399f, 76.2602f}, {"Kanjiramkulam", 8.3598f, 77.0525f}, {"Kumarapuram", 8.5241f, 76.9366f}};
 
 // the book the Home card offers to continue
-struct LastBook { bool valid = false; std::string title, path; int chapter = 0, pct = 0; };
+struct LastBook { bool valid = false; std::string title, path; int chapter = 0, pct = 0; int kind = 0; std::string detail; };   // kind 1: a manga chapter, path "manga:<series>/<chapter>", detail "Ch 112 · p 5/19"
 
 void (*radiosChanged)();   // set by the board's network service: act on cfg.wifiOn, cfg.bluetooth, cfg.airplane
 void (*sleepNow)();        // set by the power manager

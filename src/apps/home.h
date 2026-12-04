@@ -3,13 +3,14 @@
 // the first four are on further pages of tiles: a swipe sideways turns to them, and only the tiles change.
 // Mono, so the clock ticks over by partial refresh once a minute.
 #include "../ui/ui.h"
+#include "../sys/photos.h"
 
 namespace home {
 using namespace ui;
 
 struct App { const char *name, *icon; };
-static const App APPS[] = {{"Books", IC_BOOK_OPEN}, {"Weather", IC_CLOUD_SUN}, {"Spotify", IC_MUSIC}, {"Settings", IC_SETTINGS}, {"Photos", IC_IMAGE}};
-static constexpr int NAPPS = 5, PER = 4;   // tiles a page
+static const App APPS[] = {{"Books", IC_BOOK_OPEN}, {"Weather", IC_CLOUD_SUN}, {"Spotify", IC_MUSIC}, {"Settings", IC_SETTINGS}, {"Photos", IC_IMAGE}, {"Manga", IC_PANELS_TOP_LEFT}};
+static constexpr int NAPPS = 6, PER = 4;   // tiles a page
 Screen *target[NAPPS];        // the screen each tile opens; null until that app exists
 Screen *weatherTarget;        // the weather card opens the same screen as its tile
 void (*openLastBook)();       // the continue-reading card; set by the reader
@@ -82,13 +83,18 @@ struct Home : Paged {
       icon(IC44, x + cw / 2, cy, IC_BOOK_OPEN);
       text(F24S, tx, cy - 14, "Nothing open yet"); text(F22, tx, cy + 16, "Pick a book from Books"); return;
     }
-    cover({x, cy - ch / 2, cw, ch}, last.title, F20B, last.path);
+    if (last.kind == 1) {   // a manga chapter: the series' cover, kept beside it on the card
+      std::vector<uint8_t> px; int w = 0, h = 0; size_t sl = last.path.find('/');
+      std::string cov = hal::board().card && sl != std::string::npos ? std::string(hal::board().card->root()) + "/manga/" + last.path.substr(6, sl - 6) + "/cover.pl" : "";
+      if (!cov.empty() && photos::load(cov, px, w, h) == 1) greyImage({x, cy - ch / 2, cw, ch}, px, w, h, 2, 6, true); else cover({x, cy - ch / 2, cw, ch}, last.title, F20B);
+    } else cover({x, cy - ch / 2, cw, ch}, last.title, F20B, last.path);
     std::string lines[2]; int n = wrap(F24S, last.title, tw, 2, lines), y = r.y + (p ? 16 : 8);
     if (p) { text(F16S, tx, y + 10, "CONTINUE READING", LEFT, BLACK, 1); y += 24; }
     if (n < 2) y += 15;   // one line sits in the middle of the room for two
     for (int i = 0; i < n; i++, y += 30) text(F24S, tx, y + 15, lines[i]);
     int by = r.y + (p ? 120 : 84); bar(tx, by, 180, last.pct);
-    snprintf(b, sizeof b, "Ch %d \xC2\xB7 %d%%", last.chapter, last.pct); text(F14M, tx + 188, by, b);
+    if (last.kind == 1) snprintf(b, sizeof b, "%s", last.detail.c_str()); else snprintf(b, sizeof b, "Ch %d \xC2\xB7 %d%%", last.chapter, last.pct);
+    text(F14M, tx + 188, by, b);
     icon(IC28, r.x + r.w - 32, cy, IC_CHEVRON_RIGHT);
   }
   void draw() override {

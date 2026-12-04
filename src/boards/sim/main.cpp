@@ -54,6 +54,7 @@
 #include "../../apps/sleep.h"
 #include "../../sys/tilt.h"
 #include "../../apps/photos.h"
+#include "../../apps/manga.h"
 #include "../../apps/splash.h"
 #include "../../sys/reqauth.h"
 #include "../../sys/manga.h"
@@ -374,6 +375,7 @@ static void run(const char *c, const char *prev) {
   else if (is("open") && !strcmp(v, "books")) ui::push(&reader::libraryScreen);
   else if (is("search")) { reader::searchView.query = v; ui::push(&reader::searchView); }   // what the keyboard would hand the library
   else if (is("open") && !strcmp(v, "photos")) ui::push(&gallery::grid);
+  else if (is("open") && !strcmp(v, "manga")) ui::push(&mangaui::libraryScreen);
   else if (is("open") && !strcmp(v, "connect")) ui::push(&info::connectScreen);
   else if (is("mangacheck")) {}
   else if (is("mangadone") || is("mangaask")) {   // chapter <num> of the first series read to its end, or asked for
@@ -409,11 +411,11 @@ int main(int argc, char **argv) {
   if (keep) { store::begin(flash.dir); store::loadSettings(); pairing::load(); cloud::load(); book::loadLast(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
   radiosChanged = [] { st.wifi = cfg.wifiOn; if (st.wifi) strcpy(st.ssid, "Home"); };
-  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; photos::decode = simJpeg;
+  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; home::target[5] = &mangaui::libraryScreen; photos::decode = simJpeg;
   spotify::command = [](int c) {
     if (c == spotify::TOGGLE) now.playing = !now.playing; else if (c == spotify::VOL_UP) now.volume = now.volume > 90 ? 100 : now.volume + 10; else if (c == spotify::VOL_DOWN) now.volume = now.volume < 10 ? 0 : now.volume - 10;
     else now.posSec = 0;
-  }; home::openLastBook = reader::openLast;
+  }; home::openLastBook = [] { if (last.kind == 1) mangaui::openLast(); else reader::openLast(); };
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   network::connect = [](const std::string &ssid, const std::string &) { st.wifi = true; snprintf(st.ssid, sizeof st.ssid, "%s", ssid.c_str()); };
   network::forget = [] { st.wifi = false; st.ssid[0] = 0; };

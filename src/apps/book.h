@@ -300,12 +300,13 @@ inline void savePlace() {
   const Chapter &c = bk.chapters[bk.ch]; char v[80];
   snprintf(v, sizeof v, "%d %d %d %d %d %lu", bk.ch, (int)(bk.pageStart(bk.page) - c.text), (int)(c.end - c.text), bk.stamp, bk.percent(), (unsigned long)bk.posT);
   store::set(keyFor(bk.path), v); store::set("lastbook", bk.path); store::set("lasttitle", bk.title);
-  std::string t; int num = chapterNum(c, t); last = {true, bk.title, bk.path, num ? num : bk.ch + 1, bk.percent()};
+  std::string t; int num = chapterNum(c, t); last = {true, bk.title, bk.path, num ? num : bk.ch + 1, bk.percent(), 0, ""};
   store::setInt("lastch", last.chapter); store::save();
 }
 // the book Home offers to continue, as the store remembers it
 inline void loadLast() {
   last = LastBook(); last.path = store::get("lastbook"); if (last.path.empty()) return;
+  if (!last.path.compare(0, 6, "manga:")) { last.valid = true; last.kind = 1; last.title = store::get("lasttitle"); last.detail = store::get("lastdetail"); last.pct = store::getInt("lastpct", 0); return; }
   Place p; if (!loadPlace(last.path, p)) return;
   last.valid = true; last.title = store::get("lasttitle"); last.chapter = store::getInt("lastch", p.ch + 1); last.pct = p.pct;
 }
