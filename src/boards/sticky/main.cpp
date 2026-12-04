@@ -52,11 +52,11 @@ struct StickyPanel : hal::Panel {
   // working memory only (0x32), is sent again before each use, and any factory update loads the factory one back.
   // The drive voltages are never set here: the factory waveform is loaded first, without drawing, and they stay as
   // that leaves them. Shorter drive means weaker contrast and more ghosting.
-  bool lutOn = false, lutSwap = false, lutText = false; int lutFrames = 12, lutPasses = 1; uint8_t lutRate = 0x8F;
+  bool lutOn = false, lutSwap = false, lutText = false; int lutFrames = 12, lutPasses = 1, lutWhite = 0; uint8_t lutRate = 0x8F;   // lutWhite: more frames for pixels going light only (seen: 12 frames draw dark well but leave what they erase as a grey ghost)
   void loadLut() {
     uint8_t t[105] = {0};   // five rows of voltage choices (kept dark, dark to light, light to dark, kept light, common), ten timing groups, five frame rates
-    t[10] = lutSwap ? 0x40 : 0x80; t[20] = lutSwap ? 0x80 : 0x40;   // first phase of the first group: 10 the low source voltage, 01 the high one
-    t[50] = (uint8_t)lutFrames; for (int k = 100; k < 105; k++) t[k] = lutRate;
+    t[10] = lutSwap ? 0x40 : 0xA0; t[20] = lutSwap ? 0xA0 : 0x40;   // first group: both driven in its first phase (10 the low source voltage, 01 the high one), going light also in its second
+    if (lutSwap) { t[10] = 0x40; t[20] = 0xA0; } t[50] = (uint8_t)lutFrames; t[51] = (uint8_t)lutWhite; for (int k = 100; k < 105; k++) t[k] = lutRate;
     cmd(0x32); data(t, sizeof t);
   }
   // The card's supply switching on beside the controller can cost it its settings or part of a frame (seen as bands
@@ -429,9 +429,10 @@ static void command() {
       if (n == "on") panel.lutOn = true; else if (n == "off") panel.lutOn = false;
       else if (n == "time") { for (int f : {1, 6, 12, 24, 40}) { int keep = panel.lutFrames; panel.lutFrames = f; Serial.printf("lut: %d frames -> %lu ms\n", f, (unsigned long)panel.timeLut()); panel.lutFrames = keep; } ui::refresher.forceFull = true; ui::invalidate(); }
       else if (n == "frames") panel.lutFrames = x < 1 ? 1 : x > 40 ? 40 : x;
+      else if (n == "white") panel.lutWhite = x < 0 ? 0 : x > 60 ? 60 : x;
       else if (n == "passes") panel.lutPasses = x < 1 ? 1 : x > 4 ? 4 : x;
       else if (n == "swap") panel.lutSwap = x; else if (n == "text") panel.lutText = x; else if (n == "rate") panel.lutRate = (uint8_t)x;
-      Serial.printf("lut: %s, %d frames x %d passes, swap %d, page turns too %d, rate 0x%02X\n", panel.lutOn ? "on" : "off", panel.lutFrames, panel.lutPasses, panel.lutSwap, panel.lutText, panel.lutRate);
+      Serial.printf("lut: %s, %d frames (+%d going light) x %d passes, swap %d, page turns too %d, rate 0x%02X\n", panel.lutOn ? "on" : "off", panel.lutFrames, panel.lutWhite, panel.lutPasses, panel.lutSwap, panel.lutText, panel.lutRate);
     }
     else if (w == "card") cardTest("on request");
     else if (w == "key") { std::string k = arg(i); ui::dispatch({ui::Ev::Key, 0, 0, (uint8_t)(k == "up" ? hal::ACT_PREV : k == "down" ? hal::ACT_NEXT : hal::ACT_SELECT)}); lastActive = millis(); }   // a button press, for testing
