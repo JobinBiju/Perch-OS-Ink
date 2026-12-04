@@ -95,4 +95,8 @@ mkdir -p "$U/cloud/manga/$C5"; cp "$U/cloud/manga/page-z.pg" "$U/cloud/manga/$C5
 $MU mangacheck >/dev/null
 [ -s "$U/card/manga/$A/$C5/01.pp" ] || { echo "manga test: a deflated page is inflated and prepared"; exit 1; }
 cmp -s "$U/card/manga/$A/$C5/01.pp" "$U/card/manga/$A/$C3/01.pp" 2>/dev/null || [ ! -e "$U/card/manga/$A/$C3/01.pp" ] || { echo "manga test: deflated or not, the page comes out the same"; exit 1; }
+# the chapters keep the order the service lists them in, not their times: a reordered imported series reads in its new order
+printf '{"items":[%s,%s]}' "$(ch $C6 1 2 1795399500)" "$(ch $C5 5 1 1795399800)" > "$U/cloud/manga/$A.json"; sed -i.x 's/^checked .*/checked 2/' "$U/card/manga/$A/series"
+$MU mangacheck >/dev/null
+is "$(grep '^ch ' "$U/card/manga/$A/series" | head -2 | cut -d' ' -f6 | tr '\n' ' ')" "1 5 " "the service's order stands"
 echo "manga tests passed"

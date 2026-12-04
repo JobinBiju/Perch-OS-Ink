@@ -197,7 +197,14 @@ inline void applyChapters(Series &s, const std::string &out) {
   }
   for (auto &c : s.chapters)   // no longer listed (older than the newest twenty): kept while its pages are here
     if (c.got && std::none_of(next.begin(), next.end(), [&](const Chapter &o) { return o.id == c.id; })) next.push_back(c);
-  std::sort(next.begin(), next.end(), [](const Chapter &a, const Chapter &b) { return a.t != b.t ? a.t > b.t : atof(a.num.c_str()) > atof(b.num.c_str()); });
+  // in the order the service lists them, the last to be read first (an imported series is in the order its owner
+  // gave it, which may differ from when each was sent); chapters it no longer lists follow, newest first
+  std::map<std::string, size_t> rank; for (size_t i = 0; i < in.size(); i++) rank.emplace(in[i].id, i);
+  std::stable_sort(next.begin(), next.end(), [&](const Chapter &a, const Chapter &b) {
+    auto ra = rank.find(a.id), rb = rank.find(b.id); bool la = ra != rank.end(), lb = rb != rank.end();
+    if (la != lb) return la; if (la) return ra->second < rb->second;
+    return a.t != b.t ? a.t > b.t : atof(a.num.c_str()) > atof(b.num.c_str());
+  });
   if (first && !next.empty()) next[0].flags |= WANT;   // just followed: the newest chapter at once
   s.chapters = next; s.checked = epoch() ? epoch() : 1; save(s);   // 1: listed, with no clock to say when
 }
