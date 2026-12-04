@@ -1,7 +1,7 @@
 #pragma once
 // The cloud shelf: books the portal uploaded to the sync Worker, which every Perch downloads when it is next online
 // (github.com/JobinBiju/Perch-Cloud, whose README is the contract).
-//   GET <url>/v1/shelf          {"items":[{"f":"book.txt","size":..,"t":..} | {"f":..,"del":1,"t":..}]}
+//   GET <url>/v1/shelf          {"items":[{"f":"book.txt","size":..,"t":..,"dir":"Folder"} | {"f":..,"del":1,"t":..}]}   dir: optional
 //   GET <url>/v1/shelf/<file>   the bytes
 //   PUT <url>/v1/dev/<id>       this device's report of itself, for the portal; the answer may carry "rename", a new name for it
 // A file is book.txt or a sidecar (.cov, .cvl, .img). The `t` last applied for each name is kept in shelf.cfg, so a
@@ -42,14 +42,38 @@ inline bool wanted(const std::string &f) {   // a safe name with an extension th
 }
 inline bool isDir(const std::string &p) { struct stat s; return !stat(p.c_str(), &s) && S_ISDIR(s.st_mode); }
 inline long sizeOf(const std::string &p) { struct stat s; return stat(p.c_str(), &s) ? -1 : (long)s.st_size; }
+// A book may sit in a folder: books/<dir>/, one level down. The shelf says which (its `dir`, "" for none); a file from
+// a book in a folder goes there, and a book whose folder changed is moved, not fetched again.
+inline bool folderOk(const std::string &d) {
+  if (d.empty()) return true;
+  if (d.size() > 32 || d[0] == '.' || d.find("..") != std::string::npos) return false;
+  for (unsigned char c : d) if (c < 32 || c == '/' || c == '\\' || c == 127) return false;
+  return true;
+}
+// every books directory of a volume: books/ itself, then its folders
+inline std::vector<std::string> bookDirs(hal::Storage *v) {
+  std::vector<std::string> out; if (!v) return out;
+  std::string top = std::string(v->root()) + "/books"; out.push_back(top);
+  if (DIR *d = opendir(top.c_str())) {
+    while (dirent *e = readdir(d)) { std::string n = e->d_name; if (n[0] != '.' && folderOk(n) && isDir(top + "/" + n)) out.push_back(top + "/" + n); }
+    closedir(d);
+  }
+  return out;
+}
+// where a file is now, as a full path, or ""
+inline std::string findFile(const std::string &f) {
+  hal::Board &b = hal::board();
+  for (hal::Storage *v : {b.card, b.storage}) for (auto &d : bookDirs(v)) if (sizeOf(d + "/" + f) >= 0) return d + "/" + f;
+  return "";
+}
 // where a file lives now, or where a new one goes: the card when there is one, else the internal volume
 inline hal::Storage *volumeFor(const std::string &f) {
   hal::Board &b = hal::board(); std::string stem = f.substr(0, f.size() - 4) + ".txt";
-  for (hal::Storage *v : {b.card, b.storage}) if (v && (sizeOf(std::string(v->root()) + "/books/" + f) >= 0 || sizeOf(std::string(v->root()) + "/books/" + stem) >= 0)) return v;
+  for (hal::Storage *v : {b.card, b.storage}) if (v) for (auto &d : bookDirs(v)) if (sizeOf(d + "/" + f) >= 0 || sizeOf(d + "/" + stem) >= 0) return v;
   return b.card && isDir(std::string(b.card->root()) + "/books") ? b.card : b.storage;
 }
 inline void removeEverywhere(const std::string &f) {
-  hal::Board &b = hal::board(); for (hal::Storage *v : {b.card, b.storage}) if (v) remove((std::string(v->root()) + "/books/" + f).c_str());
+  hal::Board &b = hal::board(); for (hal::Storage *v : {b.card, b.storage}) for (auto &d : bookDirs(v)) remove((d + "/" + f).c_str());
 }
 
 inline void sendReport() {
@@ -82,22 +106,26 @@ inline void sendReport() {
 inline void reunite() {
   hal::Board &b = hal::board(); if (!b.card || !b.storage) return;
   for (int k = 0; k < 2; k++) {
-    std::string from = std::string((k ? b.card : b.storage)->root()) + "/books", to = std::string((k ? b.storage : b.card)->root()) + "/books";
-    std::vector<std::string> move;
-    if (DIR *d = opendir(from.c_str())) {
-      while (dirent *e = readdir(d)) {
-        std::string f = e->d_name; if (!wanted(f) || f.compare(f.size() - 4, 4, ".txt") == 0) continue;
-        std::string txt = f.substr(0, f.size() - 4) + ".txt";
-        if (sizeOf(from + "/" + txt) < 0 && sizeOf(to + "/" + txt) >= 0) move.push_back(f);
+    hal::Storage *fv = k ? b.card : b.storage, *tv = k ? b.storage : b.card;
+    std::string fromTop = std::string(fv->root()) + "/books", toTop = std::string(tv->root()) + "/books";
+    for (auto &from : bookDirs(fv)) {
+      std::string sub = from.substr(fromTop.size()), to = toTop + sub;   // the same folder on the other volume
+      std::vector<std::string> move;
+      if (DIR *d = opendir(from.c_str())) {
+        while (dirent *e = readdir(d)) {
+          std::string f = e->d_name; if (!wanted(f) || f.compare(f.size() - 4, 4, ".txt") == 0) continue;
+          std::string txt = f.substr(0, f.size() - 4) + ".txt";
+          if (sizeOf(from + "/" + txt) < 0 && sizeOf(to + "/" + txt) >= 0) move.push_back(f);
+        }
+        closedir(d);
       }
-      closedir(d);
-    }
-    for (auto &f : move) {
-      FILE *in = fopen((from + "/" + f).c_str(), "rb"), *out = in ? fopen((to + "/" + f + ".part").c_str(), "wb") : nullptr; bool ok = in && out; static char buf[4096]; size_t n;
-      while (ok && (n = fread(buf, 1, sizeof buf, in)) > 0) ok = fwrite(buf, 1, n, out) == n;
-      if (in) fclose(in); if (out) ok = !fclose(out) && ok;
-      if (ok) { remove((to + "/" + f).c_str()); ok = !rename((to + "/" + f + ".part").c_str(), (to + "/" + f).c_str()); }
-      if (ok) { remove((from + "/" + f).c_str()); changed = true; } else remove((to + "/" + f + ".part").c_str());
+      for (auto &f : move) {
+        FILE *in = fopen((from + "/" + f).c_str(), "rb"), *out = in ? fopen((to + "/" + f + ".part").c_str(), "wb") : nullptr; bool ok = in && out; static char buf[4096]; size_t n;
+        while (ok && (n = fread(buf, 1, sizeof buf, in)) > 0) ok = fwrite(buf, 1, n, out) == n;
+        if (in) fclose(in); if (out) ok = !fclose(out) && ok;
+        if (ok) { remove((to + "/" + f).c_str()); ok = !rename((to + "/" + f + ".part").c_str(), (to + "/" + f).c_str()); }
+        if (ok) { remove((from + "/" + f).c_str()); changed = true; } else remove((to + "/" + f + ".part").c_str());
+      }
     }
   }
 }
@@ -117,6 +145,10 @@ inline bool pass() {
   std::vector<std::string> items; { size_t i = at; std::string it; while (cloud::nextItem(out, i, it)) items.push_back(it); }
   auto rank = [](const std::string &it) { std::string f = cloud::str(it, "f"); bool txt = f.size() > 4 && f.compare(f.size() - 4, 4, ".txt") == 0; return (f.size() > 4 ? f.substr(0, f.size() - 4) : f) + (txt ? "\x7f" : ""); };
   std::stable_sort(items.begin(), items.end(), [&](const std::string &a, const std::string &b) { return rank(a) < rank(b); });
+  // a book's folder is the one its text is given; its sidecars follow it there
+  auto stemOf = [](const std::string &f) { return f.size() > 4 ? f.substr(0, f.size() - 4) : f; };
+  std::map<std::string, std::string> folderOf;
+  for (const std::string &it : items) { std::string f = cloud::str(it, "f"); if (f.size() > 4 && f.compare(f.size() - 4, 4, ".txt") == 0) folderOf[stemOf(f)] = cloud::str(it, "dir"); }
   for (const std::string &it : items) {
       std::string f = cloud::str(it, "f"); long t = 0, del = 0, size = 0; cloud::num(it, "t", t); cloud::num(it, "del", del); cloud::num(it, "size", size);
       bool isTxt = f.size() > 4 && f.compare(f.size() - 4, 4, ".txt") == 0;
@@ -128,13 +160,19 @@ inline bool pass() {
         if (isTxt) for (const char *e : {".cov", ".cvl", ".img"}) removeEverywhere(f.substr(0, f.size() - 4) + e);
         done[f] = t; dirty = changed = true; continue;
       }
+      std::string sub = folderOf.count(stemOf(f)) ? folderOf[stemOf(f)] : cloud::str(it, "dir"); if (!folderOk(sub)) sub.clear();
       hal::Storage *v = volumeFor(f); uint64_t used = 0, total = 0;
+      std::string top = std::string(v->root()) + "/books", dir = sub.empty() ? top : top + "/" + sub, dst = dir + "/" + f, part = dst + ".part";
+      mkdir(top.c_str(), 0755); mkdir(dir.c_str(), 0755);
+      std::string now = findFile(f);
+      if (!now.empty() && now != dst && sizeOf(now) == size && !rename(now.c_str(), dst.c_str())) {   // the same file, moved to another folder
+        done[f] = t; dirty = true; if (isTxt) changed = true; continue;
+      }
       if (v->usage(used, total) && total && total - used < (uint64_t)size + 65536) { err = "no room for " + f; continue; }
-      std::string dir = std::string(v->root()) + "/books", dst = dir + "/" + f, part = dst + ".part";
-      mkdir(dir.c_str(), 0755);
       int c = fetch ? fetch(cloud::url + "/v1/shelf/" + f, cloud::key, part) : -1;
       if (c != 200 || sizeOf(part) != size) { remove(part.c_str()); err = "fetch " + f + " " + std::to_string(c); continue; }
       remove(dst.c_str()); if (rename(part.c_str(), dst.c_str())) { remove(part.c_str()); continue; }
+      if (!now.empty() && now != dst) remove(now.c_str());   // a changed book that also moved: no older copy left in its old folder
       done[f] = t; dirty = true; if (isTxt) changed = true; more = true; break;   // one download a call; the library is read again when a book's text lands
   }
   if (dirty) save(done);

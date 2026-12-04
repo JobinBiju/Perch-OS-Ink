@@ -316,6 +316,13 @@ static void run(const char *c, const char *prev) {
     else printf("closed lib=%d\n", (int)book::lib.size());
     return;
   }
+  if (is("lib")) {   // the library in its order: "folder/title" for a book in a folder, then each folder with its count
+    std::string o; for (auto &e : book::lib) o += (o.empty() ? "" : "|") + (e.folder.empty() ? "" : e.folder + "/") + e.title;
+    std::string f; for (auto &d : book::folders()) f += (f.empty() ? "" : "|") + d.first + ":" + std::to_string(d.second);
+    reader::Library *l = dynamic_cast<reader::Library *>(ui::top()); std::string shown;
+    if (l) { l->build(); for (auto &it : l->items) shown += (shown.empty() ? "" : "|") + (it.book < 0 ? "[" + it.folder + "]" : book::lib[it.book].title); }
+    printf("lib=%s\nfolders=%s\nshown=%s\n", o.c_str(), f.c_str(), shown.c_str()); return;
+  }
   if (is("word")) { int wx, wy; sscanf(v, "%d,%d", &wx, &wy); book::Range r = book::wordAt(wx, wy); printf("word=%s\n", r.empty() ? "" : book::plain(r.a, r.b).c_str()); return; }
   if (is("define")) { dict::Result r = dict::lookup(v); printf("define=%s\n", !r.haveDict ? "(no dictionary)" : r.found ? r.head.c_str() : "(not found)"); return; }
   if (is("shot")) { if (!panel.shot(v)) fail("cannot write", v); return; }
@@ -340,6 +347,7 @@ static void run(const char *c, const char *prev) {
   else if (is("shelf")) { shelf::check(); if (*v) printf("shelf err=%s\n", shelf::err.c_str()); }
   else if (is("open") && !strcmp(v, "settings")) ui::push(&settingsScreen);
   else if (is("open") && !strcmp(v, "books")) ui::push(&reader::libraryScreen);
+  else if (is("search")) { reader::searchView.query = v; ui::push(&reader::searchView); }   // what the keyboard would hand the library
   else if (is("open") && !strcmp(v, "photos")) ui::push(&gallery::grid);
   else if (is("open") && !strcmp(v, "connect")) ui::push(&info::connectScreen);
   else if (is("work")) { for (int i = 0, n = *v ? atoi(v) : 1000; i < n && ui::top() && ui::top()->busy(); i++) ui::top()->work(); }   // slow work a board does between touches: so many pieces, or all of it

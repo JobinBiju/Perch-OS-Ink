@@ -212,4 +212,34 @@ printf '{"items":[{"f":"late.txt","size":%s,"t":7},{"f":"late.cov","size":%s,"t"
 $SIM -root "$T/ru" -card "$T/ruc" -keep -cloud "$T/rucl" open:books >/dev/null
 [ -e "$T/ruc/books/welcome.cov" ] && [ ! -e "$T/ru/books/welcome.cov" ] || { echo "reader test: a cover apart from its book is moved beside it"; exit 1; }
 [ -e "$T/ruc/books/late.txt" ] && [ -e "$T/ruc/books/late.cov" ] || { echo "reader test: a shelf book and its cover go to the same volume"; exit 1; }
+# folders, the order and search: books in books/<folder>/ show as a folder row first, inside it the folder's books
+mkdir -p "$T/fo/books/Classics" "$T/fo/books/.cache"
+mk() { printf '\002%s\n%s\n\001One\nText.\n' "$2" "$3" > "$T/fo/books/$1"; }
+mk a.txt "The Zebra" "Bee Author"; mk b.txt "Apple" "Cee Author"; mk Classics/c.txt "Mango" "Aye Author"; mk .cache/x.txt "Hidden" "No One"
+FO="$SIM -root $T/fo -keep"
+L=$($FO open:books lib)
+is "$(field "$L" folders)" "Classics:1" "a folder and its count; a dot folder is not one"
+is "$(echo "$L" | grep '^shown=' | cut -d= -f2)" "[Classics]|Apple|The Zebra" "folders first, then the books outside them, by title when none was opened"
+is "$(echo "$($FO open:books tap:200,200 lib)" | grep '^shown=' | cut -d= -f2)" "Mango" "a folder shows its own books"
+# the order: Author goes by author, Title ignores "The", and the choice is kept
+$FO open:books tap:690,88 tap:100,272 >/dev/null
+is "$(echo "$($FO open:books lib)" | grep '^lib=' | cut -d= -f2)" "Classics/Mango|The Zebra|Apple" "sorted by author, and the order is kept"
+$FO open:books tap:690,88 tap:100,192 >/dev/null
+is "$(echo "$($FO open:books lib)" | grep '^lib=' | cut -d= -f2)" "Apple|Classics/Mango|The Zebra" "sorted by title, \"The\" set aside"
+# search: every word, in the title or the author, case ignored, across folders
+is "$(echo "$($FO open:books search:mango lib)" | grep '^shown=' | cut -d= -f2)" "Mango" "a search finds a book in a folder"
+is "$(echo "$($FO open:books search:'bee zebra' lib)" | grep '^shown=' | cut -d= -f2)" "The Zebra" "every word must match, in title or author"
+is "$(echo "$($FO open:books search:nothing lib)" | grep '^shown=' | cut -d= -f2)" "" "no match"
+# the shelf files a book in its folder, and a book whose folder changed is moved there, keeping its place
+mkdir -p "$T/sf/books" "$T/sfc/shelf"; SF="$SIM -root $T/sf -keep -cloud $T/sfc"
+for e in txt cov; do cp $SB/welcome.$e "$T/sfc/shelf/"; done
+fidx() { printf '{"items":[{"f":"welcome.txt","size":%s,"t":%s,"dir":"%s"},{"f":"welcome.cov","size":%s,"t":%s,"dir":"%s"}]}' "$(sz $SB/welcome.txt)" "$1" "$2" "$(sz $SB/welcome.cov)" "$1" "$2" > "$T/sfc/shelf/index.json"; }
+fidx 10 "Self Help"; $SF open:books >/dev/null
+[ -e "$T/sf/books/Self Help/welcome.txt" ] && [ -e "$T/sf/books/Self Help/welcome.cov" ] || { echo "reader test: a shelf book goes into its folder with its cover"; exit 1; }
+P1=$($SF open:books tap:200,200 tap:200,200 key:next key:next book swipe:back swipe:back swipe:back)
+fidx 11 "Later"; $SF open:books >/dev/null
+[ -e "$T/sf/books/Later/welcome.txt" ] && [ -e "$T/sf/books/Later/welcome.cov" ] && [ ! -e "$T/sf/books/Self Help/welcome.txt" ] || { echo "reader test: a book whose folder changed is moved"; exit 1; }
+is "$(field "$($SF tap:200,400 book)" page)" "$(field "$P1" page)" "a moved book keeps its place, and the Home card finds it"
+fidx 12 "../up"; $SF open:books >/dev/null
+[ -e "$T/sf/books/welcome.txt" ] && [ ! -e "$T/up/welcome.txt" ] || { echo "reader test: a folder name that climbs out of books/ is not taken"; exit 1; }
 echo "reader tests passed"

@@ -4,6 +4,7 @@
 // for the next page; the left third, swipe right or Prev for the previous one. Tapping the middle opens the Reading
 // menu over the page, and "Continue reading" closes it; the chapter name at the top or Select go back to the Library.
 #include "../ui/ui.h"
+#include "../ui/keyboard.h"
 #include "book.h"
 #include "dict.h"
 
@@ -480,40 +481,124 @@ struct Menu : Screen {
 } menuScreen;
 Screen *menu() { return &menuScreen; }
 
-// ---- library: 148 px rows in portrait, a 2 x 2 shelf of cards in landscape ----
+// ---- library: folders first, then the books outside them; 148 px rows in portrait, a 2 x 2 shelf of cards in
+// landscape. The same screen shows one folder's books and a search's results. Search and the order are at the right
+// end of the header: the order's name with its glyph, then the magnifier. ----
+struct Sorts : Screen {   // the order, a short list with the one in use inked, as the typefaces are
+  static constexpr int SROW = 80;
+  Rect row(int i) const { return {0, CONTENT_Y + i * SROW, W(), SROW}; }
+  void draw() override {
+    cv.clear(); statusBar(); navHeader("Sort by");
+    for (int i = 0; i < book::NSORTS; i++) {
+      Rect r = row(i); int cy = r.y + SROW / 2; bool cur = i == cfg.librarySort;
+      if (cur) { fill(r.x, r.y, r.w, r.h); icon(IC28, r.x + r.w - 24 - 14, cy, IC_CHECK, WHITE); }
+      text(cur ? F28S : F28, r.x + 24, cy, book::SORT_NAMES[i], LEFT, cur ? WHITE : BLACK);
+      if (!cur && i < book::NSORTS - 1 && i + 1 != cfg.librarySort) rule(r.x + 24, r.y + SROW - 1, r.w - 48);
+    }
+  }
+  bool onEvent(const Event &e) override {
+    if (e.type != Ev::Tap) return false;
+    for (int i = 0; i < book::NSORTS; i++) if (inside(row(i), e.x, e.y)) { cfg.librarySort = i; store::saveSettings(); book::sortLib(); pop(); return true; }
+    return true;
+  }
+} sortsScreen;
+
 struct Library : Paged {
-  int count() override { return (int)book::lib.size(); }
+  enum Mode { TOP, FOLDER, SEARCH } mode; std::string folder, query;
+  struct Item { int book; std::string folder; int n; };   // a book (an index into book::lib), or a folder and its count
+  std::vector<Item> items;
+  explicit Library(Mode m) : mode(m) {}
+  void build() {   // cheap, so done before every use: the order or the books may have changed under it
+    items.clear();
+    if (mode == TOP) for (auto &f : book::folders()) items.push_back({-1, f.first, f.second});
+    for (int i = 0; i < (int)book::lib.size(); i++) {
+      const book::Entry &b = book::lib[i];
+      if (mode == SEARCH ? book::matches(b, query) : b.folder == (mode == FOLDER ? folder : std::string())) items.push_back({i, "", 0});
+    }
+  }
+  int count() override { build(); return (int)items.size(); }
   int perPage() override { return 4; }
   int dotsY() override { return portrait() ? H() - 45 : H() - 17; }
   Rect slot(int k) override { return portrait() ? Rect{0, CONTENT_Y + k * 148, W(), 148} : Rect{24 + (k % 2) * 384, 128 + (k / 2) * 156, 368, 140}; }
   Rect focusRect(int k) override { Rect r = slot(k); return portrait() ? Rect{8, r.y + 4, r.w - 16, r.h - 8} : r; }
-  void enter() override { book::scan(); page = 0; focus = -1; shelf::check(); }   // and see what the cloud shelf holds
+  // the header's controls: the magnifier at the end, the order before it (not in search results, which keep it)
+  Rect searchRect() { return {W() - M - 48, SB_H + 8, 48 + M, 48}; }
+  Rect sortRect() { int w = 28 + 8 + width(F22S, book::SORT_NAMES[cfg.librarySort]) + 16; return {W() - M - 48 - 8 - w, SB_H + 8, w, 48}; }
+  void enter() override {
+    page = 0; focus = -1;
+    if (mode == TOP) { book::scan(); shelf::check(); }   // and see what the cloud shelf holds
+  }
+  void ask() {   // the keyboard, for a search; an empty one closes the results
+    textEntry.secret = false;
+    textEntry.open("Search", "Words from a title or an author.", IC_SEARCH, mode == SEARCH ? query : "", [this](const std::string &q) {
+      if (mode == SEARCH) { if (q.empty()) pop(); else { query = q; page = 0; invalidate(); } return; }
+      if (q.empty()) return;
+      searchScreen().query = q; push(&searchScreen());
+    });
+    textEntry.shift = false;
+  }
+  static Library &searchScreen();
+  static Library &folderScreen();
   bool onEvent(const Event &e) override {   // books that arrived from the shelf, or left
     if (e.type == Ev::Tick && shelf::changed) { shelf::changed = false; book::scan(); invalidate(); }
+    if (e.type == Ev::Tap && inside(searchRect(), e.x, e.y)) { ask(); return true; }
+    if (e.type == Ev::Tap && mode != SEARCH && inside(sortRect(), e.x, e.y)) { push(&sortsScreen); return true; }
     return Paged::onEvent(e);
   }
+  std::string title() { return mode == SEARCH ? "\xE2\x80\x9C" + query + "\xE2\x80\x9D" : mode == FOLDER ? folder : "Library"; }
+  void header() {
+    Rect s = searchRect(); int cy = s.y + s.h / 2, room = W() - s.x + 8;
+    icon(IC28, s.x + 24, cy, IC_SEARCH);
+    if (mode != SEARCH) {
+      Rect o = sortRect(); room = W() - o.x + 8;
+      icon(IC24, o.x + 8 + 12, cy, IC_ARROW_UP_DOWN); text(F22S, o.x + 8 + 28 + 6, cy, book::SORT_NAMES[cfg.librarySort]);
+    }
+    navHeader(title(), room - M);
+  }
+  void drawFolder(const Rect &r, const Item &it, bool p) {
+    int cy = r.y + r.h / 2, cw = p ? 80 : 72, ch = p ? 120 : 108, x = r.x + (p ? 24 : 18), tx = x + cw + 20, tw = r.x + r.w - (p ? 24 : 18) - tx - 40;
+    fillRound(x, cy - ch / 2, cw, ch, 6, LIGHT); outline(x, cy - ch / 2, cw, ch, 6); icon(IC40, x + cw / 2, cy, IC_FOLDER);
+    char n[24]; snprintf(n, sizeof n, it.n == 1 ? "1 book" : "%d books", it.n);
+    text(F24S, tx, cy - 16, fit(F24S, it.folder, tw)); text(F22, tx, cy + 16, n);
+    icon(IC28, r.x + r.w - (p ? 24 : 18) - 14, cy, IC_CHEVRON_RIGHT);
+  }
+  void drawBook(const Rect &r, const book::Entry &b, bool p) {
+    int cy = r.y + r.h / 2, cw = p ? 80 : 72, ch = p ? 120 : 108, x = r.x + (p ? 24 : 18), tx = x + cw + 20, tw = r.x + r.w - (p ? 24 : 18) - tx;
+    cover({x, cy - ch / 2, cw, ch}, b.title, F24B, b.path);
+    std::string lines[2]; int nl = wrap(F24S, b.title, tw, 2, lines), h = nl * 30 + 4 + 28 + 4 + 28, y = cy - h / 2;
+    for (int i = 0; i < nl; i++, y += 30) text(F24S, tx, y + 15, lines[i]);
+    y += 4; text(F22, tx, y + 14, fit(F22, mode == SEARCH && !b.folder.empty() ? b.author + (b.author.empty() ? "" : " \xC2\xB7 ") + b.folder : b.author, tw)); y += 28 + 4;
+    if (b.stamp) { char pc[8]; snprintf(pc, sizeof pc, "%d%%", b.pct); bar(tx, y + 14, 120, b.pct, 6); text(F20, tx + 132, y + 14, pc); }
+    else { int pw = width(F20S, "New") + 20; outline(tx, y, pw, 28, 14); text(F20S, tx + pw / 2, y + 14, "New", CENTER); }
+  }
   void draw() override {
-    clamp(); bool p = portrait(); int n = count(), per = perPage();
-    cv.clear(); statusBar(); navHeader("Library");
-    if (!n) { text(F28S, W() / 2, H() / 2, "No books yet", CENTER); return; }
+    int n = count(); clamp(); bool p = portrait(); int per = perPage();
+    cv.clear(); statusBar(); header();
+    if (!n) {
+      const char *what = mode == SEARCH ? "No books match" : mode == FOLDER ? "This folder is empty" : "No books yet";
+      text(F28S, W() / 2, H() / 2 - (mode == SEARCH ? 16 : 0), what, CENTER);
+      if (mode == SEARCH) text(F22, W() / 2, H() / 2 + 20, "Try fewer or other words", CENTER);
+      return;
+    }
     for (int k = 0; k < per && page * per + k < n; k++) {
-      const book::Entry &b = book::lib[page * per + k]; Rect r = slot(k); int cy = r.y + r.h / 2;
-      int cw = p ? 80 : 72, ch = p ? 120 : 108, x = r.x + (p ? 24 : 18), tx = x + cw + 20, tw = r.x + r.w - (p ? 24 : 18) - tx;
+      const Item &it = items[page * per + k]; Rect r = slot(k);
       if (!p) card(r); else if (k < per - 1 && page * per + k < n - 1) rule(0, r.y + r.h - 1, W());
-      cover({x, cy - ch / 2, cw, ch}, b.title, F24B, b.path);
-      std::string lines[2]; int nl = wrap(F24S, b.title, tw, 2, lines), h = nl * 30 + 4 + 28 + 4 + 28, y = cy - h / 2;
-      for (int i = 0; i < nl; i++, y += 30) text(F24S, tx, y + 15, lines[i]);
-      y += 4; text(F22, tx, y + 14, fit(F22, b.author, tw)); y += 28 + 4;
-      if (b.stamp) { char pc[8]; snprintf(pc, sizeof pc, "%d%%", b.pct); bar(tx, y + 14, 120, b.pct, 6); text(F20, tx + 132, y + 14, pc); }
-      else { int pw = width(F20S, "New") + 20; outline(tx, y, pw, 28, 14); text(F20S, tx + pw / 2, y + 14, "New", CENTER); }
+      if (it.book < 0) drawFolder(r, it, p); else drawBook(r, book::lib[it.book], p);
     }
     if (p) rule(0, 712, W());
     drawPaging();
   }
-  void activate(int i) override { if (book::open(cv, book::lib[i].path)) push(&pageScreen); }   // straight to the page, as on the LCD Perch
-} libraryScreen;
+  void activate(int i) override {
+    build(); if (i < 0 || i >= (int)items.size()) return;
+    if (items[i].book < 0) { folderScreen().folder = items[i].folder; push(&folderScreen()); return; }
+    if (book::open(cv, book::lib[items[i].book].path)) push(&pageScreen);   // straight to the page, as on the LCD Perch
+  }
+};
+Library libraryScreen(Library::TOP), folderView(Library::FOLDER), searchView(Library::SEARCH);
+Library &Library::searchScreen() { return searchView; }
+Library &Library::folderScreen() { return folderView; }
 
 // the Home card: straight to the page, with the menu behind it
-inline void openLast() { if (book::open(cv, last.path)) push(&pageScreen); }
+inline void openLast() { if (book::open(cv, book::locate(last.path))) push(&pageScreen); }   // it may have moved to a folder since
 
 }  // namespace reader

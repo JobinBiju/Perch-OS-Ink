@@ -14,11 +14,13 @@
 // before. The text carries no trace of them. A picture takes whole lines of the column it is in and is never split:
 // when it does not fit in what is left of a column, the rest stays empty and it opens the next.
 #include <dirent.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
 #include <algorithm>
+#include <map>
 #include <string>
 #include <vector>
 #include "../gfx/canvas.h"
@@ -45,7 +47,7 @@ inline const Font &face(int size, int style = 0) { return *FACES[faceId()].f[siz
 inline const Font &titleFace() { return *FACES[faceId()].title; }
 
 // ---- library ----
-struct Entry { std::string path, title, author; int pct = 0, stamp = 0; };   // stamp: open order, 0 = never opened
+struct Entry { std::string path, title, author, folder; int pct = 0, stamp = 0; };   // folder: "" when the book is in books/ itself   // stamp: open order, 0 = never opened
 std::vector<Entry> lib;
 
 // place of a book in the store: "chapter rel len stamp pct t". rel is the offset inside the chapter and len the chapter's
@@ -60,12 +62,21 @@ inline bool loadPlace(const std::string &path, Place &p) {
   std::string v = store::get(keyFor(path)); if (v.empty()) return false;
   unsigned long t = 0; int n = sscanf(v.c_str(), "%d %d %d %d %d %lu", &p.ch, &p.rel, &p.len, &p.stamp, &p.pct, &t); p.t = t; return n >= 3;
 }
-inline void scanVolume(hal::Storage *vol) {
-  if (!vol || !vol->mount()) return;
-  std::string dir = std::string(vol->root()) + "/books"; DIR *d = opendir(dir.c_str()); if (!d) return;
+// A folder is a directory in books/, one level deep, made on a computer or by the portal's shelf; a book keeps its
+// place and its notes when it moves between folders, because those follow its file name (keyFor), not its path.
+inline bool folderName(const std::string &n) {   // what may name a folder: no dots first (.cache and the like), no slashes
+  if (n.empty() || n.size() > 32 || n[0] == '.') return false;
+  for (unsigned char c : n) if (c < 32 || c == '/' || c == '\\' || c == 127) return false;
+  return true;
+}
+inline bool isFolder(const std::string &p) { struct stat s; return !stat(p.c_str(), &s) && S_ISDIR(s.st_mode); }
+inline void scanDir(const std::string &dir, const std::string &folder, std::vector<std::string> *subs) {
+  DIR *d = opendir(dir.c_str()); if (!d) return;
   while (dirent *de = readdir(d)) {
-    std::string name = de->d_name; if (name.size() < 5 || name.compare(name.size() - 4, 4, ".txt")) continue;
-    Entry e; e.path = dir + "/" + name; e.title = name.substr(0, name.size() - 4);
+    std::string name = de->d_name;
+    if (subs && folderName(name) && isFolder(dir + "/" + name)) { subs->push_back(name); continue; }
+    if (name.size() < 5 || name.compare(name.size() - 4, 4, ".txt")) continue;
+    Entry e; e.path = dir + "/" + name; e.folder = folder; e.title = name.substr(0, name.size() - 4);
     FILE *f = fopen(e.path.c_str(), "rb"); if (!f) continue;
     char head[256]; size_t n = fread(head, 1, sizeof head - 1, f); fclose(f); head[n] = 0;
     if (n && head[0] == 2) { char *nl = strchr(head + 1, '\n'); if (nl) { e.title.assign(head + 1, nl - head - 1); char *nl2 = strchr(nl + 1, '\n'); if (nl2) e.author.assign(nl + 1, nl2 - nl - 1); } }
@@ -74,10 +85,59 @@ inline void scanVolume(hal::Storage *vol) {
   }
   closedir(d);
 }
-// every book on the internal volume and the card, most recently opened first, then by title
-inline void scan() {
-  lib.clear(); scanVolume(hal::board().storage); scanVolume(hal::board().card);
-  std::sort(lib.begin(), lib.end(), [](const Entry &a, const Entry &b) { return a.stamp != b.stamp ? a.stamp > b.stamp : a.title < b.title; });
+inline void scanVolume(hal::Storage *vol) {
+  if (!vol || !vol->mount()) return;
+  std::string dir = std::string(vol->root()) + "/books"; std::vector<std::string> subs;
+  scanDir(dir, "", &subs);
+  for (auto &s : subs) scanDir(dir + "/" + s, s, nullptr);
+}
+// ---- order: Recent (last opened first, then never-opened by title), Title, Author, Progress (furthest read first) ----
+enum Sort { RECENT, TITLE, AUTHOR, PROGRESS, NSORTS };
+static const char *const SORT_NAMES[NSORTS] = {"Recent", "Title", "Author", "Progress"};
+inline char fold(unsigned char c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }   // case is ignored; accented letters keep their bytes
+inline int compareText(const std::string &a, const std::string &b) {
+  // "The" and "A" at the start do not decide where a title goes
+  auto skip = [](const std::string &s) { for (const char *w : {"the ", "a ", "an "}) { size_t n = strlen(w); if (s.size() > n) { size_t i = 0; while (i < n && fold(s[i]) == w[i]) i++; if (i == n) return n; } } return (size_t)0; };
+  size_t i = skip(a), j = skip(b);
+  for (; i < a.size() && j < b.size(); i++, j++) { char x = fold(a[i]), y = fold(b[j]); if (x != y) return (unsigned char)x < (unsigned char)y ? -1 : 1; }
+  return (i < a.size()) - (j < b.size());
+}
+inline bool before(const Entry &a, const Entry &b, int sort) {
+  switch (sort) {
+    case TITLE: break;
+    case AUTHOR: { int c = compareText(a.author, b.author); if (a.author.empty() != b.author.empty()) return !a.author.empty(); if (c) return c < 0; break; }
+    case PROGRESS: if ((a.stamp != 0) != (b.stamp != 0)) return a.stamp != 0; if (a.pct != b.pct) return a.pct > b.pct; break;
+    default: if (a.stamp != b.stamp) return a.stamp > b.stamp; break;
+  }
+  int c = compareText(a.title, b.title); return c ? c < 0 : a.path < b.path;
+}
+inline void sortLib() { int s = cfg.librarySort; std::sort(lib.begin(), lib.end(), [s](const Entry &a, const Entry &b) { return before(a, b, s); }); }
+// every book on the internal volume and the card, in folders or not, in the chosen order
+inline void scan() { lib.clear(); scanVolume(hal::board().storage); scanVolume(hal::board().card); sortLib(); }
+// the folders and how many books each holds, by name; a folder on both volumes is one folder
+inline std::vector<std::pair<std::string, int>> folders() {
+  std::map<std::string, int, bool (*)(const std::string &, const std::string &)> m([](const std::string &a, const std::string &b) { return compareText(a, b) < 0; });
+  for (auto &e : lib) if (!e.folder.empty()) m[e.folder]++;
+  return std::vector<std::pair<std::string, int>>(m.begin(), m.end());
+}
+// a search: every word of the query is in the title or the author, case ignored
+inline bool matches(const Entry &e, const std::string &q) {
+  std::string hay = e.title + " " + e.author; for (auto &c : hay) c = fold(c);
+  size_t i = 0;
+  while (i < q.size()) {
+    while (i < q.size() && q[i] == ' ') i++; size_t j = q.find(' ', i); if (j == std::string::npos) j = q.size();
+    if (j > i) { std::string w = q.substr(i, j - i); for (auto &c : w) c = fold(c); if (hay.find(w) == std::string::npos) return false; }
+    i = j;
+  }
+  return true;
+}
+// where a book is now, by file name: it may have moved to another folder since its path was kept (the Home card)
+inline std::string locate(const std::string &path) {
+  if (!path.empty()) { FILE *f = fopen(path.c_str(), "rb"); if (f) { fclose(f); return path; } }
+  size_t sl = path.find_last_of('/'); std::string name = sl == std::string::npos ? path : path.substr(sl + 1);
+  if (lib.empty()) scan();
+  for (auto &e : lib) { size_t s = e.path.find_last_of('/'); if (e.path.compare(s + 1, std::string::npos, name) == 0) return e.path; }
+  return path;
 }
 
 // ---- the open book ----
