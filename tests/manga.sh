@@ -1,0 +1,46 @@
+#!/bin/sh
+# Manga, checked in the simulator against the stand-in Worker (-cloud: <dir>/manga holds index.json, the series
+# followed, <id>.json its chapters, and page.jpg / cover.jpg, which every page and cover request is given).
+# Usage: sh tests/manga.sh build/sim
+SIM=${1:-build/sim}
+set -e
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+is() { [ "$1" = "$2" ] || { echo "manga test: $3: expected \"$2\", got \"$1\""; exit 1; }; }
+A=aaaaaaaa-0000-4000-8000-000000000001; C1=c1c1c1c1-0000-4000-8000-000000000001; C2=c2c2c2c2-0000-4000-8000-000000000002; C3=c3c3c3c3-0000-4000-8000-000000000003
+C4=c4c4c4c4-0000-4000-8000-000000000004; C5=c5c5c5c5-0000-4000-8000-000000000005; C6=c6c6c6c6-0000-4000-8000-000000000006
+mkdir -p "$T/root" "$T/card" "$T/cloud/manga"; cp sim-data/manga/page.jpg sim-data/manga/cover.jpg "$T/cloud/manga/"
+M="$SIM -root $T/root -card $T/card -keep -cloud $T/cloud"
+ch() { printf '{"c":"%s","n":"%s","title":"Chapter %s","pages":%s,"t":%s}' "$1" "$2" "$2" "$3" "$4"; }
+printf '{"items":[{"id":"%s","title":"Sample Series","t":1795300000}]}' $A > "$T/cloud/manga/index.json"
+printf '{"items":[%s,%s,%s]}' "$(ch $C3 3 3 1795390000)" "$(ch $C2 2 2 1795200000)" "$(ch $C1 1 2 1795100000)" > "$T/cloud/manga/$A.json"
+# a new follow: its list of chapters, its cover, and the newest chapter only, every page prepared
+is "$($M mangacheck manga)" "series=Sample Series|cover 3:1:3/3/3:0 2:0:0/0/2:0 1:0:0/0/2:0" "a new series brings its newest chapter"
+D="$T/card/manga/$A/$C3"
+[ -s "$D/01.pp" ] && [ -s "$D/03.pa" ] && [ -s "$D/03.pb" ] && [ ! -e "$D/01.jpg" ] || { echo "manga test: a page is prepared upright and in halves, and the download goes"; exit 1; }
+[ -s "$T/card/manga/$A/cover.pl" ] && [ ! -e "$T/card/manga/$A/cover.jpg" ] || { echo "manga test: the cover is prepared"; exit 1; }
+head -c 2 "$D/01.pp" | grep -q MP || { echo "manga test: a prepared page starts MP"; exit 1; }
+W=$(od -An -tu1 -j2 -N4 "$D/01.pp" | awk 'NF{print $1+$2*256 "x" $3+$4*256}'); is "$W" "480x681" "an upright page fills the width"
+W=$(od -An -tu1 -j2 -N4 "$D/01.pa" | awk 'NF{print $1+$2*256 "x" $3+$4*256}'); is "$W" "650x480" "a half fills the height, turned sideways"
+# a chapter that comes out after the follow is fetched by itself; an older one waits to be asked for
+printf '{"items":[%s,%s,%s,%s]}' "$(ch $C4 4 1 1795395000)" "$(ch $C3 3 3 1795390000)" "$(ch $C2 2 2 1795200000)" "$(ch $C1 1 2 1795100000)" > "$T/cloud/manga/$A.json"
+sed -i.x 's/^checked .*/checked 2/' "$T/card/manga/$A/series"
+is "$($M mangacheck manga)" "series=Sample Series|cover 4:1:1/1/1:0 3:1:3/3/3:0 2:0:0/0/2:0 1:0:0/0/2:0" "a new chapter comes by itself"
+is "$($M mangaask:1 manga)" "series=Sample Series|cover 4:1:1/1/1:0 3:1:3/3/3:0 2:0:0/0/2:0 1:1:2/2/2:0" "an older chapter comes when asked for"
+# a wider page has one sideways view, the whole of it
+mkdir -p "$T/cloud/manga/$C2"; cp sim-data/manga/spread.jpg "$T/cloud/manga/$C2/1.jpg"
+$M mangaask:2 >/dev/null
+[ -s "$T/card/manga/$A/$C2/01.pa" ] && [ ! -e "$T/card/manga/$A/$C2/01.pb" ] && [ -s "$T/card/manga/$A/$C2/02.pb" ] || { echo "manga test: a spread has one sideways view"; exit 1; }
+# only the three chapters finished last keep their pages
+$M mangadone:1 mangadone:2 mangadone:3 >/dev/null
+[ -d "$T/card/manga/$A/$C1" ] || { echo "manga test: three finished chapters all stay"; exit 1; }
+$M mangadone:4 >/dev/null
+[ ! -d "$T/card/manga/$A/$C1" ] && [ -d "$T/card/manga/$A/$C2" ] && [ -d "$T/card/manga/$A/$C4" ] || { echo "manga test: a fourth finished chapter takes the oldest finished one's pages"; exit 1; }
+# a page that is not a picture is tried three times, then the chapter waits to be asked for again
+printf '{"items":[%s,%s]}' "$(ch $C5 5 1 1795398000)" "$(ch $C4 4 1 1795395000)" > "$T/cloud/manga/$A.json"; sed -i.x 's/^checked .*/checked 2/' "$T/card/manga/$A/series"
+mkdir -p "$T/cloud/manga/$C5"; echo "not a picture" > "$T/cloud/manga/$C5/1.jpg"
+$M mangacheck manga | grep -q " 5:5:0/0/1:" || { echo "manga test: a chapter that cannot be had is marked failed: $($M manga)"; exit 1; }
+# unfollowed: the series leaves the card
+printf '{"items":[{"id":"%s","del":1,"t":1795399000}]}' $A > "$T/cloud/manga/index.json"
+is "$($M mangacheck manga)" "series=" "an unfollowed series is removed"
+[ ! -d "$T/card/manga/$A" ] || { echo "manga test: its files go too"; exit 1; }
+echo "manga tests passed"

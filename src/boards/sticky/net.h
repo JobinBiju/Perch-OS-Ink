@@ -11,6 +11,7 @@
 #include <ArduinoJson.h>
 #include "../../apps/spotify.h"
 #include "../../sys/pairing.h"
+#include "../../sys/manga.h"
 #include <time.h>
 #include <esp_sntp.h>
 #include "../../apps/network.h"
@@ -492,20 +493,21 @@ inline bool service(bool quiet) {
     wasUp = now; st.wifi = now; news = true;
     if (now) {
       snprintf(st.ssid, sizeof st.ssid, "%s", ::WiFi.SSID().c_str()); snprintf(st.ip, sizeof st.ip, "%s", ::WiFi.localIP().toString().c_str());
-      Serial.printf("wifi: connected to %s, %s\n", st.ssid, st.ip); timeSynced = false; sntp_set_time_sync_notification_cb([](struct timeval *) { timeSynced = true; }); configTime(0, 0, "pool.ntp.org", "time.cloudflare.com"); timeSet = false; shelf::check();
+      Serial.printf("wifi: connected to %s, %s\n", st.ssid, st.ip); timeSynced = false; sntp_set_time_sync_notification_cb([](struct timeval *) { timeSynced = true; }); configTime(0, 0, "pool.ntp.org", "time.cloudflare.com"); timeSet = false; shelf::check(); manga::check();
     } else Serial.println("wifi: disconnected");
   }
   if (!now && wanted && !scanning && millis() - triedAt > 30000) rescan();   // nothing joined: look again every half minute
   if (now && sp::service()) { ui::invalidate(); return news; }   // the remote does not wait for a pause in use: it is the use
   if (!now || !quiet) return news;
-  if (millis() - statAt > 10000) { statAt = millis(); int r = ::WiFi.RSSI(); if (r != st.rssi) st.rssi = r; shelf::check(false); }
+  if (millis() - statAt > 10000) { statAt = millis(); int r = ::WiFi.RSSI(); if (r != st.rssi) st.rssi = r; shelf::check(false); manga::check(); }
   // The clock chip is set only once a time server has answered. The system clock alone is no proof of that: it
   // carries on through deep sleep on the chip's own rough oscillator, a percent or so out, and looks just as set.
   if (!timeSet && timeSynced) { time_t t = time(nullptr); if (t > 1700000000) { timeSet = true; if (rtc) rtc->set((uint32_t)t); Serial.printf("time: set from the network (%lu)\n", (unsigned long)t); news = true; } }
   // one request a pass, so the loop can look for a touch before the next: the book's place and notes first, then
-  // the shelf, the weather last
+  // the shelf, then manga, the weather last
   if (cloud::service(true)) {}
   else if (shelf::want) shelf::service();
+  else if (manga::want) { manga::service(); if (manga::changed) { manga::changed = false; news = true; } }   // what is shown of it is drawn again
   else if (!wxTried || wxCity != cfg.city || millis() - wxAt > (wx.valid ? 30 * 60000UL : 60000UL)) { if (weather()) news = true; }
   if (cloud::pullDone || cloud::notesDone || shelf::changed) news = true;
   return news;

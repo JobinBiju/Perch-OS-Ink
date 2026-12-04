@@ -28,6 +28,7 @@ test: $(SIM)
 	sh tests/refresh.sh $(SIM)
 	sh tests/reader.sh $(SIM)
 	sh tests/screens.sh $(SIM)
+	sh tests/manga.sh $(SIM)
 
 fonts:
 	python tools/fontgen.py

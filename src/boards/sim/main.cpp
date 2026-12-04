@@ -56,6 +56,7 @@
 #include "../../apps/photos.h"
 #include "../../apps/splash.h"
 #include "../../sys/reqauth.h"
+#include "../../sys/manga.h"
 #include <math.h>
 
 // ---- minimal PNG writer: 8-bit greyscale, stored (uncompressed) deflate blocks ----
@@ -204,13 +205,27 @@ static int curlFetch(const std::string &url, const std::string &key, const std::
   FILE *p = popen(cmd.c_str(), "r"); if (!p) return -1; char b[16] = ""; if (!fgets(b, sizeof b, p)) b[0] = 0; pclose(p); return atoi(b);
 }
 static int simFetch(const std::string &url, const std::string &, const std::string &path) {
-  FILE *in = fopen((cloudDir + "/shelf/" + url.substr(url.find_last_of('/') + 1)).c_str(), "rb"); if (!in) return 404;
+  std::string from = cloudDir + "/shelf/" + url.substr(url.find_last_of('/') + 1);
+  size_t mp = url.find("/v1/manga/page/"), mc = url.find("/v1/manga/cover/");
+  if (mp != std::string::npos) {   // <dir>/manga/<chapter>/<page>.jpg when the test made one, else <dir>/manga/page.jpg for every page
+    std::string rest = url.substr(mp + 15); size_t sl = rest.find('/');
+    from = cloudDir + "/manga/" + rest.substr(0, sl) + "/" + rest.substr(sl + 1) + ".jpg";
+    if (FILE *t = fopen(from.c_str(), "rb")) fclose(t); else from = cloudDir + "/manga/page.jpg";
+  } else if (mc != std::string::npos) from = cloudDir + "/manga/cover.jpg";
+  if (mp != std::string::npos || mc != std::string::npos) { FILE *log = fopen((cloudDir + "/manga/fetched.log").c_str(), "a"); if (log) { fprintf(log, "%s\n", url.substr(url.find("/v1/")).c_str()); fclose(log); } }
+  FILE *in = fopen(from.c_str(), "rb"); if (!in) return 404;
   FILE *o = fopen(path.c_str(), "wb"); if (!o) { fclose(in); return 500; }
   char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) fwrite(b, 1, n, o); fclose(in); fclose(o); return 200;
 }
 static int simHttp(const char *method, const std::string &url, const std::string &, const std::string &body, std::string &out) {
   if (url.find("/v1/shelf") != std::string::npos) {   // the shelf's list as a test wrote it: <dir>/shelf/index.json
     FILE *in = fopen((cloudDir + "/shelf/index.json").c_str(), "r"); out = "{\"items\":[]}"; if (!in) return 200;
+    out.clear(); char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) out.append(b, n); fclose(in); return 200;
+  }
+  if (url.find("/v1/manga") != std::string::npos) {   // the series followed: <dir>/manga/index.json; a series' chapters: <dir>/manga/<id>.json
+    size_t c = url.find("/chapters"); std::string f = cloudDir + "/manga/index.json";
+    if (c != std::string::npos) { std::string id = url.substr(0, c); f = cloudDir + "/manga/" + id.substr(id.find_last_of('/') + 1) + ".json"; }
+    FILE *in = fopen(f.c_str(), "r"); out = "{\"items\":[]}"; if (!in) return 200;
     out.clear(); char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) out.append(b, n); fclose(in); return 200;
   }
   if (url.find("/v1/dev/") != std::string::npos) {   // the report is kept for tests to read; dev-answer.json, when there is one, is what the service says back
@@ -323,6 +338,16 @@ static void run(const char *c, const char *prev) {
     if (l) { l->build(); for (auto &it : l->items) shown += (shown.empty() ? "" : "|") + (it.book < 0 ? "[" + it.folder + "]" : book::lib[it.book].title); }
     printf("lib=%s\nfolders=%s\nshown=%s\n", o.c_str(), f.c_str(), shown.c_str()); return;
   }
+  if (is("manga")) {   // every series and its chapters: "title|chapter:flags:got/ready/pages:read ..."
+    if (!manga::loaded) manga::load();
+    for (auto &se : manga::all) {
+      printf("series=%s|%s", se.title.c_str(), se.hasCover ? "cover" : "nocover");
+      for (auto &c : se.chapters) { manga::Place pl = manga::place(c.id); printf(" %s:%d:%d/%d/%d:%s", c.num.c_str(), c.flags, c.got, c.ready, c.pages, pl.done ? "read" : std::to_string(pl.page).c_str()); }
+      printf("\n");
+    }
+    if (manga::all.empty()) printf("series=\n");
+    return;
+  }
   if (is("word")) { int wx, wy; sscanf(v, "%d,%d", &wx, &wy); book::Range r = book::wordAt(wx, wy); printf("word=%s\n", r.empty() ? "" : book::plain(r.a, r.b).c_str()); return; }
   if (is("define")) { dict::Result r = dict::lookup(v); printf("define=%s\n", !r.haveDict ? "(no dictionary)" : r.found ? r.head.c_str() : "(not found)"); return; }
   if (is("shot")) { if (!panel.shot(v)) fail("cannot write", v); return; }
@@ -350,9 +375,20 @@ static void run(const char *c, const char *prev) {
   else if (is("search")) { reader::searchView.query = v; ui::push(&reader::searchView); }   // what the keyboard would hand the library
   else if (is("open") && !strcmp(v, "photos")) ui::push(&gallery::grid);
   else if (is("open") && !strcmp(v, "connect")) ui::push(&info::connectScreen);
+  else if (is("mangacheck")) {}
+  else if (is("mangadone") || is("mangaask")) {   // chapter <num> of the first series read to its end, or asked for
+    if (!manga::loaded) manga::load();
+    if (manga::all.empty()) fail("no series", c);
+    manga::Series &se = manga::all[0]; bool found = false;
+    for (auto &ch : se.chapters) if (ch.num == v) { found = true; if (is("mangadone")) manga::finished(se, ch); else manga::ask(se, ch); }
+    if (!found) fail("no such chapter", c);
+  }   // a pass over the followed series now, as opening the app asks for
   else if (is("work")) { for (int i = 0, n = *v ? atoi(v) : 1000; i < n && ui::top() && ui::top()->busy(); i++) ui::top()->work(); }   // slow work a board does between touches: so many pieces, or all of it
   else fail("unknown command", c);
   cloud::service(); for (int i = 0; i < 64 && shelf::want; i++) shelf::service();   // the shelf: a file a call on a device, all of them here
+  if (is("mangacheck")) manga::check(true);
+  for (int i = 0; i < 2000 && manga::want; i++) manga::service();   // manga: a request a call on a device, all of them here
+  while (manga::prepareOne()) {}   // and every page prepared, as the board does between touches
   if (cloud::pullDone || cloud::notesDone || shelf::changed) ui::dispatch({ui::Ev::Tick, 0, 0, 0});   // the network service, after each command
   ui::flush();
 }

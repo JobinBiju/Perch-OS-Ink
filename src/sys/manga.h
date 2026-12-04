@@ -1,0 +1,337 @@
+#pragma once
+// Manga: series followed in the portal, their new chapters fetched by themselves onto the card, each page prepared
+// ahead of time so turning to it is one file read and one grey refresh.
+//   GET <url>/v1/manga                 the series followed: {"items":[{"id":..,"title":..,"t":..} | {"id":..,"del":1,"t":..}]}
+//   GET <url>/v1/manga/<id>/chapters   the newest English chapters: {"items":[{"c":..,"n":"112","title":..,"pages":19,"t":..}]}
+//   GET <url>/v1/manga/cover/<id>      the cover, a grey baseline JPEG
+//   GET <url>/v1/manga/page/<c>/<i>    page i (from 1) of chapter c, a grey baseline JPEG 800 px wide
+// The Worker reads MangaDex for these (its pages are progressive JPEGs, which the board cannot decode) and turns them
+// into what the board can. The board never talks to MangaDex itself.
+// On the card: manga/<series>/series (what is known of it), cover.jpg then cover.pl, and <chapter>/ with NN.jpg as
+// downloaded, then NN.pp (the page upright), NN.pa and NN.pb (its top and bottom halves, for the screen turned
+// sideways; a page wider than it is tall has only NN.pa, the whole of it). A prepared file is "MP", width and height
+// (two bytes each, little-endian), then rows of four greys at two bits a pixel, 0 ink to 3 paper, each row PackBits.
+// A followed series gets its newest chapter at once and, after that, every chapter that comes out; any other chapter
+// in its list is fetched when asked for. Once a chapter is read to its end it counts as finished, and only the three
+// finished most recently keep their pages.
+// Nothing here holds a file open between calls: the card may be switched off after any of them.
+#include <dirent.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <stdio.h>
+#include <string.h>
+#include <string>
+#include <vector>
+#include <map>
+#include <algorithm>
+#include "../hal/hal.h"
+#include "../gfx/dither.h"
+#include "store.h"
+#include "sync.h"
+#include "shelf.h"
+#include "photos.h"
+
+namespace manga {
+
+static constexpr int KEEP_READ = 3, MAX_PAGES = 200, FAILS = 3;
+static constexpr uint32_t LIST_EVERY_MS = 15 * 60000, CHAPTERS_EVERY_S = 6 * 3600, OPENED_EVERY_S = 10 * 60;
+static constexpr int PW = 480, PH = 800, LW = 800, LH = 480;   // the page upright, and a half with the screen sideways
+
+enum : uint8_t { WANT = 1, ASKED = 2, FAILED = 4 };
+struct Chapter {
+  std::string id, num, title; uint32_t t = 0; int pages = 0; uint8_t flags = 0;
+  int got = 0, ready = 0;   // pages downloaded (or already prepared), pages prepared; counted from the card
+};
+struct Series { std::string id, title; uint32_t since = 0, checked = 0; std::vector<Chapter> chapters; bool hasCover = false, coverWaiting = false; };   // chapters newest first; coverWaiting: downloaded, not prepared
+std::vector<Series> all;
+bool want = false, changed = false, loaded = false, fresh = false;   // changed: the screens should look again; fresh: chapter lists are wanted now
+uint32_t lastList = 0; bool listed = false; std::string err;   // listed: the list of series was read, at lastList
+std::map<std::string, int> fails;   // downloads that went wrong, by chapter, since start
+
+inline uint32_t epoch() { uint32_t e = 0; hal::Clock *c = hal::board().clock; return c && c->now(e) ? e : 0; }
+inline hal::Storage *card() { hal::Storage *c = hal::board().card; return c && c->mount() ? c : nullptr; }
+inline std::string root() { hal::Storage *c = hal::board().card; return c ? std::string(c->root()) + "/manga" : ""; }
+inline std::string seriesDir(const Series &s) { return root() + "/" + s.id; }
+inline std::string chapterDir(const Series &s, const Chapter &c) { return seriesDir(s) + "/" + c.id; }
+inline std::string pagePath(const Series &s, const Chapter &c, int i, const char *ext) { char b[16]; snprintf(b, sizeof b, "/%02d.%s", i, ext); return chapterDir(s, c) + b; }
+inline long sizeOf(const std::string &p) { struct stat st; return stat(p.c_str(), &st) ? -1 : (long)st.st_size; }
+// a MangaDex id: hex and dashes
+inline bool safeId(const std::string &s) {
+  if (s.size() < 8 || s.size() > 40) return false;
+  for (char c : s) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == '-')) return false;
+  return true;
+}
+inline std::string clean(std::string s, size_t max) {   // a line of the series file: no line breaks in it
+  for (auto &c : s) if ((unsigned char)c < 32) c = ' ';
+  if (s.size() > max) { s.resize(max); while (!s.empty() && ((uint8_t)s.back() & 0xC0) == 0x80) s.pop_back(); if (!s.empty() && (uint8_t)s.back() >= 0xC0) s.pop_back(); }
+  return s;
+}
+inline void rmTree(const std::string &p) {
+  if (DIR *d = opendir(p.c_str())) {
+    std::vector<std::string> names; while (dirent *e = readdir(d)) { std::string n = e->d_name; if (n != "." && n != "..") names.push_back(n); }
+    closedir(d);
+    for (auto &n : names) { std::string q = p + "/" + n; struct stat st; if (!stat(q.c_str(), &st) && S_ISDIR(st.st_mode)) rmTree(q); else remove(q.c_str()); }
+  }
+  rmdir(p.c_str());
+}
+
+// ---- reading places: page (from 0), whether the chapter was read to its end and when, by chapter id ----
+struct Place { int page = 0; bool done = false; uint32_t doneT = 0, t = 0; };
+inline std::string placeKey(const std::string &cid) { uint32_t h = 2166136261u; for (char c : cid) { h ^= (uint8_t)c; h *= 16777619u; } char k[16]; snprintf(k, sizeof k, "m%08lx", (unsigned long)h); return k; }
+inline Place place(const std::string &cid) {
+  Place p; std::string v = store::get(placeKey(cid)); unsigned long a = 0, b = 0; int d = 0;
+  if (!v.empty()) { sscanf(v.c_str(), "%d %d %lu %lu", &p.page, &d, &a, &b); p.done = d; p.doneT = a; p.t = b; }
+  return p;
+}
+inline void setPlace(const std::string &cid, const Place &p) {
+  char b[64]; snprintf(b, sizeof b, "%d %d %lu %lu", p.page, (int)p.done, (unsigned long)p.doneT, (unsigned long)p.t); store::set(placeKey(cid), b); store::save();
+}
+
+// ---- the series files ----
+inline void count(const Series &s, Chapter &c) {   // what of the chapter is on the card
+  c.got = c.ready = 0; std::vector<bool> got(c.pages + 1), ready(c.pages + 1);
+  if (DIR *d = opendir(chapterDir(s, c).c_str())) {
+    while (dirent *e = readdir(d)) {
+      int i = 0; char ext[8] = ""; if (sscanf(e->d_name, "%d.%7s", &i, ext) != 2 || i < 1 || i > c.pages) continue;
+      if (!strcmp(ext, "pp")) ready[i] = got[i] = true; else if (!strcmp(ext, "jpg")) got[i] = true;
+    }
+    closedir(d);
+  }
+  for (int i = 1; i <= c.pages; i++) { c.got += got[i]; c.ready += ready[i]; }
+}
+inline void save(const Series &s) {
+  mkdir(root().c_str(), 0755); mkdir(seriesDir(s).c_str(), 0755);
+  std::string p = seriesDir(s) + "/series", tmp = p + ".tmp"; FILE *f = fopen(tmp.c_str(), "w"); if (!f) return;
+  fprintf(f, "title %s\nsince %lu\nchecked %lu\n", s.title.c_str(), (unsigned long)s.since, (unsigned long)s.checked);
+  for (auto &c : s.chapters) fprintf(f, "ch %s %lu %d %d %s %s\n", c.id.c_str(), (unsigned long)c.t, c.pages, c.flags, c.num.empty() ? "-" : c.num.c_str(), c.title.c_str());
+  bool ok = !fclose(f); if (ok) { remove(p.c_str()); rename(tmp.c_str(), p.c_str()); } else remove(tmp.c_str());
+}
+inline bool readSeries(const std::string &id, Series &s) {
+  s = Series(); s.id = id; FILE *f = fopen((root() + "/" + id + "/series").c_str(), "r"); if (!f) return false;
+  char line[512];
+  while (fgets(line, sizeof line, f)) {
+    line[strcspn(line, "\r\n")] = 0; unsigned long a = 0;
+    if (!strncmp(line, "title ", 6)) s.title = line + 6;
+    else if (sscanf(line, "since %lu", &a) == 1) s.since = a;
+    else if (sscanf(line, "checked %lu", &a) == 1) s.checked = a;
+    else if (!strncmp(line, "ch ", 3)) {
+      Chapter c; char cid[48], num[16]; int pages = 0, flags = 0, used = 0;
+      if (sscanf(line + 3, "%47s %lu %d %d %15s %n", cid, &a, &pages, &flags, num, &used) < 5) continue;
+      c.id = cid; c.t = a; c.pages = std::min(std::max(pages, 0), MAX_PAGES); c.flags = flags; c.num = strcmp(num, "-") ? num : ""; c.title = used ? line + 3 + used : "";
+      if (safeId(c.id)) s.chapters.push_back(c);
+    }
+  }
+  fclose(f);
+  for (auto &c : s.chapters) count(s, c);
+  s.hasCover = sizeOf(seriesDir(s) + "/cover.pl") > 0; s.coverWaiting = !s.hasCover && sizeOf(seriesDir(s) + "/cover.jpg") > 0;
+  return true;
+}
+// every series on the card, by title
+inline void load() {
+  all.clear(); loaded = true; if (!card()) return;
+  if (DIR *d = opendir(root().c_str())) {
+    std::vector<std::string> ids; while (dirent *e = readdir(d)) if (safeId(e->d_name)) ids.push_back(e->d_name);
+    closedir(d);
+    for (auto &id : ids) { Series s; if (readSeries(id, s)) all.push_back(s); }
+  }
+  std::sort(all.begin(), all.end(), [](const Series &a, const Series &b) { return a.title < b.title; });
+}
+inline Series *find(const std::string &id) { for (auto &s : all) if (s.id == id) return &s; return nullptr; }
+// chapters not read yet that are on the card whole
+inline int unread(const Series &s) { int n = 0; for (auto &c : s.chapters) if (c.pages && c.ready == c.pages && !place(c.id).done) n++; return n; }
+inline bool downloading(const Series &s) { for (auto &c : s.chapters) if ((c.flags & WANT) && !(c.flags & FAILED) && c.ready < c.pages) return true; return false; }
+
+// ---- asking for work ----
+// a pass soon: the list of series when it is due (or now, `opened`: the app was opened), chapter lists likewise
+inline void check(bool opened = false) {
+  if (!cloud::on() || !hal::board().card) return;
+  if (opened) { fresh = true; listed = false; }   // the list now, then any chapter list ten minutes old
+  if (!listed || hal::ms() - lastList >= LIST_EVERY_MS) want = true;
+}
+// a chapter the reader asked for: fetched first, and tried again if it had failed
+inline void ask(Series &s, Chapter &c) { c.flags = (c.flags | WANT | ASKED) & ~FAILED; fails.erase(c.id); save(s); want = true; }
+
+// ---- applying what the service says ----
+inline void applyList(const std::string &out) {
+  size_t at = out.find("\"items\""); if (at == std::string::npos) return;
+  std::map<std::string, bool> keep; std::string it; uint32_t now = epoch();
+  while (cloud::nextItem(out, at, it)) {
+    std::string id = cloud::str(it, "id"); long del = 0; uint32_t t = 0; cloud::num(it, "del", del); cloud::unum(it, "t", t);
+    if (!safeId(id)) continue;
+    if (del) continue;
+    keep[id] = true;
+    Series *s = find(id);
+    if (!s) { Series n; n.id = id; n.since = t ? t : now; all.push_back(n); s = &all.back(); changed = true; }
+    std::string title = clean(cloud::str(it, "title"), 120); if (title.empty()) title = "Untitled";
+    if (s->title != title) { s->title = title; changed = true; }
+    save(*s);
+  }
+  for (size_t i = 0; i < all.size();) {   // unfollowed: gone from the card with everything in it
+    if (keep.count(all[i].id)) { i++; continue; }
+    rmTree(seriesDir(all[i])); all.erase(all.begin() + i); changed = true;
+  }
+  std::sort(all.begin(), all.end(), [](const Series &a, const Series &b) { return a.title < b.title; });
+}
+inline void applyChapters(Series &s, const std::string &out) {
+  size_t at = out.find("\"items\""); if (at == std::string::npos) return;
+  bool first = !s.checked && s.chapters.empty(); std::vector<Chapter> in; std::string it;
+  while (cloud::nextItem(out, at, it)) {
+    Chapter c; c.id = cloud::str(it, "c"); if (!safeId(c.id)) continue;
+    long pages = 0; cloud::num(it, "pages", pages); cloud::unum(it, "t", c.t); if (pages < 1 || pages > MAX_PAGES) continue;
+    c.pages = (int)pages; c.num = clean(cloud::str(it, "n"), 12); c.title = clean(cloud::str(it, "title"), 120);
+    for (auto &ch : c.num) if (ch == ' ') ch = '_';
+    in.push_back(c);
+  }
+  std::vector<Chapter> next;
+  for (auto &c : in) {
+    auto was = std::find_if(s.chapters.begin(), s.chapters.end(), [&](const Chapter &o) { return o.id == c.id; });
+    if (was != s.chapters.end()) { was->t = c.t; was->num = c.num; was->title = c.title; if (was->pages != c.pages) { was->pages = c.pages; count(s, *was); } next.push_back(*was); continue; }
+    if (!first && c.t > s.since) c.flags = WANT;   // out since the series was followed
+    count(s, c); next.push_back(c); changed = true;
+  }
+  for (auto &c : s.chapters)   // no longer listed (older than the newest twenty): kept while its pages are here
+    if (c.got && std::none_of(next.begin(), next.end(), [&](const Chapter &o) { return o.id == c.id; })) next.push_back(c);
+  std::sort(next.begin(), next.end(), [](const Chapter &a, const Chapter &b) { return a.t != b.t ? a.t > b.t : atof(a.num.c_str()) > atof(b.num.c_str()); });
+  if (first && !next.empty()) next[0].flags |= WANT;   // just followed: the newest chapter at once
+  s.chapters = next; s.checked = epoch() ? epoch() : 1; save(s);   // 1: listed, with no clock to say when
+}
+
+// ---- the network, one request a call ----
+inline bool chaptersDue(const Series &s) {
+  uint32_t now = epoch(); if (!s.checked) return true; if (!now) return false;
+  return now - s.checked >= (fresh ? OPENED_EVERY_S : CHAPTERS_EVERY_S);
+}
+// the next page to fetch: asked-for chapters first, then the oldest wanted; {series, chapter, page} or page 0
+struct Next { Series *s = nullptr; Chapter *c = nullptr; int page = 0; };
+inline Next nextPage() {
+  Next best; uint32_t bestT = 0; bool bestAsked = false;
+  for (auto &s : all) for (auto &c : s.chapters) {
+    if (!(c.flags & WANT) || (c.flags & FAILED) || c.got >= c.pages) continue;
+    bool asked = c.flags & ASKED;
+    if (best.c && ((bestAsked && !asked) || (bestAsked == asked && c.t >= bestT))) continue;
+    for (int i = 1; i <= c.pages; i++) if (sizeOf(pagePath(s, c, i, "pp")) < 0 && sizeOf(pagePath(s, c, i, "jpg")) < 0) { best = {&s, &c, i}; bestT = c.t; bestAsked = asked; break; }
+  }
+  return best;
+}
+inline bool isJpeg(const std::string &p) { FILE *f = fopen(p.c_str(), "rb"); if (!f) return false; int a = fgetc(f), b = fgetc(f); fclose(f); return a == 0xFF && b == 0xD8; }
+inline bool pass() {
+  if (!card()) return false;
+  if (!loaded) load();
+  std::string out;
+  if (!listed || hal::ms() - lastList >= LIST_EVERY_MS) {
+    lastList = hal::ms(); listed = true; int code = cloud::http("GET", cloud::url + "/v1/manga", cloud::key, "", out);
+    if (code != 200) { err = "manga list " + std::to_string(code); return false; }
+    if (!card()) return false; applyList(out); err.clear(); return true;
+  }
+  for (auto &s : all) if (chaptersDue(s)) {
+    int code = cloud::http("GET", cloud::url + "/v1/manga/" + s.id + "/chapters", cloud::key, "", out);
+    if (!card()) return false;
+    if (code != 200) { err = "chapters " + std::to_string(code); s.checked = epoch() ? epoch() : 1; return true; }   // tried: not again until it is due
+    applyChapters(s, out); return true;
+  }
+  fresh = false;
+  if (!shelf::fetch) return false;
+  for (auto &s : all) if (!s.hasCover && !s.coverWaiting && !fails.count(s.id)) {
+    std::string dst = seriesDir(s) + "/cover.jpg", part = dst + ".part"; mkdir(seriesDir(s).c_str(), 0755);
+    int code = shelf::fetch(cloud::url + "/v1/manga/cover/" + s.id, cloud::key, part); card();
+    if (code == 200 && isJpeg(part) && !rename(part.c_str(), dst.c_str())) { s.coverWaiting = true; return true; }
+    remove(part.c_str()); fails[s.id] = 1; return true;   // no cover: the title's letters stand in for it
+  }
+  Next n = nextPage(); if (!n.c) return false;
+  mkdir(chapterDir(*n.s, *n.c).c_str(), 0755);
+  std::string dst = pagePath(*n.s, *n.c, n.page, "jpg"), part = dst + ".part";
+  int code = shelf::fetch(cloud::url + "/v1/manga/page/" + n.c->id + "/" + std::to_string(n.page), cloud::key, part); card();
+  if (code == 200 && sizeOf(part) > 100 && isJpeg(part) && !rename(part.c_str(), dst.c_str())) { n.c->got++; changed = true; return true; }
+  remove(part.c_str()); err = "page " + std::to_string(code);
+  if (++fails[n.c->id] >= FAILS) { n.c->flags |= FAILED; save(*n.s); changed = true; }
+  return true;
+}
+inline void service() {
+  if (!want || !cloud::http || !cloud::on()) return;
+  if (!pass()) want = false;
+}
+
+// ---- preparing pages, between touches ----
+inline void packRow(FILE *f, const uint8_t *row, int n) {   // PackBits, as tools/picpack.py writes it
+  int i = 0;
+  while (i < n) {
+    int j = i + 1; while (j < n && row[j] == row[i] && j - i < 128) j++;
+    if (j - i >= 3) { fputc(257 - (j - i), f); fputc(row[i], f); i = j; continue; }
+    int k = i; while (k < n && k - i < 128 && !(k + 2 < n && row[k] == row[k + 1] && row[k] == row[k + 2])) k++;
+    fputc(k - i - 1, f); fwrite(row + i, 1, k - i, f); i = k;
+  }
+}
+// the source rows [y0, y1) fitted into bw x bh, dithered to four greys, written to path
+inline bool writePacked(const std::string &path, const std::vector<uint8_t> &lum, int w, int y0, int y1, int bw, int bh) {
+  int sh = y1 - y0; if (w < 1 || sh < 1) return false;
+  int ow = bw, oh = (int)((long long)sh * bw / w); if (oh > bh) { oh = bh; ow = std::max(1, (int)((long long)w * bh / sh)); }
+  static uint8_t lut[256]; static bool made = false;
+  if (!made) { for (int v = 0; v < 256; v++) lut[v] = (uint8_t)std::max(0, std::min(255, (v - 16) * 255 / 216)); made = true; }   // scans: near-white to paper, near-black to ink
+  std::string part = path + ".part"; FILE *f = fopen(part.c_str(), "wb"); if (!f) return false;
+  static char buf[8192]; setvbuf(f, buf, _IOFBF, sizeof buf);
+  uint8_t hd[6] = {'M', 'P', (uint8_t)ow, (uint8_t)(ow >> 8), (uint8_t)oh, (uint8_t)(oh >> 8)}; fwrite(hd, 1, 6, f);
+  int stride = (ow + 3) / 4; std::vector<uint8_t> row(stride);
+  fitDither(lum.data() + (size_t)y0 * w, w, w, sh, ow, oh, 4, [&](int x, int, int k) {
+    if (!x) std::fill(row.begin(), row.end(), 0xFF);
+    row[x >> 2] = (row[x >> 2] & ~(3 << ((3 - (x & 3)) * 2))) | (k << ((3 - (x & 3)) * 2));
+    if (x == ow - 1) packRow(f, row.data(), stride);
+  }, lut);
+  bool ok = !ferror(f); ok = !fclose(f) && ok;
+  if (ok) { remove(path.c_str()); ok = !rename(part.c_str(), path.c_str()); }
+  if (!ok) remove(part.c_str());
+  return ok;
+}
+// one page made ready: decoded, then the upright page and the two halves; the download is then removed
+inline bool preparePage(const Series &s, Chapter &c, int i) {
+  std::string src = pagePath(s, c, i, "jpg"); std::vector<uint8_t> lum; int w = 0, h = 0;
+  bool ok = photos::decode && photos::decode(src, LW, lum, w, h) && w > 0 && h > 0 && lum.size() >= (size_t)w * h;
+  if (ok && h > w) {
+    int cut = h / 2, over = h / 50;   // the halves overlap a little, so a line of text cut by the middle is whole in one of them
+    ok = writePacked(pagePath(s, c, i, "pa"), lum, w, 0, std::min(h, cut + over), LW, LH) && writePacked(pagePath(s, c, i, "pb"), lum, w, std::max(0, cut - over), h, LW, LH);
+  } else if (ok) { remove(pagePath(s, c, i, "pb").c_str()); ok = writePacked(pagePath(s, c, i, "pa"), lum, w, 0, h, LW, LH); }   // a spread: whole, sideways
+  if (ok) ok = writePacked(pagePath(s, c, i, "pp"), lum, w, 0, h, PW, PH);   // last: its presence says the page is ready
+  if (!ok) { remove(src.c_str()); c.got--; fails[c.id]++; if (fails[c.id] >= FAILS) c.flags |= FAILED; return false; }   // a page that cannot be decoded is fetched again, a few times
+  remove(src.c_str()); c.ready++; return true;
+}
+inline bool prepareCover(Series &s) {
+  std::string src = seriesDir(s) + "/cover.jpg"; std::vector<uint8_t> lum, small; int w = 0, h = 0;
+  if (photos::decode && photos::decode(src, 300, lum, w, h) && w > 0 && h > 0) {
+    int k = std::max(1, std::max(w, h) / 300), dw = w / k, dh = h / k; small.resize((size_t)dw * dh);
+    for (int y = 0; y < dh; y++) for (int x = 0; x < dw; x++) { int sum = 0; for (int q = 0; q < k; q++) for (int u = 0; u < k; u++) sum += lum[(size_t)(y * k + q) * w + x * k + u]; small[(size_t)y * dw + x] = sum / (k * k); }
+    s.hasCover = photos::save(seriesDir(s) + "/cover.pl", small, dw, dh);
+  }
+  remove(src.c_str()); s.coverWaiting = false; return true;
+}
+inline bool busy() {   // pages downloaded and not prepared yet
+  for (auto &s : all) { if (s.coverWaiting) return true; for (auto &c : s.chapters) if (c.got > c.ready) return true; }
+  return false;
+}
+// one piece of preparing, the asked-for chapters first; true when something was done
+inline bool prepareOne() {
+  if (!loaded || !card()) return false;
+  for (auto &s : all) if (s.coverWaiting) { prepareCover(s); changed = true; return true; }
+  for (int pass = 0; pass < 2; pass++)
+    for (auto &s : all) for (auto &c : s.chapters) {
+      if (c.got <= c.ready || (pass == 0 && !(c.flags & ASKED))) continue;
+      for (int i = 1; i <= c.pages; i++) if (sizeOf(pagePath(s, c, i, "jpg")) > 0 && sizeOf(pagePath(s, c, i, "pp")) < 0) {
+        preparePage(s, c, i);
+        if (c.ready == c.pages && (c.flags & ASKED)) { c.flags &= ~ASKED; save(s); }
+        changed = true; return true;
+      }
+      count(s, c);   // the counts were off: what is really there
+    }
+  return false;
+}
+
+// ---- reading ----
+// the chapter was read to its end: it is finished, and only the three finished last keep their pages
+inline void finished(Series &s, Chapter &c) {
+  Place p = place(c.id); if (!p.done) { p.done = true; p.doneT = epoch() ? epoch() : 1; setPlace(c.id, p); }
+  std::vector<std::pair<uint32_t, Chapter *>> done;
+  for (auto &o : s.chapters) { Place q = place(o.id); if (q.done && o.got) done.push_back({q.doneT, &o}); }
+  std::sort(done.begin(), done.end(), [](const std::pair<uint32_t, Chapter *> &a, const std::pair<uint32_t, Chapter *> &b) { return a.first > b.first; });
+  for (size_t i = KEEP_READ; i < done.size(); i++) { rmTree(chapterDir(s, *done[i].second)); done[i].second->flags &= ~(WANT | ASKED); done[i].second->got = done[i].second->ready = 0; }
+  if (done.size() > (size_t)KEEP_READ) { save(s); changed = true; }
+}
+
+}  // namespace manga

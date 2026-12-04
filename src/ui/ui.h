@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string>
 #include "../gfx/canvas.h"
+#include "../gfx/dither.h"
 #include "../gfx/fonts_data.h"
 #include "../hal/hal.h"
 #include "../sys/state.h"
@@ -129,38 +130,16 @@ inline bool coverPixels(const std::string &book, int wantW, int wantH, std::vect
   return true;
 }
 // Grey pixels (sw x sh, luminance 0..255) drawn to fill r the way CSS object-fit: cover does: scaled by one factor so
-// both sides are covered, the overflow cropped evenly (averaging when shrinking, bilinear when enlarging). Then
-// Atkinson-dithered: each pixel's error goes, an eighth at a time, to six neighbours ahead of it. It passes on only
-// three quarters of the error, which keeps thin lines and type crisp and flat areas clean. levels 2 dithers to ink and
+// both sides are covered, the overflow cropped evenly, then dithered (gfx/dither.h). levels 2 dithers to ink and
 // paper; 4 to the panel's four greys, for screens that are grey() and refresh in full. Corners outside the radius stay
 // paper; `edge` draws the outline.
 inline void greyImage(const Rect &r, const std::vector<uint8_t> &full, int fw, int fh, int levels = 2, int rad = 6, bool edge = true) {
   int sw = fw, sh = fh, ox = 0, oy = 0;   // the part of the source that is shown
   if ((long long)fw * r.h > (long long)fh * r.w) { sw = std::max(1, fh * r.w / r.h); ox = (fw - sw) / 2; } else { sh = std::max(1, fw * r.h / r.w); oy = (fh - sh) / 2; }
-  const uint8_t *src = full.data() + oy * fw + ox; int st = fw;
-  std::vector<int16_t> lum(r.w * r.h);
-  for (int y = 0; y < r.h; y++) for (int x = 0; x < r.w; x++) {
-    int v;
-    if (sw >= r.w && sh >= r.h) {
-      int x0 = x * sw / r.w, x1 = std::max(x0 + 1, (x + 1) * sw / r.w), y0 = y * sh / r.h, y1 = std::max(y0 + 1, (y + 1) * sh / r.h), sum = 0;
-      for (int q = y0; q < y1; q++) for (int u = x0; u < x1; u++) sum += src[q * st + u];
-      v = sum / ((x1 - x0) * (y1 - y0));
-    } else {   // bilinear, in 1/256ths
-      int fx = std::max(0, (2 * x + 1) * sw * 128 / r.w - 128), fy = std::max(0, (2 * y + 1) * sh * 128 / r.h - 128);
-      int u = std::min(fx >> 8, sw - 1), q = std::min(fy >> 8, sh - 1), u1 = std::min(u + 1, sw - 1), q1 = std::min(q + 1, sh - 1), ax = fx & 255, ay = fy & 255;
-      int top = src[q * st + u] * (256 - ax) + src[q * st + u1] * ax, bot = src[q1 * st + u] * (256 - ax) + src[q1 * st + u1] * ax;
-      v = (top * (256 - ay) + bot * ay) >> 16;
-    }
-    lum[y * r.w + x] = v;
-  }
-  auto add = [&](int x, int y, int e) { if (x >= 0 && x < r.w && y < r.h) lum[y * r.w + x] += e; };
-  int step = 255 / (levels - 1);
-  for (int y = 0; y < r.h; y++) for (int x = 0; x < r.w; x++) {
-    int old = lum[y * r.w + x], k = std::max(0, std::min(levels - 1, (old + step / 2) / step)), e = (old - k * step) / 8;
-    add(x + 1, y, e); add(x + 2, y, e); add(x - 1, y + 1, e); add(x, y + 1, e); add(x + 1, y + 1, e); add(x, y + 2, e);
+  fitDither(full.data() + oy * fw + ox, fw, sw, sh, r.w, r.h, levels, [&](int x, int y, int k) {
     float ex = x < rad ? rad - 0.5f - x : x >= r.w - rad ? x - (r.w - rad - 0.5f) : 0, ey = y < rad ? rad - 0.5f - y : y >= r.h - rad ? y - (r.h - rad - 0.5f) : 0;
     if (ex * ex + ey * ey <= rad * rad) cv.set(r.x + x, r.y + y, (Ink)((levels == 2 ? (k ? WHITE : BLACK) : k) ^ (cfg.dark ? 3 : 0)));   // dark mode turns the whole frame over on its way out: a picture is turned first, so it comes out as itself
-  }
+  });
   if (edge) outline(r.x, r.y, r.w, r.h, rad);
 }
 // a book's cover filling r

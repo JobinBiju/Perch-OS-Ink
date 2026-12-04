@@ -561,7 +561,7 @@ static void uiStep() {
 
 void loop() {
   uint32_t now = millis();
-  bool busy = now - lastActive < 6000 || shelf::want;
+  bool busy = now - lastActive < 6000 || shelf::want || manga::want;
   if (sticky.card && busy) cardVol.mount(); else if (cardVol.up && !busy) cardVol.unmount();   // on for whatever this pass does with files; off again once the device is left alone
   uiStep();
   static uint32_t statusAt = 0;
@@ -581,10 +581,12 @@ void loop() {
   if (sticky.card && !cardVol.counted && now - lastActive > 60000 && st.external) {
     uint32_t e = 0; rtc.now(e); cardVol.count(); store::set("cardused", std::to_string((unsigned long)(cardVol.used >> 10))); store::set("cardat", std::to_string((unsigned long)e)); store::save(); ui::invalidate();
   }
-  if (shelf::want || net::portal()) lastActive = now;   // a download keeps the device awake, and so does the setup page while it is being used; neither is the user
+  if (shelf::want || manga::want || net::portal()) lastActive = now;   // a download keeps the device awake, and so does the setup page while it is being used; neither is the user
   if (net::service(millis() - lastUser > 1500 && !finger.down)) { files(); ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }   // requests wait for a pause in use
   // a screen's slow work (preparing photos), a piece at a time and only while nobody is touching
   if (ui::top() && !ui::overlay && !finger.down && millis() - lastUser > 400 && ui::top()->busy()) { files(); ui::top()->work(); lastActive = millis(); }
+  // manga pages downloaded and not yet prepared, a page at a time, only once nobody has touched for a moment
+  else if (sticky.card && !ui::overlay && !finger.down && millis() - lastUser > 1500 && manga::busy()) { files(); if (manga::prepareOne()) { lastActive = millis(); if (manga::changed) { manga::changed = false; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); } } }
   if (Serial.available()) files();
   command();
   if (ui::invalid) files();   // a screen about to be drawn may read covers or pictures
