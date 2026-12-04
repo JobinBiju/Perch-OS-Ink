@@ -62,7 +62,7 @@ inline int wrap(const Font &f, const std::string &s, int maxw, int maxLines, std
 }
 
 // ---- status bar: time on the left (not on Home, which has its own clock), Wi-Fi, percent and battery on the right ----
-inline const char *batteryIcon() { return st.external ? IC_BATTERY_CHARGING : st.batPct > 60 ? IC_BATTERY_FULL : st.batPct > 25 ? IC_BATTERY_MEDIUM : IC_BATTERY_LOW; }
+inline const char *batteryIcon() { return st.charging ? IC_BATTERY_CHARGING : st.batPct > 60 ? IC_BATTERY_FULL : st.batPct > 25 ? IC_BATTERY_MEDIUM : IC_BATTERY_LOW; }
 inline std::string timeText() {
   char b[16]; snprintf(b, sizeof b, "%d:%02d", cfg.h24 ? st.hour : (st.hour % 12 ? st.hour % 12 : 12), st.min); return b;
 }

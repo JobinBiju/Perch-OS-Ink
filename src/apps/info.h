@@ -26,7 +26,7 @@ struct Battery : Screen {
     bool p = portrait(); int w = p ? 432 : 352, top = p ? 136 : 140; char b[40];
     cv.clear(); statusBar(); navHeader("Battery");
     snprintf(b, sizeof b, "%d%%", st.batPct); text(p ? F104X : F84X, 24, top + 52, b, LEFT, BLACK, -3);
-    const char *state = !st.external ? "On battery" : st.batPct >= 100 ? "Full" : "Charging";
+    const char *state = !st.external ? "On battery" : st.charging ? "Charging" : st.batPct >= 100 ? "Full" : "Plugged in";
     int tw = width(F22S, state), pw = (st.external ? 12 + 22 + 6 : 16) + tw + 16, px = 24 + w - pw;
     outline(px, top + 30, pw, 44, 22); if (st.external) icon(IC22, px + 23, top + 52, IC_ZAP);
     text(F22S, px + pw - 16, top + 52, state, RIGHT);

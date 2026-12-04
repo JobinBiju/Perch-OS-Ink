@@ -33,7 +33,7 @@ struct Playing { bool valid = false, playing = false; std::string title, artist,
 struct Status {
   int hour = 0, min = 0, wday = 0, day = 1, month = 1;   // wday 0 = Sunday, month 1..12
   bool wifi = false; char ssid[33] = "";
-  int batPct = 0; bool external = false;
+  int batPct = 0; bool external = false, charging = false;   // on USB power; the charger is filling the cell
   int batMv = 0, trendMv = 0, bootPct = 0, upMin = 0;   // cell voltage, change over the last 5 minutes, level at boot, minutes since boot
   char ip[16] = ""; int rssi = 0; char host[24] = "perch.local";   // host: the name the board answers to on the network
   bool envValid = false; float inTemp = 0, inHum = 0;

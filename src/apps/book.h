@@ -377,7 +377,7 @@ inline void shelfSetup() {
     char n[96]; std::string o = "{\"name\":" + cloud::jsonStr(store::get("name", "Perch Ink")) + ",\"kind\":" + cloud::jsonStr(b.name) + ",\"type\":\"epaper\",\"fw\":\"" PERCH_VERSION "\"";
     snprintf(n, sizeof n, ",\"free\":%llu,\"books\":[", (unsigned long long)(total > used ? total - used : 0)); o += n;
     for (size_t i = 0; i < lib.size(); i++) { snprintf(n, sizeof n, "%s{\"f\":%s,\"pct\":%d}", i ? "," : "", cloud::jsonStr(cloud::nameOf(lib[i].path)).c_str(), lib[i].stamp ? lib[i].pct : -1); o += n; }
-    snprintf(n, sizeof n, "],\"charging\":%d,\"bat\":%d}", st.external ? 1 : 0, st.batPct); return o + n;
+    snprintf(n, sizeof n, "],\"charging\":%d,\"bat\":%d}", st.charging ? 1 : 0, st.batPct); return o + n;
   };
 }
 // a pulled position newer than ours moves the reader; returns the device it came from, or "" when nothing moved

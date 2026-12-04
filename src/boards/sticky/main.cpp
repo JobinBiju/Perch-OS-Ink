@@ -231,14 +231,16 @@ static int gauge(uint8_t reg) { uint8_t b[2]; return rd1(0x55, reg, b, 2) ? (int
 struct StickyPower : hal::Power {
   void begin() override {   // hold the supply, as the first thing after reset
     pinMode(PWR_HOLD, OUTPUT); digitalWrite(PWR_HOLD, HIGH);
-    gpio_deep_sleep_hold_dis(); for (int p : {PWR_HOLD, EPD_EN, TP_EN, SD_EN}) gpio_hold_dis((gpio_num_t)p);   // pins frozen through a deep sleep follow the program again (the supply's is already high)
+    gpio_deep_sleep_hold_dis(); for (int p : {PWR_HOLD, EPD_EN, TP_EN, SD_EN, CHG_EN}) gpio_hold_dis((gpio_num_t)p);   // pins frozen through a deep sleep follow the program again (the supply's is already high)
     pinMode(PWR_LOCK, OUTPUT); digitalWrite(PWR_LOCK, LOW); delayMicroseconds(10); digitalWrite(PWR_LOCK, HIGH); delayMicroseconds(10); digitalWrite(PWR_LOCK, LOW);
     pinMode(EXT_POWER, INPUT); pinMode(CHG_STATE, INPUT_PULLUP);
+    pinMode(CHG_EN, OUTPUT); digitalWrite(CHG_EN, LOW);   // the charger's enable is active low and floats high (the pin is the chip's JTAG clock): undriven, the cell never charges
   }
   // The gauge's own figure settles a few percent short of full; on external power with the charger finished, the cell is full.
   int percent() override { int v = gauge(0x2C); v = v < 0 ? 0 : v > 100 ? 100 : v; return v >= 90 && external() && digitalRead(CHG_STATE) ? 100 : v; }
   int millivolts() override { int v = gauge(0x08); return v < 0 ? 0 : v; }
   bool external() override { return digitalRead(EXT_POWER); }
+  bool charging() { return external() && !digitalRead(CHG_STATE); }   // the charger's status line: low while it charges, high when done or idle
   uint8_t wakeSources() override { return hal::WAKE_KEY | hal::WAKE_TIMER; }
   // Deep sleep: the chip is off but for its wake logic, and wakes as from a reset. The supply latch and the two
   // power switches are frozen as they are, and any of the three buttons (low when pressed) wakes it.
@@ -249,7 +251,7 @@ struct StickyPower : hal::Power {
     esp_sleep_enable_ext1_wakeup(mask, ESP_EXT1_WAKEUP_ANY_LOW);
     if (seconds) esp_sleep_enable_timer_wakeup((uint64_t)seconds * 1000000ULL);
     digitalWrite(EPD_EN, LOW); digitalWrite(TP_EN, LOW); pinMode(SD_EN, OUTPUT); digitalWrite(SD_EN, LOW);
-    for (int p : {PWR_HOLD, EPD_EN, TP_EN, SD_EN}) gpio_hold_en((gpio_num_t)p);
+    for (int p : {PWR_HOLD, EPD_EN, TP_EN, SD_EN, CHG_EN}) gpio_hold_en((gpio_num_t)p);   // the charger stays enabled, so it charges asleep too
     gpio_deep_sleep_hold_en(); Serial.flush(); esp_deep_sleep_start();
   }
   uint8_t wokeBy() override { auto c = esp_sleep_get_wakeup_cause(); return c == ESP_SLEEP_WAKEUP_EXT1 ? hal::WAKE_KEY : c == ESP_SLEEP_WAKEUP_TIMER ? hal::WAKE_TIMER : 0; }
@@ -392,7 +394,7 @@ static void readStatus() {
     time_t t = e + atoi(store::get("tz", "330").c_str()) * 60; struct tm g; gmtime_r(&t, &g);
     st.hour = g.tm_hour; st.min = g.tm_min; st.wday = g.tm_wday; st.day = g.tm_mday; st.month = g.tm_mon + 1;
   }
-  st.batPct = power.percent(); st.batMv = power.millivolts(); st.external = power.external(); st.upMin = millis() / 60000;
+  st.batPct = power.percent(); st.batMv = power.millivolts(); st.external = power.external(); st.charging = power.charging(); st.upMin = millis() / 60000;
   float c, h; if (env.read(c, h)) { st.envValid = true; st.inTemp = c; st.inHum = h; panel.roomTemp = c < 0 ? 0 : c > 60 ? 60 : (int)(c + 0.5f); }
 }
 
