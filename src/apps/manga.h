@@ -254,6 +254,7 @@ struct Library : Paged {
   }
   void enter() override {
     page = 0; focus = -1; if (!manga::loaded) manga::load(); manga::check(true);
+    if (store::getInt("manganew", 0)) { store::setInt("manganew", 0); store::save(); }   // seen: the sleep screen no longer says so
   }
   bool onEvent(const Event &e) override {
     if (e.type == Ev::Tick && manga::changed) { manga::changed = false; invalidate(); }
@@ -286,6 +287,43 @@ struct Library : Paged {
   }
   void activate(int i) override { if (i < 0 || i >= count()) return; seriesScreen.sid = manga::all[i].id; push(&seriesScreen); }
 } libraryScreen;
+
+// ---- Settings > Manga: how often new chapters are looked for while asleep, and what manga takes on the card ----
+struct SettingsScreen : Screen {
+  static constexpr int SROW = 80; uint64_t bytes = 0; bool counted = false;
+  int top() { return CONTENT_Y + 40; }
+  Rect row(int i) { return {0, top() + i * SROW, W(), SROW}; }
+  void enter() override { counted = false; }
+  void draw() override {
+    cv.clear(); statusBar(); navHeader("Manga");
+    text(F20S, M, CONTENT_Y + 12, "CHECK FOR NEW CHAPTERS", LEFT, BLACK, 1);
+    for (int i = 0; i < 3; i++) {
+      Rect r = row(i); int cy = r.y + SROW / 2; bool cur = i == cfg.mangaCheck;
+      if (cur) { fill(r.x, r.y, r.w, r.h); icon(IC28, r.x + r.w - M - 14, cy, IC_CHECK, WHITE); }
+      text(cur ? F28S : F28, M, cy, manga::CHECK_NAMES[i], LEFT, cur ? WHITE : BLACK);
+      if (!cur && i < 2 && i + 1 != cfg.mangaCheck) rule(M, r.y + SROW - 1, W() - 2 * M);
+    }
+    int y = top() + 3 * SROW + 16; std::string l[2];
+    int n = wrap(F22, "Needs Wi-Fi. New English chapters are saved to the microSD card.", W() - 2 * M, 2, l);
+    for (int i = 0; i < n; i++) text(F22, M, y + 14 + i * 30, l[i]);
+    y += n * 30 + 20;
+    if (!portrait()) return;
+    if (!counted && hal::board().card && hal::board().card->mount()) { bytes = manga::used(); counted = true; }   // a walk over the card, once each time the screen opens
+    Rect b = {M, y, W() - 2 * M, 160}; card(b); char t[48], u[48];
+    snprintf(t, sizeof t, bytes >= 1 << 30 ? "%.1f GB" : "%.0f MB", bytes >= 1 << 30 ? bytes / 1073741824.0 : bytes / 1048576.0);
+    icon(IC28, b.x + 20 + 14, b.y + 40, IC_HARD_DRIVE); text(F24S, b.x + 20 + 28 + 12, b.y + 40, "Manga on card"); text(F22S, b.x + b.w - 20, b.y + 40, t, RIGHT);
+    uint64_t used = 0, total = 0; hal::Storage *c = hal::board().card; int pct = c && c->usage(used, total) && total ? (int)(bytes * 100 / total) : 0;
+    bar(b.x + 20, b.y + 84, b.w - 40, std::max(pct, bytes ? 1 : 0));
+    if (total) snprintf(u, sizeof u, "%d series \xC2\xB7 %.1f GB card", (int)manga::all.size(), total / 1073741824.0); else snprintf(u, sizeof u, "%d series", (int)manga::all.size());
+    text(F22, b.x + 20, b.y + 128, u);
+    text(F28, M, b.y + b.h + 56, "Keep read chapters"); text(F22, W() - M, b.y + b.h + 56, "Last 3", RIGHT);
+  }
+  bool onEvent(const Event &e) override {
+    if (e.type != Ev::Tap) return false;
+    for (int i = 0; i < 3; i++) if (inside(row(i), e.x, e.y)) { cfg.mangaCheck = i; store::saveSettings(); invalidate(); return true; }
+    return true;
+  }
+} settingsScreen;
 
 // Home's card: back to the page last read
 inline void openLast() {

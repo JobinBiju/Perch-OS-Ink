@@ -349,6 +349,7 @@ static void run(const char *c, const char *prev) {
     if (manga::all.empty()) printf("series=\n");
     return;
   }
+  if (is("mangasleep")) { printf("mangasleep=%lu\n", (unsigned long)manga::sleepFor(cfg.mangaCheck, st.hour, st.min)); return; }   // how long a board would sleep before looking for chapters
   if (is("word")) { int wx, wy; sscanf(v, "%d,%d", &wx, &wy); book::Range r = book::wordAt(wx, wy); printf("word=%s\n", r.empty() ? "" : book::plain(r.a, r.b).c_str()); return; }
   if (is("define")) { dict::Result r = dict::lookup(v); printf("define=%s\n", !r.haveDict ? "(no dictionary)" : r.found ? r.head.c_str() : "(not found)"); return; }
   if (is("shot")) { if (!panel.shot(v)) fail("cannot write", v); return; }
@@ -419,7 +420,7 @@ int main(int argc, char **argv) {
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   network::connect = [](const std::string &ssid, const std::string &) { st.wifi = true; snprintf(st.ssid, sizeof st.ssid, "%s", ssid.c_str()); };
   network::forget = [] { st.wifi = false; st.ssid[0] = 0; };
-  settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
+  settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen; settings::sub[settings::R_MANGA] = &mangaui::settingsScreen;
   book::shelfSetup(); shelf::fetch = syncUrl.empty() ? simFetch : curlFetch;
   if (!syncUrl.empty()) { cloud::http = curlHttp; if (!cloud::configure(syncUrl, syncKey)) { fprintf(stderr, "sim: -sync needs an https address and a key of 24-128 characters\n"); return 2; } }
   else if (!cloudDir.empty()) { cloud::http = simHttp; cloud::configure("https://sim.cloud", "simulated-home-key-0123456789"); }

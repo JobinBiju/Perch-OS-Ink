@@ -399,6 +399,13 @@ static void readStatus() {
 // cover of the book being read), and the chip goes into deep sleep until a button is pressed. Waking is a restart:
 // it comes back to the book that was open, or to Home.
 static uint32_t lastActive = 0; static bool stayAwake = false;
+// while asleep the timer wakes the device to look for new manga chapters, when there are series to look for
+static uint32_t mangaWake() {
+  if (!sticky.card || !cloud::on() || cfg.mangaCheck == 2) return 0;
+  if (!manga::loaded) { cardVol.mount(); manga::load(); }
+  if (manga::all.empty()) return 0;
+  uint32_t s = manga::sleepFor(cfg.mangaCheck, st.hour, st.min); Serial.printf("sleep: manga check in %lu min\n", (unsigned long)(s / 60)); return s;
+}
 static void goToSleep() {
   // "In a book" means the page is on the screen, or under a menu opened from it. A book stays loaded after it is left
   // for Home, so that alone does not say the reader is where to come back to.
@@ -410,7 +417,7 @@ static void goToSleep() {
   asleep::show(); ui::flush(); cardVol.unmount(); panel.sleep(); touchOn = false; delay(30);   // the cover first, so the press is answered at once
   if (net::up()) cloud::service();   // then the place goes to the cloud, before the radio stops
   ::WiFi.disconnect(true); ::WiFi.mode(WIFI_OFF);
-  power.deepSleep(hal::WAKE_KEY, 0);
+  power.deepSleep(hal::WAKE_KEY, mangaWake());
 }
 
 // a line typed over serial. Secrets are never echoed back.
@@ -502,6 +509,31 @@ static void command() {
 }
 
 static uint32_t lastUser = 0; static bool slow = false; static void uiStep();
+
+// Woken by the timer, not by a person: new manga chapters are fetched and prepared with the screen left as it is,
+// and the device goes back to sleep. Only when chapters arrived is the sleep screen drawn again, with their count.
+// A button pressed meanwhile wakes it properly: false, and the start carries on as from a button.
+static bool quietCheck() {
+  Serial.println("woke: looking for new manga chapters");
+  net::pump = [] {}; net::filesReady = [] { if (sticky.card) cardVol.mount(); };
+  cardVol.mount(); manga::load(); int before = manga::unreadAll();
+  net::setup(&rtc); uint32_t t0 = millis(); bool asked = false;
+  while (millis() - t0 < 180000) {
+    if (keys.held()) { Serial.println("woke: a button, so awake after all"); return false; }
+    bool up = net::up();
+    if (up && !asked && cloud::on()) { manga::check(true); asked = true; }
+    net::service(true); cardVol.mount();
+    if (manga::busy()) manga::prepareOne();
+    if (asked && !manga::want && !manga::busy()) break;
+    if (!up && millis() - t0 > 45000) { Serial.println("woke: no Wi-Fi"); break; }
+    delay(10);
+  }
+  int fresh = manga::unreadAll() - before; Serial.printf("woke: %d new chapter(s) in %lu s\n", fresh > 0 ? fresh : 0, (unsigned long)((millis() - t0) / 1000));
+  if (fresh > 0) { store::setInt("manganew", store::getInt("manganew", 0) + fresh); store::save(); asleep::show(); ui::flush(); cardVol.unmount(); panel.sleep(); }
+  ::WiFi.disconnect(true); ::WiFi.mode(WIFI_OFF);
+  power.deepSleep(hal::WAKE_KEY, mangaWake());
+  return true;
+}
 bool testSPIRAM(void) { return true; }   // the core's start-up test of all 8 MB of PSRAM is skipped: it costs most of a second on every wake
 
 void setup() {
@@ -530,15 +562,17 @@ void setup() {
   home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; home::target[5] = &mangaui::libraryScreen; photos::decode = jpeg::decode; net::receiving = [] { return ui::top() == &gallery::grid || ui::top() == &gallery::viewer || ui::top() == &info::portalScreen; };
   home::openLastBook = [] { if (last.kind == 1) mangaui::openLast(); else reader::openLast(); }; book::shelfSetup();
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
-  settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen;
+  settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen; settings::sub[settings::R_MANGA] = &mangaui::settingsScreen;
   panel.bus = [] { if (cardVol.up) cardVol.unmount(); }; cardVol.switched = [] { panel.disturbed(); }; cardVol.closing = [] { dict::release(); }; ui::powerKey = goToSleep; sleepNow = goToSleep;   // the top button, pressed with nothing to select, puts the device to sleep
   ui::push(&homeScreen);
+  bool netStarted = false;
+  if (power.wokeBy() == hal::WAKE_TIMER) { if (quietCheck()) return; netStarted = true; }   // asleep still: nothing below runs
   bool woke = power.wokeBy() != 0;
   if (woke && store::get("resume") == "1" && last.valid) reader::openLast();   // back to the page that was open
   uint32_t drawAt = millis();
   if (woke) ui::flush();   // waking: straight to the page that was open
   else splash::show();     // switched on or restarted: Perch's mark first
-  net::setup(&rtc);   // the radio after the first screen: it takes a few tenths of a second to start, and nothing on the screen waits for it
+  if (!netStarted) net::setup(&rtc);   // the radio after the first screen: it takes a few tenths of a second to start, and nothing on the screen waits for it
   if (!woke) { delay(900); ui::refresher.forceFull = true; ui::invalidate(); ui::flush(); }   // long enough to be seen, then Home on a clean screen
   if (woke) { uint32_t t0 = millis(); while (keys.held() && millis() - t0 < 3000) delay(10); Serial.println("woke from sleep"); }   // the press that woke it is not also a command
   Serial.printf("up %lu ms after reset (setup began at %lu, first screen sent at %lu)\n", (unsigned long)millis(), (unsigned long)began, (unsigned long)drawAt);

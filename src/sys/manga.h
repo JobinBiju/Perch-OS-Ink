@@ -335,4 +335,25 @@ inline void finished(Series &s, Chapter &c) {
   if (done.size() > (size_t)KEEP_READ) { save(s); changed = true; }
 }
 
+// ---- while asleep ----
+static const char *const CHECK_NAMES[3] = {"Every 6 hours", "Nightly", "Off"};
+// how long to sleep before looking for new chapters, from the setting and the time now; 0: not at all
+inline uint32_t sleepFor(int setting, int hour, int min) {
+  if (setting == 0) return 6 * 3600;
+  if (setting != 1) return 0;
+  int s = ((27 - hour) % 24) * 3600 - min * 60; if (s <= 600) s += 24 * 3600;   // the next three in the morning
+  return (uint32_t)s;
+}
+inline int unreadAll() { int n = 0; for (auto &s : all) n += unread(s); return n; }
+// what the manga on the card takes, in bytes
+inline uint64_t used(const std::string &p = "") {
+  std::string d = p.empty() ? root() : p; uint64_t n = 0;
+  if (DIR *dp = opendir(d.c_str())) {
+    std::vector<std::string> subs;
+    while (dirent *e = readdir(dp)) { std::string f = e->d_name; if (f == "." || f == "..") continue; struct stat st; if (stat((d + "/" + f).c_str(), &st)) continue; if (S_ISDIR(st.st_mode)) subs.push_back(d + "/" + f); else n += st.st_size; }
+    closedir(dp); for (auto &q : subs) n += used(q);
+  }
+  return n;
+}
+
 }  // namespace manga

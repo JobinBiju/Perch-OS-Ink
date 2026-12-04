@@ -63,4 +63,13 @@ is "$($MU manga | sed 's/.*|cover //' | cut -d' ' -f2)" "2:1:2/2/2:0" "a chapter
 $MU rot:1 open:manga tap:90,200 tap:200,376 key:next swipe:back swipe:back swipe:back >/dev/null   # upright: page 2 of chapter 2, then Home
 $MU rot:1 tap:240,470 expect:grey >/dev/null
 is "$($MU rot:1 tap:240,470 key:next swipe:back manga | sed 's/.*|cover //' | cut -d' ' -f2)" "2:1:2/2/2:read" "Home's card opens the chapter at its page"
+# Settings > Manga: how often to look for chapters while asleep; the sleep before it, at 10:24
+is "$($MU mangasleep)" "mangasleep=21600" "every six hours by default"
+$MU open:settings key:next key:next key:next tap:400,152 tap:200,272 >/dev/null
+grep -q '^mangachk 1' "$U/root/perch.cfg" || { echo "manga test: Nightly is kept"; exit 1; }
+is "$($MU mangasleep)" "mangasleep=59760" "nightly: until three in the morning"
+$MU open:settings key:next key:next key:next tap:400,152 tap:200,352 >/dev/null; is "$($MU mangasleep)" "mangasleep=0" "off: no waking"
+# the sleep screen's count of new chapters goes once the app is opened
+echo "manganew 2" >> "$U/root/perch.cfg"; $MU sleep expect:grey open:manga >/dev/null
+grep -q '^manganew 0' "$U/root/perch.cfg" || { echo "manga test: opening the app clears the new-chapter count"; exit 1; }
 echo "manga tests passed"

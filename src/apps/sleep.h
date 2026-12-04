@@ -12,7 +12,15 @@ using namespace ui;
 
 struct Sleep : Screen {
   bool grey() const override { return true; }   // the cover's greys; this frame is refreshed in full anyway
-  void draw() override {
+  // new manga chapters that arrived while asleep, in a pill at the foot (none until the Manga app is next opened)
+  void news() {
+    int n = store::getInt("manganew", 0); if (n <= 0) return;
+    char b[32]; snprintf(b, sizeof b, n == 1 ? "1 new chapter" : "%d new chapters", n);
+    int w = 16 + 24 + 10 + width(F22S, b) + 20, x = 24, y = H() - 24 - 48;
+    fillRound(x, y, w, 48, 24, WHITE); outline(x, y, w, 48, 24); icon(IC24, x + 16 + 12, y + 24, IC_PANELS_TOP_LEFT); text(F22S, x + 16 + 24 + 10, y + 24, b);
+  }
+  void draw() override { drawPage(); news(); }
+  void drawPage() {
     cv.clear(); bool p = portrait();
     const LastBook &b = last;
     const char *wake = cfg.touchWake ? "Tap or press a button to wake" : "Press a button to wake";

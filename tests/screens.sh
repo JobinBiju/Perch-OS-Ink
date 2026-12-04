@@ -105,7 +105,7 @@ is "$(echo "$A" | sed -n 5p)" "good=0 again=3 othername=4 nokey=1 old=3 locked=2
 BARE=${SIM%% -root*}
 is "$($BARE -root "$T/inv" -sync https://perch-sync.example.workers.dev/ 'Made+up/key=for the sim&test%0123456789' invite)" "invite=perch://connect?u=https%3A%2F%2Fperch-sync.example.workers.dev&k=Made%2Bup%2Fkey%3Dfor%20the%20sim%26test%250123456789" "the app's invite link"
 is "$($BARE -root "$T/inv2" invite)" "invite=" "no invite without sync"
-$BARE -root "$T/inv" -sync https://perch-sync.example.workers.dev 'Made+up/key=for the sim&test%0123456789' tap:700,360 key:next key:next key:next tap:400,152 tap:200,280 expect:full key:select expect:text
+$BARE -root "$T/inv" -sync https://perch-sync.example.workers.dev 'Made+up/key=for the sim&test%0123456789' tap:700,360 key:next key:next key:next tap:400,232 tap:200,280 expect:full key:select expect:text
 
 # A name given in the phone app comes back in the answer to this device's report: it is kept, and reported at once.
 # One with a control character in it, or longer than 32 bytes, is not taken.
