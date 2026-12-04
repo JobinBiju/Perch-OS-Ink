@@ -52,7 +52,8 @@ struct StickyPanel : hal::Panel {
   // working memory only (0x32), is sent again before each use, and any factory update loads the factory one back.
   // The drive voltages are never set here: the factory waveform is loaded first, without drawing, and they stay as
   // that leaves them. Shorter drive means weaker contrast and more ghosting.
-  bool lutOn = false, lutSwap = false, lutText = false; int lutFrames = 12, lutPasses = 1, lutWhite = 0; uint8_t lutRate = 0x8F;   // lutWhite: more frames for pixels going light only (seen: 12 frames draw dark well but leave what they erase as a grey ghost)
+  bool lutOn = false, lutSwap = false, lutText = false, lutAdd = true;   // lutAdd: only for updates that add dark and erase nothing (erasing left ghosts even at 200 ms)
+   int lutFrames = 12, lutPasses = 1, lutWhite = 0; uint8_t lutRate = 0x8F;   // lutWhite: more frames for pixels going light only (seen: 12 frames draw dark well but leave what they erase as a grey ghost)
   void loadLut() {
     uint8_t t[105] = {0};   // five rows of voltage choices (kept dark, dark to light, light to dark, kept light, common), ten timing groups, five frame rates
     t[10] = lutSwap ? 0x40 : 0xA0; t[20] = lutSwap ? 0xA0 : 0x40;   // first group: both driven in its first phase (10 the low source voltage, 01 the high one), going light also in its second
@@ -115,6 +116,11 @@ struct StickyPanel : hal::Panel {
       cd(0x22, {0xF7});   // (supplying the room's temperature, as partial updates do, makes no difference to how long this takes: 1.7 s either way)
     } else {   // a partial update leaves the controller awake and its voltages up, which saves most of a second on the next one
       custom = lutOn && optAwake && (mode == hal::Refresh::Fast || lutText);
+      if (custom && lutAdd) {   // only when nothing is erased: no pixel that is dark on the glass is light in the new frame (0 is dark)
+        const uint32_t *g = (const uint32_t *)glass, *q = (const uint32_t *)next; uint32_t lit = 0;
+        for (int k = 0; k < N / 4; k++) lit |= ~g[k] & q[k];
+        custom = !lit;
+      }
       if (!awake || !optAwake) { init(0x80, false); awake = true; ramValid = false; }
       if (!optRows || !ramValid) { area.y = 0; area.h = Canvas::PH; oldY0 = 0; oldY1 = Canvas::PH; }   // everything, after a reset
       else {   // a margin of unchanged rows round the change: lines lying on the first and last rows sent were left on the glass
@@ -431,8 +437,8 @@ static void command() {
       else if (n == "frames") panel.lutFrames = x < 1 ? 1 : x > 40 ? 40 : x;
       else if (n == "white") panel.lutWhite = x < 0 ? 0 : x > 60 ? 60 : x;
       else if (n == "passes") panel.lutPasses = x < 1 ? 1 : x > 4 ? 4 : x;
-      else if (n == "swap") panel.lutSwap = x; else if (n == "text") panel.lutText = x; else if (n == "rate") panel.lutRate = (uint8_t)x;
-      Serial.printf("lut: %s, %d frames (+%d going light) x %d passes, swap %d, page turns too %d, rate 0x%02X\n", panel.lutOn ? "on" : "off", panel.lutFrames, panel.lutWhite, panel.lutPasses, panel.lutSwap, panel.lutText, panel.lutRate);
+      else if (n == "swap") panel.lutSwap = x; else if (n == "text") panel.lutText = x; else if (n == "add") panel.lutAdd = x; else if (n == "rate") panel.lutRate = (uint8_t)x;
+      Serial.printf("lut: %s, %d frames (+%d going light) x %d passes, swap %d, page turns too %d, additions only %d, rate 0x%02X\n", panel.lutOn ? "on" : "off", panel.lutFrames, panel.lutWhite, panel.lutPasses, panel.lutSwap, panel.lutText, panel.lutAdd, panel.lutRate);
     }
     else if (w == "card") cardTest("on request");
     else if (w == "key") { std::string k = arg(i); ui::dispatch({ui::Ev::Key, 0, 0, (uint8_t)(k == "up" ? hal::ACT_PREV : k == "down" ? hal::ACT_NEXT : hal::ACT_SELECT)}); lastActive = millis(); }   // a button press, for testing

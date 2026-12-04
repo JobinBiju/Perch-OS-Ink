@@ -27,12 +27,13 @@ struct WiFi : Paged {
     cv.clear(); statusBar();
     navHeader("Wi-Fi", 56 + 12);
     Rect rb = rescanBtn(); outline(rb.x, rb.y, 56, 56, 28); icon(IC26, rb.x + 28, rb.y + 28, IC_REFRESH_CW);
-    Rect c = cardRect(); card(c); std::string state = st.wifi ? (p ? "Connected" : std::string("Connected · ") + st.ip) : "Not connected";
+    Rect c = cardRect(); card(c); bool off = !cfg.wifiOn || cfg.airplane;   // switched off in the control centre: said here, and a tap on the card switches it back on
+    std::string state = st.wifi ? (p ? "Connected" : std::string("Connected · ") + st.ip) : off ? "Off · tap to turn on" : "Not connected";
     if (p) { icon(IC40, c.x + 42, c.y + 56, st.wifi ? IC_WIFI : IC_WIFI_OFF); text(F28S, c.x + 80, c.y + 40, fit(F28S, st.wifi ? st.ssid : "Wi-Fi", 200)); text(F22, c.x + 80, c.y + 72, state); }
     else { icon(IC56, c.x + 26 + 28, c.y + 26 + 28, st.wifi ? IC_WIFI : IC_WIFI_OFF); text(F32S, c.x + 26, c.y + 152, fit(F32S, st.wifi ? st.ssid : "Wi-Fi", c.w - 52)); text(F22, c.x + 26, c.y + 186, fit(F22, state, c.w - 52)); }
     if (st.wifi) { Rect f = forgetBtn(); outline(f.x, f.y, f.w, f.h, 24); text(F22S, f.x + f.w / 2, f.y + 24, "Forget", CENTER); }
     caption(p ? 24 : 400, p ? 284 : 144, "NETWORKS");
-    if (!n) text(F22, p ? 24 : 400, p ? 344 : 204, "No networks found");
+    if (!n) text(F22, p ? 24 : 400, p ? 344 : 204, off ? "Wi-Fi is off" : "No networks found");
     for (int k = 0; k < per && page * per + k < n; k++) {
       const Network &nw = networks[page * per + k]; Rect r = slot(k); int cy = r.y + ROW_H / 2, x = r.x + r.w - 24;
       icon(IC28, x - 14, cy, IC_CHEVRON_RIGHT); x -= 28 + 12;
@@ -53,6 +54,7 @@ struct WiFi : Paged {
   }
   bool onEvent(const Event &e) override {
     if (e.type == Ev::Tap && inside(rescanBtn(), e.x, e.y)) { if (rescan) rescan(); page = 0; invalidate(); return true; }
+    if (e.type == Ev::Tap && (!cfg.wifiOn || cfg.airplane) && inside(cardRect(), e.x, e.y)) { cfg.wifiOn = true; cfg.airplane = false; if (radiosChanged) radiosChanged(); store::saveSettings(); if (rescan) rescan(); invalidate(); return true; }
     if (e.type == Ev::Tap && st.wifi && inside(forgetBtn(), e.x, e.y)) { if (forget) forget(); invalidate(); return true; }
     return Paged::onEvent(e);
   }
