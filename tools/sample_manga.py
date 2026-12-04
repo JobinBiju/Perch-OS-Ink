@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # The sample manga pages in sim-data/manga, which the tests' stand-in Worker hands out: drawn panels, bubbles and
-# screentone, so nothing in the repository is anyone's art. Each is what the Worker sends a board: a grey baseline
-# JPEG 800 px wide. page.jpg is an upright page, spread.jpg a page wider than it is tall, cover.jpg a cover 256 wide.
+# screentone, so nothing in the repository is anyone's art. Each is what the Worker sends a board, grey pixels: "PG",
+# 4 bits a pixel, flags 0, width and height (little-endian), rows top to bottom, the left pixel in the high bits.
+# Half the Worker's width, to keep the repository small (the board scales them up as it would scale a real page down).
+# page.pg is an upright page, spread.pg a page wider than it is tall, cover.pg a cover.
 import os, random
 from PIL import Image, ImageDraw, ImageFont
 HERE = os.path.dirname(__file__); OUT = os.path.join(HERE, "..", "sim-data", "manga")
@@ -30,10 +32,17 @@ def page(w, h, label):
             bubble(d, x0 + (x1 - x0) * 0.62, y0 + (y1 - y0) * 0.3, (x1 - x0) * 0.5, (y1 - y0) * 0.36, "%s\npanel %d" % (label, n), font)
     return im
 
+def pg(im, path):   # 4 bits a pixel, 0 black
+    im = im.convert("L"); w, h = im.size; px = im.tobytes(); out = bytearray(b"PG" + bytes((4, 0)) + w.to_bytes(2, "little") + h.to_bytes(2, "little"))
+    for y in range(h):
+        row = [px[y * w + x] * 15 // 255 for x in range(w)] + [15]
+        out += bytes(row[x] << 4 | row[x + 1] for x in range(0, w, 2))
+    open(path, "wb").write(out)
+
 os.makedirs(OUT, exist_ok=True)
-page(800, 1136, "SAMPLE").save(os.path.join(OUT, "page.jpg"), quality=80, progressive=False)
-page(800, 568, "SPREAD").save(os.path.join(OUT, "spread.jpg"), quality=80, progressive=False)
+pg(page(800, 1136, "SAMPLE").resize((400, 568), Image.LANCZOS), os.path.join(OUT, "page.pg"))
+pg(page(800, 568, "SPREAD").resize((400, 284), Image.LANCZOS), os.path.join(OUT, "spread.pg"))
 cov = Image.new("L", (256, 364), 200); d = ImageDraw.Draw(cov); tone(d, (0, 0, 256, 364), 14)
 d.rectangle([16, 230, 240, 340], fill=255, outline=0, width=4)
 d.text((128, 285), "Sample\nSeries", font=ImageFont.truetype(FONT, 34), fill=0, anchor="mm", align="center")
-cov.save(os.path.join(OUT, "cover.jpg"), quality=80, progressive=False)
+pg(cov.resize((128, 182), Image.LANCZOS), os.path.join(OUT, "cover.pg"))

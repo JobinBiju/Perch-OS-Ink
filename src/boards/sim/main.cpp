@@ -208,11 +208,11 @@ static int curlFetch(const std::string &url, const std::string &key, const std::
 static int simFetch(const std::string &url, const std::string &, const std::string &path) {
   std::string from = cloudDir + "/shelf/" + url.substr(url.find_last_of('/') + 1);
   size_t mp = url.find("/v1/manga/page/"), mc = url.find("/v1/manga/cover/");
-  if (mp != std::string::npos) {   // <dir>/manga/<chapter>/<page>.jpg when the test made one, else <dir>/manga/page.jpg for every page
-    std::string rest = url.substr(mp + 15); size_t sl = rest.find('/');
-    from = cloudDir + "/manga/" + rest.substr(0, sl) + "/" + rest.substr(sl + 1) + ".jpg";
-    if (FILE *t = fopen(from.c_str(), "rb")) fclose(t); else from = cloudDir + "/manga/page.jpg";
-  } else if (mc != std::string::npos) from = cloudDir + "/manga/cover.jpg";
+  if (mp != std::string::npos) {   // <dir>/manga/<chapter>/<page>.pg when the test made one, else <dir>/manga/page.pg for every page
+    std::string rest = url.substr(mp + 15); rest = rest.substr(0, rest.find('?')); size_t sl = rest.find('/');
+    from = cloudDir + "/manga/" + rest.substr(0, sl) + "/" + rest.substr(sl + 1) + ".pg";
+    if (FILE *t = fopen(from.c_str(), "rb")) fclose(t); else from = cloudDir + "/manga/page.pg";
+  } else if (mc != std::string::npos) from = cloudDir + "/manga/cover.pg";
   if (mp != std::string::npos || mc != std::string::npos) { FILE *log = fopen((cloudDir + "/manga/fetched.log").c_str(), "a"); if (log) { fprintf(log, "%s\n", url.substr(url.find("/v1/")).c_str()); fclose(log); } }
   FILE *in = fopen(from.c_str(), "rb"); if (!in) return 404;
   FILE *o = fopen(path.c_str(), "wb"); if (!o) { fclose(in); return 500; }

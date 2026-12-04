@@ -3,12 +3,14 @@
 // ahead of time so turning to it is one file read and one grey refresh.
 //   GET <url>/v1/manga                 the series followed: {"items":[{"id":..,"title":..,"t":..} | {"id":..,"del":1,"t":..}]}
 //   GET <url>/v1/manga/<id>/chapters   the newest English chapters: {"items":[{"c":..,"n":"112","title":..,"pages":19,"t":..}]}
-//   GET <url>/v1/manga/cover/<id>      the cover, a grey baseline JPEG
-//   GET <url>/v1/manga/page/<c>/<i>    page i (from 1) of chapter c, a grey baseline JPEG 800 px wide
+//   GET <url>/v1/manga/cover/<id>      the cover, as grey pixels 256 px wide ("PG", below)
+//   GET <url>/v1/manga/page/<c>/<i>    page i (from 1) of chapter c, as grey pixels at most 800 px wide
 //   POST <url>/v1/manga/<id>/session   a stretch of reading: {"c":..,"n":"112","from":4,"to":11,"pages":19,"done":0,"start":..,"end":..,"dev":..}
-// The Worker reads MangaDex for these (its pages are progressive JPEGs, which the board cannot decode) and turns them
-// into what the board can. The board never talks to MangaDex itself.
-// On the card: manga/<series>/series (what is known of it), cover.jpg then cover.pl, and <chapter>/ with NN.jpg as
+// The Worker reads MangaDex for these (its pages are progressive JPEGs, which the board cannot decode) and sends the
+// pixels instead: "PG", bits a pixel (4 asked for: sixteen greys), flags (0: not compressed), width and height (two
+// bytes each, little-endian), then rows top to bottom, each a whole number of bytes, the left pixel in the high bits,
+// 0 black. The board never talks to MangaDex itself.
+// On the card: manga/<series>/series (what is known of it), cover.pg then cover.pl, and <chapter>/ with NN.pg as
 // downloaded, then NN.pp (the page upright, fitted to the screen) and NN.pl (the page at the full width of the screen
 // turned sideways, taller than it, shown a screen at a time: three stops for a usual page). A prepared file is "MP", width and height
 // (two bytes each, little-endian), then rows of four greys at two bits a pixel, 0 ink to 3 paper, each row PackBits.
@@ -95,7 +97,7 @@ inline void count(const Series &s, Chapter &c) {   // what of the chapter is on 
   if (DIR *d = opendir(chapterDir(s, c).c_str())) {
     while (dirent *e = readdir(d)) {
       int i = 0; char ext[8] = ""; if (sscanf(e->d_name, "%d.%7s", &i, ext) != 2 || i < 1 || i > c.pages) continue;
-      if (!strcmp(ext, "pp")) ready[i] = got[i] = true; else if (!strcmp(ext, "jpg")) got[i] = true;
+      if (!strcmp(ext, "pp")) ready[i] = got[i] = true; else if (!strcmp(ext, "pg")) got[i] = true;
     }
     closedir(d);
   }
@@ -125,7 +127,7 @@ inline bool readSeries(const std::string &id, Series &s) {
   }
   fclose(f);
   for (auto &c : s.chapters) count(s, c);
-  s.hasCover = sizeOf(seriesDir(s) + "/cover.pl") > 0; s.coverWaiting = !s.hasCover && sizeOf(seriesDir(s) + "/cover.jpg") > 0;
+  s.hasCover = sizeOf(seriesDir(s) + "/cover.pl") > 0; s.coverWaiting = !s.hasCover && sizeOf(seriesDir(s) + "/cover.pg") > 0;
   return true;
 }
 // every series on the card, by title
@@ -243,11 +245,30 @@ inline Next nextPage() {
     if (!(c.flags & WANT) || (c.flags & FAILED) || c.got >= c.pages) continue;
     bool asked = c.flags & ASKED;
     if (best.c && ((bestAsked && !asked) || (bestAsked == asked && c.t >= bestT))) continue;
-    for (int i = 1; i <= c.pages; i++) if (sizeOf(pagePath(s, c, i, "pp")) < 0 && sizeOf(pagePath(s, c, i, "jpg")) < 0) { best = {&s, &c, i}; bestT = c.t; bestAsked = asked; break; }
+    for (int i = 1; i <= c.pages; i++) if (sizeOf(pagePath(s, c, i, "pp")) < 0 && sizeOf(pagePath(s, c, i, "pg")) < 0) { best = {&s, &c, i}; bestT = c.t; bestAsked = asked; break; }
   }
   return best;
 }
-inline bool isJpeg(const std::string &p) { FILE *f = fopen(p.c_str(), "rb"); if (!f) return false; int a = fgetc(f), b = fgetc(f); fclose(f); return a == 0xFF && b == 0xD8; }
+// grey pixels as the Worker sends them: its header, and as many bytes as it promises
+inline bool pgHeader(FILE *f, int &bits, int &w, int &h) {
+  uint8_t hd[8]; if (fread(hd, 1, 8, f) != 8 || hd[0] != 'P' || hd[1] != 'G') return false;
+  bits = hd[2]; w = hd[4] | hd[5] << 8; h = hd[6] | hd[7] << 8;
+  return (bits == 1 || bits == 2 || bits == 4 || bits == 8) && hd[3] == 0 && w > 0 && h > 0 && w <= 2048 && h <= 8192;
+}
+inline bool isPicture(const std::string &p) {
+  FILE *f = fopen(p.c_str(), "rb"); if (!f) return false; int bits, w, h; bool ok = pgHeader(f, bits, w, h); fclose(f);
+  return ok && sizeOf(p) == 8 + (long)((w * bits + 7) / 8) * h;
+}
+// a "PG" file as 8-bit grey; false when it is not one
+inline bool loadPicture(const std::string &p, std::vector<uint8_t> &lum, int &w, int &h) {
+  FILE *f = fopen(p.c_str(), "rb"); if (!f) return false; int bits; if (!pgHeader(f, bits, w, h)) { fclose(f); return false; }
+  int stride = (w * bits + 7) / 8, per = 8 / bits, mask = (1 << bits) - 1, scale = 255 / mask; std::vector<uint8_t> row(stride); lum.resize((size_t)w * h); bool ok = true;
+  for (int y = 0; y < h && ok; y++) {
+    ok = fread(row.data(), 1, stride, f) == (size_t)stride;
+    for (int x = 0; ok && x < w; x++) lum[(size_t)y * w + x] = ((row[x / per] >> ((per - 1 - x % per) * bits)) & mask) * scale;
+  }
+  fclose(f); return ok;
+}
 inline bool pass() {
   if (!card()) return false;
   if (!loaded) load();
@@ -267,16 +288,16 @@ inline bool pass() {
   fresh = false;
   if (!shelf::fetch) return false;
   for (auto &s : all) if (!s.hasCover && !s.coverWaiting && !fails.count(s.id)) {
-    std::string dst = seriesDir(s) + "/cover.jpg", part = dst + ".part"; mkdir(seriesDir(s).c_str(), 0755);
-    int code = shelf::fetch(cloud::url + "/v1/manga/cover/" + s.id, cloud::key, part); card();
-    if (code == 200 && isJpeg(part) && !rename(part.c_str(), dst.c_str())) { s.coverWaiting = true; return true; }
+    std::string dst = seriesDir(s) + "/cover.pg", part = dst + ".part"; mkdir(seriesDir(s).c_str(), 0755);
+    int code = shelf::fetch(cloud::url + "/v1/manga/cover/" + s.id + "?bits=4", cloud::key, part); card();
+    if (code == 200 && isPicture(part) && !rename(part.c_str(), dst.c_str())) { s.coverWaiting = true; return true; }
     remove(part.c_str()); fails[s.id] = 1; return true;   // no cover: the title's letters stand in for it
   }
   Next n = nextPage(); if (!n.c) return false;
   mkdir(chapterDir(*n.s, *n.c).c_str(), 0755);
-  std::string dst = pagePath(*n.s, *n.c, n.page, "jpg"), part = dst + ".part";
-  int code = shelf::fetch(cloud::url + "/v1/manga/page/" + n.c->id + "/" + std::to_string(n.page), cloud::key, part); card();
-  if (code == 200 && sizeOf(part) > 100 && isJpeg(part) && !rename(part.c_str(), dst.c_str())) { n.c->got++; changed = true; return true; }
+  std::string dst = pagePath(*n.s, *n.c, n.page, "pg"), part = dst + ".part";
+  int code = shelf::fetch(cloud::url + "/v1/manga/page/" + n.c->id + "/" + std::to_string(n.page) + "?bits=4", cloud::key, part); card();
+  if (code == 200 && isPicture(part) && !rename(part.c_str(), dst.c_str())) { n.c->got++; changed = true; return true; }
   remove(part.c_str()); err = "page " + std::to_string(code);
   if (++fails[n.c->id] >= FAILS) { n.c->flags |= FAILED; save(*n.s); changed = true; }
   return true;
@@ -318,8 +339,8 @@ inline bool writePacked(const std::string &path, const std::vector<uint8_t> &lum
 }
 // one page made ready: decoded, then the page sideways and the page upright; the download is then removed
 inline bool preparePage(const Series &s, Chapter &c, int i) {
-  std::string src = pagePath(s, c, i, "jpg"); std::vector<uint8_t> lum; int w = 0, h = 0;
-  bool ok = photos::decode && photos::decode(src, LW, lum, w, h) && w > 0 && h > 0 && lum.size() >= (size_t)w * h;
+  std::string src = pagePath(s, c, i, "pg"); std::vector<uint8_t> lum; int w = 0, h = 0;
+  bool ok = loadPicture(src, lum, w, h);
   if (ok) ok = writePacked(pagePath(s, c, i, "pl"), lum, w, 0, h, LW, MAX_TALL);   // sideways: the full width, read in stops
   if (ok) ok = writePacked(pagePath(s, c, i, "pp"), lum, w, 0, h, PW, PH);   // last: its presence says the page is ready
   if (!ok) { remove(src.c_str()); c.got--; fails[c.id]++; if (fails[c.id] >= FAILS) c.flags |= FAILED; return false; }   // a page that cannot be decoded is fetched again, a few times
@@ -329,8 +350,8 @@ inline bool preparePage(const Series &s, Chapter &c, int i) {
 inline int stops(int tall) { return tall <= LH ? 1 : (tall - LH + (LH - OVERLAP) - 1) / (LH - OVERLAP) + 1; }
 inline int stopAt(int tall, int k) { int n = stops(tall); return n < 2 ? 0 : (int)((long long)(tall - LH) * k / (n - 1)); }
 inline bool prepareCover(Series &s) {
-  std::string src = seriesDir(s) + "/cover.jpg"; std::vector<uint8_t> lum, small; int w = 0, h = 0;
-  if (photos::decode && photos::decode(src, 300, lum, w, h) && w > 0 && h > 0) {
+  std::string src = seriesDir(s) + "/cover.pg"; std::vector<uint8_t> lum, small; int w = 0, h = 0;
+  if (loadPicture(src, lum, w, h)) {
     int k = std::max(1, std::max(w, h) / 300), dw = w / k, dh = h / k; small.resize((size_t)dw * dh);
     for (int y = 0; y < dh; y++) for (int x = 0; x < dw; x++) { int sum = 0; for (int q = 0; q < k; q++) for (int u = 0; u < k; u++) sum += lum[(size_t)(y * k + q) * w + x * k + u]; small[(size_t)y * dw + x] = sum / (k * k); }
     s.hasCover = photos::save(seriesDir(s) + "/cover.pl", small, dw, dh);
@@ -348,7 +369,7 @@ inline bool prepareOne() {
   for (int pass = 0; pass < 2; pass++)
     for (auto &s : all) for (auto &c : s.chapters) {
       if (c.got <= c.ready || (pass == 0 && !(c.flags & ASKED))) continue;
-      for (int i = 1; i <= c.pages; i++) if (sizeOf(pagePath(s, c, i, "jpg")) > 0 && sizeOf(pagePath(s, c, i, "pp")) < 0) {
+      for (int i = 1; i <= c.pages; i++) if (sizeOf(pagePath(s, c, i, "pg")) > 0 && sizeOf(pagePath(s, c, i, "pp")) < 0) {
         preparePage(s, c, i);
         if (c.ready == c.pages && (c.flags & ASKED)) { c.flags &= ~ASKED; save(s); }
         changed = true; return true;
