@@ -255,12 +255,16 @@ inline bool pgHeader(FILE *f, int &bits, int &w, int &h) {
   bits = hd[2]; w = hd[4] | hd[5] << 8; h = hd[6] | hd[7] << 8;
   return (bits == 1 || bits == 2 || bits == 4 || bits == 8) && hd[3] == 0 && w > 0 && h > 0 && w <= 2048 && h <= 8192;
 }
+// an imported chapter's pages (and its cover) come as the Portal made them: grey baseline JPEGs, kept as they are
+inline bool isJpeg(const std::string &p) { FILE *f = fopen(p.c_str(), "rb"); if (!f) return false; int a = fgetc(f), b = fgetc(f); fclose(f); return a == 0xFF && b == 0xD8; }
 inline bool isPicture(const std::string &p) {
+  if (isJpeg(p)) return sizeOf(p) > 100;
   FILE *f = fopen(p.c_str(), "rb"); if (!f) return false; int bits, w, h; bool ok = pgHeader(f, bits, w, h); fclose(f);
   return ok && sizeOf(p) == 8 + (long)((w * bits + 7) / 8) * h;
 }
-// a "PG" file as 8-bit grey; false when it is not one
-inline bool loadPicture(const std::string &p, std::vector<uint8_t> &lum, int &w, int &h) {
+// a "PG" file, or a JPEG, as 8-bit grey; false when it is neither
+inline bool loadPicture(const std::string &p, std::vector<uint8_t> &lum, int &w, int &h, int need = 800) {
+  if (isJpeg(p)) return photos::decode && photos::decode(p, need, lum, w, h) && w > 0 && h > 0 && lum.size() >= (size_t)w * h;   // the board's decoder; a progressive one is refused
   FILE *f = fopen(p.c_str(), "rb"); if (!f) return false; int bits; if (!pgHeader(f, bits, w, h)) { fclose(f); return false; }
   int stride = (w * bits + 7) / 8, per = 8 / bits, mask = (1 << bits) - 1, scale = 255 / mask; std::vector<uint8_t> row(stride); lum.resize((size_t)w * h); bool ok = true;
   for (int y = 0; y < h && ok; y++) {
@@ -351,7 +355,7 @@ inline int stops(int tall) { return tall <= LH ? 1 : (tall - LH + (LH - OVERLAP)
 inline int stopAt(int tall, int k) { int n = stops(tall); return n < 2 ? 0 : (int)((long long)(tall - LH) * k / (n - 1)); }
 inline bool prepareCover(Series &s) {
   std::string src = seriesDir(s) + "/cover.pg"; std::vector<uint8_t> lum, small; int w = 0, h = 0;
-  if (loadPicture(src, lum, w, h)) {
+  if (loadPicture(src, lum, w, h, 300)) {
     int k = std::max(1, std::max(w, h) / 300), dw = w / k, dh = h / k; small.resize((size_t)dw * dh);
     for (int y = 0; y < dh; y++) for (int x = 0; x < dw; x++) { int sum = 0; for (int q = 0; q < k; q++) for (int u = 0; u < k; u++) sum += lum[(size_t)(y * k + q) * w + x * k + u]; small[(size_t)y * dw + x] = sum / (k * k); }
     s.hasCover = photos::save(seriesDir(s) + "/cover.pl", small, dw, dh);

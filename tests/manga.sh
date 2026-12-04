@@ -80,4 +80,9 @@ echo "$L" | grep -q "^/v1/manga/$A/session " && echo "$L" | grep -q "\"c\":\"$C3
 $MU rot:1 open:manga tap:90,200 tap:200,312 key:next sleep >/dev/null
 tail -1 "$U/cloud/manga/sessions.log" | grep -q '"from":3,"to":3,"pages":3,"done":1' || { echo "manga test: finishing ends a session, read to the end: $(tail -1 "$U/cloud/manga/sessions.log")"; exit 1; }
 [ ! -s "$U/root/manga.sess" ] || { echo "manga test: sent sessions are not kept"; exit 1; }
+# an imported chapter's pages are JPEGs, prepared the same way
+printf '{"items":[%s]}' "$(ch $C6 1 2 1795399500)" > "$U/cloud/manga/$A.json"; sed -i.x 's/^checked .*/checked 2/' "$U/card/manga/$A/series"
+mkdir -p "$U/cloud/manga/$C6"; cp sim-data/manga/imported.jpg "$U/cloud/manga/$C6/1.pg"; cp sim-data/manga/imported.jpg "$U/cloud/manga/$C6/2.pg"
+$MU mangacheck >/dev/null
+[ -s "$U/card/manga/$A/$C6/01.pp" ] && [ -s "$U/card/manga/$A/$C6/02.pl" ] || { echo "manga test: JPEG pages are prepared"; exit 1; }
 echo "manga tests passed"

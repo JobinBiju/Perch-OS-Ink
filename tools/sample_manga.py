@@ -3,7 +3,8 @@
 # screentone, so nothing in the repository is anyone's art. Each is what the Worker sends a board, grey pixels: "PG",
 # 4 bits a pixel, flags 0, width and height (little-endian), rows top to bottom, the left pixel in the high bits.
 # Half the Worker's width, to keep the repository small (the board scales them up as it would scale a real page down).
-# page.pg is an upright page, spread.pg a page wider than it is tall, cover.pg a cover.
+# page.pg is an upright page, spread.pg a page wider than it is tall, cover.pg a cover; imported.jpg is a page as the
+# Portal sends one from an imported file: a grey baseline JPEG.
 import os, random
 from PIL import Image, ImageDraw, ImageFont
 HERE = os.path.dirname(__file__); OUT = os.path.join(HERE, "..", "sim-data", "manga")
@@ -46,3 +47,4 @@ cov = Image.new("L", (256, 364), 200); d = ImageDraw.Draw(cov); tone(d, (0, 0, 2
 d.rectangle([16, 230, 240, 340], fill=255, outline=0, width=4)
 d.text((128, 285), "Sample\nSeries", font=ImageFont.truetype(FONT, 34), fill=0, anchor="mm", align="center")
 pg(cov.resize((128, 182), Image.LANCZOS), os.path.join(OUT, "cover.pg"))
+page(800, 1136, "IMPORT").resize((400, 568), Image.LANCZOS).convert("L").save(os.path.join(OUT, "imported.jpg"), quality=80, progressive=False)
