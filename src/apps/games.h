@@ -116,19 +116,54 @@ struct Words : Screen {
   }
 } words;
 
+// ---- the small picture of each game on its card in the list: 96 x 96, its top left at (x, y) ----
+inline void artGrid(int x, int y, bool thick, const char *cells) {   // 3 x 3 cells of 32; cells: nine characters, '#' covered, ' ' open, a digit, 'a'..'i' = that digit on grey, 'F' a flag
+  for (int i = 0; i < 9; i++) {
+    int cx = x + (i % 3) * 32, cy = y + (i / 3) * 32; char c = cells[i]; bool grey = c == '#' || c == 'F' || (c >= 'a' && c <= 'i');
+    if (grey) cv.fillRect(cx, cy, 32, 32, LIGHT);
+    if (c == 'F') { fillRound(cx + 8, cy + 8, 16, 16, 2, WHITE); icon(IC22, cx + 16, cy + 16, IC_FLAG); }
+    char d = c >= 'a' && c <= 'i' ? (char)('1' + c - 'a') : c >= '1' && c <= '9' ? c : 0;
+    if (d) { char t[2] = {d, 0}; if (grey) fillRound(cx + 6, cy + 5, 20, 22, 4, WHITE); text(grey || thick ? F22S : F22, cx + 16, cy + 16, t, CENTER); }
+  }
+  for (int k = 1; k < 3; k++) { cv.fillRect(x + k * 32, y, 1, 96, BLACK); cv.fillRect(x, y + k * 32, 96, 1, BLACK); }
+  outline(x, y, 96, 96, 0, thick ? 4 : 2);
+}
+inline void artSpade(int cx, int cy, int r) {   // a spade about 2.4 r tall, centred
+  for (int dy = -r; dy <= 0; dy++) { int w = (dy + r) * r / r; cv.fillRect(cx - w, cy + dy - r / 3, 2 * w + 1, 1, BLACK); }
+  cv.fillCircle(cx - r / 2, cy, r / 2 + 1, BLACK); cv.fillCircle(cx + r / 2, cy, r / 2 + 1, BLACK); cv.fillRect(cx - 1, cy, 3, r, BLACK); cv.fillRect(cx - r / 2, cy + r, r + 1, 2, BLACK);
+}
+inline void art(const char *id, int x, int y) {
+  std::string g = id;
+  if (g == "word") {   // two guesses on a 3 x 3 corner of the board: in place, elsewhere, not in the word
+    static const char *const L = "PRAECH"; static const int K[6] = {0, 1, 2, 1, 0, 0};   // 0 ink, 1 bordered, 2 grey
+    for (int i = 0; i < 9; i++) {
+      int tx = x + 4 + (i % 3) * 30, ty = y + 4 + (i / 3) * 30; char t[2] = {i < 6 ? L[i] : (char)0, 0};
+      if (i >= 6) { outline(tx, ty, 26, 26, 6); continue; }
+      if (K[i] == 0) fillRound(tx, ty, 26, 26, 6); else if (K[i] == 2) { cv.fillRect(tx + 2, ty + 2, 22, 22, LIGHT); fillRound(tx + 5, ty + 3, 16, 20, 3, WHITE); } else outline(tx, ty, 26, 26, 6, 3);
+      text(F20S, tx + 13, ty + 13, t, CENTER, K[i] == 0 ? WHITE : BLACK);
+    }
+  } else if (g == "mines") artGrid(x, y, false, "#F#12#  3");
+  else if (g == "sudoku") artGrid(x, y, true, "e3   i1g ");
+  else if (g == "solitaire") {   // a king under an ace of spades
+    fillRound(x + 4, y + 8, 52, 72, 6, WHITE); outline(x + 4, y + 8, 52, 72, 6); text(F22S, x + 17, y + 24, "K");
+    fillRound(x + 36, y + 20, 52, 72, 6, WHITE); outline(x + 36, y + 20, 52, 72, 6); text(F22S, x + 49, y + 36, "A"); artSpade(x + 62, y + 62, 12);
+  } else icon(IC56, x + 48, y + 48, IC_DICE_5);
+}
+
 // ---- Games: the list ----
 struct Menu : Paged {
   int count() override { return (int)list().size(); }
   int perPage() override { return portrait() ? 4 : 4; }
-  Rect slot(int k) override { return portrait() ? Rect{M, CONTENT_Y + 8 + k * 144, W() - 2 * M, 128} : Rect{M + (k % 2) * 384, CONTENT_Y + 8 + (k / 2) * 156, 368, 140}; }
+  Rect slot(int k) override { return portrait() ? Rect{M, CONTENT_Y + 8 + k * 152, W() - 2 * M, 136} : Rect{M + (k % 2) * 384, CONTENT_Y + 8 + (k / 2) * 156, 368, 140}; }
   void enter() override { page = 0; focus = -1; }
   void draw() override {
     clamp(); cv.clear(); statusBar(); navHeader("Games"); int per = perPage(), n = count();
     for (int k = 0; k < per && page * per + k < n; k++) {
       const Game &g = list()[page * per + k]; Rect r = slot(k); card(r);
-      icon(IC56, r.x + 24 + 28, r.y + r.h / 2, g.icon);
-      text(F28S, r.x + 24 + 56 + 20, r.y + r.h / 2 - 18, g.name);
-      text(F22, r.x + 24 + 56 + 20, r.y + r.h / 2 + 20, fit(F22, g.status ? g.status() : std::string(), r.w - 24 - 56 - 20 - 24));
+      art(g.id, r.x + 20, r.y + (r.h - 96) / 2);
+      text(F28S, r.x + 136, r.y + r.h / 2 - 18, g.name);
+      text(F20, r.x + 136, r.y + r.h / 2 + 20, fit(F20, g.status ? g.status() : std::string(), r.w - 136 - 40));
+      icon(IC28, r.x + r.w - 24 - 14, r.y + r.h / 2, IC_CHEVRON_RIGHT);
     }
     drawPaging();
   }

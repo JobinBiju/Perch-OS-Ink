@@ -30,6 +30,10 @@ test: $(SIM)
 	sh tests/screens.sh $(SIM)
 	sh tests/manga.sh $(SIM)
 	sh tests/articles.sh $(SIM)
+	sh tests/games_word.sh $(SIM)
+	sh tests/games_mines.sh $(SIM)
+	sh tests/games_sudoku.sh $(SIM)
+	sh tests/games_solitaire.sh $(SIM)
 
 fonts:
 	python tools/fontgen.py
