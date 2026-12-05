@@ -542,6 +542,16 @@ static void command() {
     else if (w == "shelf") { shelf::check(); Serial.printf("shelf: checking (last error: %s)\n", shelf::err.c_str()); }
     // manga: each series and its chapters as known (flags 1 wanted, 2 asked, 4 failed; pages here / prepared / in all);
     // "manga get <n>" asks for the n newest chapters of every series, for testing more than the newest one
+    else if (w == "articles") {   // articles [check | get]: each source and its posts as known (flags 1 wanted, 2 failed, 4 kept, 8 no pictures)
+      files(); if (!articles::loaded) articles::load(); std::string sub = arg(i);
+      if (sub == "check") { for (auto &so : articles::all) so.checked = 0; articles::check(true); }
+      if (sub == "get") for (auto &so : articles::all) for (auto &po : so.posts) if (!po.gate && !po.here) { articles::ask(so, po); break; }   // the newest open post of each source not yet here
+      Serial.printf("articles: %d sources, want %d, last error \"%s\", kept in %s\n", (int)articles::all.size(), (int)articles::want, articles::err.c_str(), articles::root().c_str());
+      for (auto &so : articles::all) {
+        Serial.printf("  %s \"%s\" %s fav %d, checked %lu, %d posts\n", so.id.c_str(), so.title.c_str(), so.kind.c_str(), (int)so.fav, (unsigned long)so.checked, (int)so.posts.size());
+        for (auto &po : so.posts) Serial.printf("    %s flags %d gate %d pics %d %s %ld+%ld bytes\n", po.id.c_str(), po.flags, po.gate, po.pics, po.here ? "here" : "-", articles::sizeOf(articles::textPath(so, po)), articles::sizeOf(articles::picsPath(so, po)));
+      }
+    }
     else if (w == "manga") {
       files(); if (!manga::loaded) manga::load(); std::string sub = arg(i); int n = atoi(arg(i).c_str());
       if (sub == "get" && n > 0) for (auto &se : manga::all) for (int k = 0; k < n && k < (int)se.chapters.size(); k++) if (se.chapters[k].ready < se.chapters[k].pages) manga::ask(se, se.chapters[k]);
