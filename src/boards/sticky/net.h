@@ -77,12 +77,13 @@ inline void takeScan() {
 // transfer while the caller keeps calling `pump` (the board's touch-and-redraw step) until the answer is in. One
 // request at a time; asking for another from inside the pump is refused (-9), since the first is still in flight.
 // A download goes to memory first, so the worker never touches the file system or the card: the caller writes the
-// file when the bytes are all there. The certificate is not checked, as on the LCD Perch.
+// file when the bytes are all there. The server's certificate is checked against the public authorities built into
+// the core (Mozilla's list), so the home key and the Spotify tokens only ever go to the server that was named.
 struct Job { const char *method = "GET"; std::string url, key, body, out, ctype = "application/json"; bool toMemory = false; uint8_t *data = nullptr; size_t len = 0; int code = -1; volatile bool done = true; };
 Job job; TaskHandle_t worker = nullptr; void (*pump)() = nullptr; void (*filesReady)() = nullptr;
 static constexpr size_t MAX_DOWNLOAD = 6u << 20;
 inline void transfer() {   // on the worker
-  WiFiClientSecure c; c.setInsecure(); HTTPClient h; h.setTimeout(job.toMemory ? 15000 : 8000); h.setConnectTimeout(8000);
+  WiFiClientSecure c; c.useBuiltinCACertBundle(); HTTPClient h; h.setTimeout(job.toMemory ? 15000 : 8000); h.setConnectTimeout(8000);
   if (!h.begin(c, job.url.c_str())) { job.code = -1; return; }
   if (!job.key.empty()) h.addHeader("Authorization", ("Bearer " + job.key).c_str());
   if (!job.body.empty()) h.addHeader("Content-Type", job.ctype.c_str());
