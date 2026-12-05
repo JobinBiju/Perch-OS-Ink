@@ -29,6 +29,7 @@ test: $(SIM)
 	sh tests/reader.sh $(SIM)
 	sh tests/screens.sh $(SIM)
 	sh tests/manga.sh $(SIM)
+	sh tests/articles.sh $(SIM)
 
 fonts:
 	python tools/fontgen.py

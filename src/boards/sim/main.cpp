@@ -55,6 +55,7 @@
 #include "../../sys/tilt.h"
 #include "../../apps/photos.h"
 #include "../../apps/manga.h"
+#include "../../apps/articles.h"
 #include "../../apps/splash.h"
 #include "../../sys/reqauth.h"
 #include "../../sys/manga.h"
@@ -208,7 +209,12 @@ static int curlFetch(const std::string &url, const std::string &key, const std::
 }
 static int simFetch(const std::string &url, const std::string &, const std::string &path) {
   std::string from = cloudDir + "/shelf/" + url.substr(url.find_last_of('/') + 1);
-  size_t mp = url.find("/v1/manga/page/"), mc = url.find("/v1/manga/cover/");
+  size_t mp = url.find("/v1/manga/page/"), mc = url.find("/v1/manga/cover/"), ar = url.find("/v1/articles/");
+  if (ar != std::string::npos) {   // a post: <dir>/articles/<source>/<post>.txt and .img
+    std::string rest = url.substr(ar + 13); size_t a = rest.find("/post/"), b = rest.find_last_of('/');
+    if (a != std::string::npos && b > a + 6) from = cloudDir + "/articles/" + rest.substr(0, a) + "/" + rest.substr(a + 6, b - a - 6) + (rest.substr(b) == "/pics" ? ".img" : ".txt");
+    if (FILE *log = fopen((cloudDir + "/articles/fetched.log").c_str(), "a")) { fprintf(log, "%s\n", url.substr(ar).c_str()); fclose(log); }
+  }
   if (mp != std::string::npos) {   // <dir>/manga/<chapter>/<page>.pg when the test made one, else <dir>/manga/page.pg for every page
     std::string rest = url.substr(mp + 15); rest = rest.substr(0, rest.find('?')); size_t sl = rest.find('/');
     from = cloudDir + "/manga/" + rest.substr(0, sl) + "/" + rest.substr(sl + 1) + ".pg";
@@ -222,6 +228,12 @@ static int simFetch(const std::string &url, const std::string &, const std::stri
 static int simHttp(const char *method, const std::string &url, const std::string &, const std::string &body, std::string &out) {
   if (url.find("/v1/shelf") != std::string::npos) {   // the shelf's list as a test wrote it: <dir>/shelf/index.json
     FILE *in = fopen((cloudDir + "/shelf/index.json").c_str(), "r"); out = "{\"items\":[]}"; if (!in) return 200;
+    out.clear(); char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) out.append(b, n); fclose(in); return 200;
+  }
+  if (url.find("/v1/articles") != std::string::npos) {   // the sources followed: <dir>/articles/index.json; a source's posts: <dir>/articles/<id>.json
+    size_t c = url.find("/posts"); std::string f = cloudDir + "/articles/index.json";
+    if (c != std::string::npos) { std::string id = url.substr(0, c); f = cloudDir + "/articles/" + id.substr(id.find_last_of('/') + 1) + ".json"; }
+    FILE *in = fopen(f.c_str(), "r"); out = "{\"items\":[]}"; if (!in) return 200;
     out.clear(); char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) out.append(b, n); fclose(in); return 200;
   }
   if (url.find("/v1/manga/") != std::string::npos && url.find("/session") != std::string::npos) {   // reading sessions, kept for tests to read
@@ -349,6 +361,18 @@ static void run(const char *c, const char *prev) {
     if (l) { l->build(); for (auto &it : l->items) shown += (shown.empty() ? "" : "|") + (it.book < 0 ? "[" + it.folder + "]" : book::lib[it.book].title); }
     printf("lib=%s\nfolders=%s\nshown=%s\n", o.c_str(), f.c_str(), shown.c_str()); return;
   }
+  if (is("articles")) {   // every source and its posts: "title[*]|post:here|gate|-[:kept][:new|:percent] ..."; * marks a favourite
+    if (!articles::loaded) articles::load();
+    for (auto &so : articles::all) {
+      printf("%s%s|", so.title.c_str(), so.fav ? "*" : ""); bool sp = false;
+      for (auto &po : so.posts) {
+        int pct = articles::readPct(so, po); printf("%s%s:%s%s", sp ? " " : "", po.id.c_str(), po.gate ? "gate" : po.here ? "here" : "-", po.flags & articles::KEEP ? ":kept" : ""); sp = true;
+        if (po.here) { if (pct < 0) printf(":new"); else printf(":%d", pct); }
+      }
+      printf("\n");
+    }
+    return;
+  }
   if (is("manga")) {   // every series and its chapters: "title|chapter:flags:got/ready/pages:read ..."
     if (!manga::loaded) manga::load();
     for (auto &se : manga::all) {
@@ -387,8 +411,16 @@ static void run(const char *c, const char *prev) {
   else if (is("search")) { reader::searchView.query = v; ui::push(&reader::searchView); }   // what the keyboard would hand the library
   else if (is("open") && !strcmp(v, "photos")) ui::push(&gallery::grid);
   else if (is("open") && !strcmp(v, "manga")) ui::push(&mangaui::libraryScreen);
+  else if (is("open") && !strcmp(v, "articles")) ui::push(&articlesui::sourcesScreen);
   else if (is("open") && !strcmp(v, "connect")) ui::push(&info::connectScreen);
   else if (is("mangacheck")) {}
+  else if (is("articlescheck") || is("articlesrecheck")) {}
+  else if (is("articlesask") || is("articleskeep")) {   // a post of the first source asked for, or kept for good
+    if (!articles::loaded) articles::load();
+    if (articles::all.empty()) fail("no source", c);
+    bool found = false; for (auto &so : articles::all) for (auto &po : so.posts) if (po.id == v) { found = true; if (is("articlesask")) articles::ask(so, po); else articles::keep(so, po, true); }
+    if (!found) fail("no such post", c);
+  }
   else if (is("mangadone") || is("mangaask")) {   // chapter <num> of the first series read to its end, or asked for
     if (!manga::loaded) manga::load();
     if (manga::all.empty()) fail("no series", c);
@@ -407,7 +439,10 @@ static void run(const char *c, const char *prev) {
   }
   cloud::service(); for (int i = 0; i < 64 && shelf::want; i++) shelf::service();   // the shelf: a file a call on a device, all of them here
   if (is("mangacheck")) manga::check(true);
+  if (is("articlescheck") || is("articlesrecheck")) { if (!articles::loaded) articles::load(); if (is("articlesrecheck")) for (auto &so : articles::all) so.checked = 0; articles::check(true); }
   for (int i = 0; i < 2000 && manga::want; i++) manga::service();   // manga: a request a call on a device, all of them here
+  for (int i = 0; i < 500 && articles::want; i++) articles::service();   // articles: the same
+  if (articles::changed) { articles::changed = false; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); ui::invalidate(); }
   while (manga::prepareOne()) {}   // and every page prepared, as the board does between touches
   if (cloud::pullDone || cloud::notesDone || shelf::changed) ui::dispatch({ui::Ev::Tick, 0, 0, 0});   // the network service, after each command
   ui::flush();
@@ -429,7 +464,7 @@ int main(int argc, char **argv) {
   if (keep) { store::begin(flash.dir); store::loadSettings(); pairing::load(); cloud::load(); book::loadLast(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
   radiosChanged = [] { st.wifi = cfg.wifiOn; if (st.wifi) strcpy(st.ssid, "Home"); };
-  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; home::target[5] = &mangaui::libraryScreen; photos::decode = simJpeg; manga::inflate = simInflate;
+  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; home::target[5] = &mangaui::libraryScreen; home::target[6] = &articlesui::sourcesScreen; photos::decode = simJpeg; manga::inflate = simInflate;
   spotify::command = [](int c) {
     if (c == spotify::TOGGLE) now.playing = !now.playing; else if (c == spotify::VOL_UP) now.volume = now.volume > 90 ? 100 : now.volume + 10; else if (c == spotify::VOL_DOWN) now.volume = now.volume < 10 ? 0 : now.volume - 10;
     else now.posSec = 0;

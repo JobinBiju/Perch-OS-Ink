@@ -26,6 +26,7 @@
 #include "../../apps/spotify.h"
 #include "../../apps/photos.h"
 #include "../../apps/manga.h"
+#include "../../apps/articles.h"
 #include "../../apps/splash.h"
 #include "jpeg.h"
 #include <miniz.h>   // the inflater in the chip's ROM
@@ -598,7 +599,7 @@ void setup() {
   cv.setRotation(cfg.rot); readStatus(); st.bootPct = st.batPct; lastMin = st.min;
 
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
-  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; home::target[5] = &mangaui::libraryScreen; photos::decode = jpeg::decode; manga::inflate = romInflate; net::receiving = [] { return ui::top() == &gallery::grid || ui::top() == &gallery::viewer || ui::top() == &info::portalScreen; };
+  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; home::target[5] = &mangaui::libraryScreen; home::target[6] = &articlesui::sourcesScreen; photos::decode = jpeg::decode; manga::inflate = romInflate; net::receiving = [] { return ui::top() == &gallery::grid || ui::top() == &gallery::viewer || ui::top() == &info::portalScreen; };
   home::openLastBook = [] { if (last.kind == 1) mangaui::openLast(); else reader::openLast(); }; book::shelfSetup();
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen; settings::sub[settings::R_MANGA] = &mangaui::settingsScreen;
@@ -644,7 +645,7 @@ static void uiStep() {
 
 void loop() {
   uint32_t now = millis();
-  bool busy = now - lastActive < 6000 || shelf::want || manga::want;
+  bool busy = now - lastActive < 6000 || shelf::want || manga::want || articles::want;
   if (sticky.card && busy) cardVol.mount(); else if (cardVol.up && !busy) cardVol.unmount();   // on for whatever this pass does with files; off again once the device is left alone
   uiStep();
   static uint32_t statusAt = 0;
@@ -664,7 +665,7 @@ void loop() {
   if (sticky.card && !cardVol.counted && now - lastActive > 60000 && st.external) {
     uint32_t e = 0; rtc.now(e); cardVol.count(); store::set("cardused", std::to_string((unsigned long)(cardVol.used >> 10))); store::set("cardat", std::to_string((unsigned long)e)); store::save(); ui::invalidate();
   }
-  if (shelf::want || manga::want || net::portal()) lastActive = now;   // a download keeps the device awake, and so does the setup page while it is being used; neither is the user
+  if (shelf::want || manga::want || articles::want || net::portal()) lastActive = now;   // a download keeps the device awake, and so does the setup page while it is being used; neither is the user
   if (net::service(millis() - lastUser > 1500 && !finger.down)) { files(); ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }   // requests wait for a pause in use
   // a screen's slow work (preparing photos), a piece at a time and only while nobody is touching
   if (ui::top() && !ui::overlay && !finger.down && millis() - lastUser > 400 && ui::top()->busy()) { files(); ui::top()->work(); lastActive = millis(); }
