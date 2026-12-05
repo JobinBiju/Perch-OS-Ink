@@ -495,7 +495,12 @@ static void command() {
     else if (w == "define") { std::string word = arg(i), raw, head; files(); uint32_t t0 = millis(); bool ok = dict::find(word, raw, head); Serial.printf("define: %s -> %s, %u bytes in %lu ms\n", word.c_str(), ok ? head.c_str() : "not found", (unsigned)raw.size(), (unsigned long)(millis() - t0)); }
     else if (w == "sleep") goToSleep();
     else if (w == "city") { cities.query = arg(i); cities.found.clear(); cities.state = 1; }   // a city search, as Settings > Location makes it; the answer is logged
-    else if (w == "bat") Serial.printf("bat: gauge %d %%, %d mV, %d mA, usb %d, charge pin %d (0 = charging), shown %d %%\n", gauge(0x2C), gauge(0x08), gauge(0x0C), power.external(), digitalRead(CHG_STATE), power.percent());
+    else if (w == "bat") {   // the gauge counts current and capacity in tenths (the board's sense resistor is 100 milliohms, and the 750 mAh cell is entered as 7500)
+      auto tenth = [](int v) { return (v + (v < 0 ? -5 : 5)) / 10; }; int left = gauge(0x16);   // minutes to empty; 65535 (read as -1) when not discharging
+      Serial.printf("bat: gauge %d %%, %d mV, %d mA (average %d), %d of %d mAh, ", gauge(0x2C), gauge(0x08), tenth(gauge(0x0C)), tenth(gauge(0x14)), tenth(gauge(0x10)), tenth(gauge(0x12)));
+      if (left > 0) Serial.printf("%d min left, ", left);
+      Serial.printf("%d cycles, health %d %%, design %d, usb %d, charge pin %d (0 = charging), shown %d %%\n", gauge(0x2A), gauge(0x2E), gauge(0x3C), power.external(), digitalRead(CHG_STATE), power.percent());
+    }
     else if (w == "state") {
       float x = 0, y = 0, z = 0; imuRaw(x, y, z);
       Serial.printf("state: rot %d, auto-rotate %d, sensor says %d (x %.2f y %.2f z %.2f), city \"%s\", auto location %d, places:", cfg.rot, cfg.autoRotate, motion.orientation(), x, y, z, cfg.city, cfg.autoLocation);
