@@ -155,12 +155,14 @@ inline int arrayAfter(const std::string &j, size_t from, const char *key, double
 }
 std::string wxCity; float wxLat = 0, wxLon = 0; uint32_t wxAt = 0; bool wxTried = false; std::string wxErr;
 inline bool locate() {   // coordinates for cfg.city
-  if (wxCity == cfg.city && (wxLat || wxLon)) return true;
+  if (wxCity == cfg.city && (wxLat || wxLon) && !wxStale) return true;
+  wxStale = false;
   wxCity = cfg.city; wxLat = wxLon = 0;
+  auto at = placeAt.find(wxCity); if (at != placeAt.end()) { wxLat = at->second.lat; wxLon = at->second.lon; return true; }   // as it was chosen from a search
   for (const KnownPlace &k : KNOWN_PLACES) if (wxCity == k.name) { wxLat = k.lat; wxLon = k.lon; return true; }
   if (wxCity.empty()) { wxErr = "no city chosen"; return false; }
-  std::string q, out; char h[4]; for (unsigned char c : wxCity) { if (isalnum(c)) q += c; else { snprintf(h, sizeof h, "%%%02X", c); q += h; } }
-  if (get("https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&name=" + q, out) != 200) { wxErr = "city lookup failed"; return false; }
+  std::string out;
+  if (get(geo::url(wxCity, 1), out) != 200) { wxErr = "city lookup failed"; return false; }
   double la, lo; size_t r = out.find("\"results\""); if (r == std::string::npos || !numAfter(out, r, "latitude", la) || !numAfter(out, r, "longitude", lo)) { wxErr = "city not found"; return false; }
   wxLat = la; wxLon = lo; return true;
 }
@@ -497,6 +499,11 @@ inline bool service(bool quiet) {
     } else Serial.println("wifi: disconnected");
   }
   if (!now && wanted && !scanning && millis() - triedAt > 30000) rescan();   // nothing joined: look again every half minute
+  if (now && cities.state == 1) {   // a city search: someone is looking at "Searching", so it does not wait for a pause
+    std::string out; int code = get(geo::url(cities.query, 6), out);
+    if (code == 200) { geo::parse(out); cities.state = 2; } else cities.state = 3;
+    Serial.printf("city search: \"%s\" -> %d, %d found\n", cities.query.c_str(), code, (int)cities.found.size()); ui::invalidate(); return news;
+  }
   if (now && sp::service()) { ui::invalidate(); return news; }   // the remote does not wait for a pause in use: it is the use
   if (!now || !quiet) return news;
   if (millis() - statAt > 10000) { statAt = millis(); int r = ::WiFi.RSSI(); if (r != st.rssi) st.rssi = r; shelf::check(false); manga::check(); }
@@ -508,7 +515,7 @@ inline bool service(bool quiet) {
   if (cloud::service(true)) {}
   else if (shelf::want) shelf::service();
   else if (manga::want) { manga::service(); if (manga::changed) { manga::changed = false; news = true; } }   // what is shown of it is drawn again
-  else if (!wxTried || wxCity != cfg.city || millis() - wxAt > (wx.valid ? 30 * 60000UL : 60000UL)) { if (weather()) news = true; }
+  else if (!wxTried || wxStale || wxCity != cfg.city || millis() - wxAt > (wx.valid ? 30 * 60000UL : 60000UL)) { if (weather()) news = true; }
   if (cloud::pullDone || cloud::notesDone || shelf::changed) news = true;
   return news;
 }

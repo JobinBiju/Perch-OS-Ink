@@ -398,6 +398,13 @@ static void run(const char *c, const char *prev) {
   }   // a pass over the followed series now, as opening the app asks for
   else if (is("work")) { for (int i = 0, n = *v ? atoi(v) : 1000; i < n && ui::top() && ui::top()->busy(); i++) ui::top()->work(); }   // slow work a board does between touches: so many pieces, or all of it
   else fail("unknown command", c);
+  if (cities.state == 1) {   // a city search: <cloud>/cities.json if there is one, else two made-up cities of that name (none for "Zz...")
+    std::string j; if (FILE *f = fopen((cloudDir + "/cities.json").c_str(), "r")) { char b[4096]; size_t n = fread(b, 1, sizeof b, f); fclose(f); j.assign(b, n); }
+    else if (cities.query.compare(0, 2, "Zz")) j = "{\"results\":[{\"id\":1,\"name\":\"" + cities.query + "\",\"latitude\":9.9399,\"longitude\":76.2602,\"country\":\"India\",\"admin1\":\"Kerala\",\"postcodes\":[\"682001\"]},"
+                                                   "{\"id\":2,\"name\":\"" + cities.query + "\",\"latitude\":33.5597,\"longitude\":133.5311,\"country\":\"Japan\",\"admin1\":\"Kochi\"}]}";
+    else j = "{\"generationtime_ms\":0.4}";
+    geo::parse(j); cities.state = 2; ui::invalidate();
+  }
   cloud::service(); for (int i = 0; i < 64 && shelf::want; i++) shelf::service();   // the shelf: a file a call on a device, all of them here
   if (is("mangacheck")) manga::check(true);
   for (int i = 0; i < 2000 && manga::want; i++) manga::service();   // manga: a request a call on a device, all of them here

@@ -48,7 +48,11 @@ inline void loadSettings() {
   cfg.bookFont = getInt("bookfont", cfg.bookFont); cfg.bookSpacing = getInt("booksp", cfg.bookSpacing); cfg.bookFace = getInt("bookface", cfg.bookFace); cfg.librarySort = getInt("libsort", cfg.librarySort) & 3; cfg.mangaCheck = getInt("mangachk", cfg.mangaCheck) % 3;
   std::string c = get("city", cfg.city); snprintf(cfg.city, sizeof cfg.city, "%s", c.c_str());
   cfg.autoLocation = getInt("autoloc", cfg.autoLocation); places.clear();
-  for (int i = 0; i < 4; i++) { std::string p = get("place" + std::to_string(i)); if (!p.empty()) places.push_back(p); }
+  placeAt.clear();
+  for (int i = 0; i < 4; i++) {
+    std::string p = get("place" + std::to_string(i)), at = get("pll" + std::to_string(i)); if (p.empty()) continue;
+    places.push_back(p); LatLon l; if (sscanf(at.c_str(), "%f %f", &l.lat, &l.lon) == 2) placeAt[p] = l;
+  }
   if (places.empty() && cfg.city[0]) places.push_back(cfg.city);   // the current city is always one of the choices
   for (const KnownPlace &k : KNOWN_PLACES) {   // the known places fill whatever room the chosen ones leave
     bool have = false; for (auto &p : places) if (p == k.name) have = true;
@@ -61,7 +65,11 @@ inline void saveSettings() {
   setInt("full", cfg.fullEvery); setInt("bright", cfg.bright); setInt("fahrenheit", cfg.fahrenheit);
   setInt("wifion", cfg.wifiOn); setInt("bt", cfg.bluetooth); setInt("airplane", cfg.airplane); setInt("tilt", cfg.tiltTurn);
   setInt("bookfont", cfg.bookFont); setInt("booksp", cfg.bookSpacing); setInt("bookface", cfg.bookFace); setInt("libsort", cfg.librarySort); setInt("mangachk", cfg.mangaCheck); set("city", cfg.city);
-  setInt("autoloc", cfg.autoLocation); for (int i = 0; i < 4; i++) set("place" + std::to_string(i), i < (int)places.size() ? places[i] : "");
+  setInt("autoloc", cfg.autoLocation); for (int i = 0; i < 4; i++) {
+    set("place" + std::to_string(i), i < (int)places.size() ? places[i] : ""); char b[40] = "";
+    if (i < (int)places.size() && placeAt.count(places[i])) snprintf(b, sizeof b, "%.4f %.4f", placeAt[places[i]].lat, placeAt[places[i]].lon);
+    set("pll" + std::to_string(i), b);
+  }
   save();
 }
 

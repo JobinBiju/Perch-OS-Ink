@@ -485,6 +485,7 @@ static void command() {
     }
     else if (w == "define") { std::string word = arg(i), raw, head; files(); uint32_t t0 = millis(); bool ok = dict::find(word, raw, head); Serial.printf("define: %s -> %s, %u bytes in %lu ms\n", word.c_str(), ok ? head.c_str() : "not found", (unsigned)raw.size(), (unsigned long)(millis() - t0)); }
     else if (w == "sleep") goToSleep();
+    else if (w == "city") { cities.query = arg(i); cities.found.clear(); cities.state = 1; }   // a city search, as Settings > Location makes it; the answer is logged
     else if (w == "bat") Serial.printf("bat: gauge %d %%, %d mV, %d mA, usb %d, charge pin %d (0 = charging), shown %d %%\n", gauge(0x2C), gauge(0x08), gauge(0x0C), power.external(), digitalRead(CHG_STATE), power.percent());
     else if (w == "state") {
       float x = 0, y = 0, z = 0; imuRaw(x, y, z);

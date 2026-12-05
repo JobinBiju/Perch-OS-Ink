@@ -32,14 +32,22 @@ $SIM tap:700,360 tap:400,152 tap:105,382 expect:text
 $SIM -root "$T" -keep tap:700,360 tap:400,232 tap:200,152 expect:fast
 is "$(cfg autoloc)" 1 "Automatic location saved"
 # Other city (the last row, after Automatic and the four known places): type "Ab" (Shift is on for the first letter
-# only), Done; it becomes the city and the first place
-$SIM -root "$T" -keep tap:700,360 tap:400,232 tap:600,312 tap:88,329 tap:486,385 tap:710,441
-is "$(cfg city)" "Ab" "typed city saved"
+# only), Done; the cities of that name are listed and nothing is chosen yet
+$SIM -root "$T" -keep tap:700,360 tap:400,232 tap:600,312 tap:88,329 tap:486,385 tap:710,441 expect:text
+is "$(cfg autoloc)" 1 "a search alone changes nothing"
+# the second of them (the left column's second row) becomes the city and the first place, with where it is
+$SIM -root "$T" -keep tap:700,360 tap:400,232 tap:600,312 tap:88,329 tap:486,385 tap:710,441 tap:200,232 expect:text
+is "$(cfg city)" "Ab" "chosen city saved"
+is "$(cfg pll0)" "33.5597 133.5311" "with the coordinates of the one chosen"
 is "$(cfg place0)" "Ab" "typed city heads the places"
-is "$(cfg autoloc)" 0 "a typed city turns Automatic off"
+is "$(cfg autoloc)" 0 "a chosen city turns Automatic off"
 # Other city is still the last row. Backspace removes a letter; 123 gives digits
-$SIM -root "$T" -keep tap:700,360 tap:400,232 tap:600,312 tap:88,329 tap:88,329 tap:730,385 tap:66,441 tap:50,273 tap:710,441
+$SIM -root "$T" -keep tap:700,360 tap:400,232 tap:600,312 tap:88,329 tap:88,329 tap:730,385 tap:66,441 tap:50,273 tap:710,441 tap:200,152
 is "$(cfg city)" "A1" "backspace and the digit layer"
+is "$(cfg pll0)" "9.9399 76.2602" "the first city found"
+# a name no city has: the list says so, and the place stays
+$SIM -root "$T" -keep tap:700,360 tap:400,232 tap:600,312 tap:160,385 tap:160,385 tap:710,441 expect:text tap:200,152
+is "$(cfg city)" "A1" "nothing found changes nothing"
 
 # Home: the Weather tile (700,150) and the weather card (200,280) open Weather; the Spotify tile (530,360) opens Spotify
 $SIM tap:700,150 expect:text key:select expect:text tap:200,280 expect:text

@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <string>
 #include <vector>
+#include <map>
 
 struct Settings {
   bool h24 = true, dark = false, autoRotate = true, touchWake = false, buzzer = true;
@@ -43,6 +44,14 @@ struct Status {
 struct Network { std::string ssid; int rssi = 0; bool secured = true, saved = false; };
 std::vector<Network> networks;
 std::vector<std::string> places;   // cities chosen before, most recent first
+// A city picked from a search carries the coordinates it was found at, so its forecast is for that city and not for
+// whichever one of the same name a second lookup would put first.
+struct LatLon { float lat, lon; };
+std::map<std::string, LatLon> placeAt;
+bool wxStale = false;   // the chosen place moved under the same name: the forecast in hand is for the old one
+// the search behind Settings > Location > Other city; the board's network service answers it
+struct City { std::string name, region; float lat = 0, lon = 0; };
+struct CitySearch { std::string query; int state = 0; std::vector<City> found; } cities;   // state 1: asked, 2: answered, 3: the service could not be reached
 // Places that carry their own coordinates, so they never depend on a geocoder ("Kochi" alone is Kochi, Japan there).
 // A new device offers them in Settings > Location; the weather service looks a chosen city up here first.
 struct KnownPlace { const char *name; float lat, lon; };
