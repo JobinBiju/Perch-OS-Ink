@@ -145,6 +145,7 @@ struct Chapter { const char *title; int titleLen; const char *text, *end; };
 struct Line {
   const char *s, *e; bool hyph, last, first; uint8_t style;   // hyph: ends in a drawn '-'; first/last of its paragraph; style at its start
   int16_t pic = -1, span = 0, pw = 0, ph = 0;   // a picture's lines: which one, and on its first line how many lines it takes and its size as drawn
+  uint8_t kind = 0;   // its paragraph: 0 body, 1 a quote (the paragraph starts with \x05), 2 a list item (\x06), 3 centred (a rule, "* * *")
 };
 struct Pic { uint32_t at; int w, h; uint32_t off, len; };   // at: offset in the book's text; off, len: its pixels in the pack
 
@@ -160,7 +161,8 @@ struct Book {
   int npages() const { return (int)pages.size(); }
   const char *pageStart(int p) const { return lines.empty() ? chapters[ch].text : lines[pages[p]].s; }
   bool pagePic() const { if (lines.empty()) return false; int a = pages[page], b = page + 1 < npages() ? pages[page + 1] : (int)lines.size(); for (int i = a; i < b; i++) if (lines[i].pic >= 0) return true; return false; }   // a picture on the page being read
-  int percent() const { return data.empty() ? 0 : (int)((pageStart(page) - data.data()) * 100LL / (long long)data.size()); }
+  // how far in: where the page starts, and 100 on the last page of the last chapter (a one-page post is read once it is seen)
+  int percent() const { if (data.empty()) return 0; if (ch + 1 == (int)chapters.size() && page + 1 >= npages()) return 100; return (int)((pageStart(page) - data.data()) * 100LL / (long long)data.size()); }
 } bk;
 
 inline bool isToggle(char c) { return c == 3 || c == 4; }
@@ -283,7 +285,12 @@ inline void paginate(const Canvas &cv, int size, int spacing, const char *at = n
   for (const char *p = c.text; p < c.end;) {
     const char *nl = (const char *)memchr(p, '\n', c.end - p), *pe = nl ? nl : c.end;
     pictures(p);
-    if (pe > p) { fragments(fr, p, pe, bk.size, bk.textW); breakParagraph(fr, bk.lines, bk.textW, indentPx(), spaceW, hyphW); }
+    if (pe > p) {   // an article's quotes and list items are set in from the body, with no first-line indent
+      uint8_t kind = *p == 5 ? 1 : *p == 6 ? 2 : (pe - p == 5 && !memcmp(p, "* * *", 5)) ? 3 : 0; const char *ps = kind == 1 || kind == 2 ? p + 1 : p;
+      int w = bk.textW - (kind == 1 ? 2 * indentPx() : kind == 2 ? indentPx() : 0); size_t n0 = bk.lines.size();
+      if (pe > ps) { fragments(fr, ps, pe, bk.size, w); breakParagraph(fr, bk.lines, w, kind ? 0 : indentPx(), spaceW, hyphW); }
+      for (size_t i = n0; i < bk.lines.size(); i++) bk.lines[i].kind = kind;
+    }
     p = pe + 1;
   }
   pictures(c.end);
@@ -493,9 +500,10 @@ inline int layLine(const Line &L, int x0, int y, std::vector<Piece> &out) {   //
     const char *q = p; while (q < L.e && *q != ' ' && !isToggle(*q)) q++;
     width += runWidth(p, q, bk.size, st); p = q;
   }
-  int indent = L.first ? indentPx() : 0, slack = bk.textW - indent - width - gaps * spaceW;
-  bool just = !L.last && gaps > 0 && slack > 0 && slack <= bk.textW / 3;   // a very loose line reads better ragged
-  int extra = just ? slack / gaps : 0, rem = just ? slack % gaps : 0, x = x0 + indent;
+  int inset = L.kind == 1 || L.kind == 2 ? indentPx() : 0, tw = bk.textW - (L.kind == 1 ? 2 : 1) * inset;
+  int indent = L.kind ? inset : L.first ? indentPx() : 0, slack = tw + (L.kind ? inset : 0) - indent - width - gaps * spaceW;
+  bool just = L.kind != 3 && !L.last && gaps > 0 && slack > 0 && slack <= bk.textW / 3;   // a very loose line reads better ragged
+  int extra = just ? slack / gaps : 0, rem = just ? slack % gaps : 0, x = x0 + indent + (L.kind == 3 && slack > 0 ? slack / 2 : 0);
   out.clear(); st = L.style;
   for (const char *p = L.s; p < L.e;) {
     if (*p == ' ') { x += spaceW + extra + (rem > 0 ? 1 : 0); rem--; p++; continue; }
@@ -525,6 +533,7 @@ inline void rangeBlock(Canvas &cv, const std::vector<Piece> &ps, const Range &r,
 }
 inline void drawLine(Canvas &cv, const Line &L, int x0, int y, const Range &sel) {
   static std::vector<Piece> ps; int by = layLine(L, x0, y, ps);
+  if (L.kind == 1) cv.fillRect(x0 + 4, y, 3, bk.lineH, BLACK);   // a quote: a bar down its side
   for (auto &h : shown) rangeBlock(cv, ps, h, y, LIGHT);   // highlights: light grey under black words
   if (!sel.empty()) rangeBlock(cv, ps, sel, y, BLACK);     // the selection: ink, the words in paper
   for (auto &pc : ps) {
