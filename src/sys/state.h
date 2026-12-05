@@ -8,6 +8,7 @@
 
 struct Settings {
   bool h24 = true, dark = false, autoRotate = true, touchWake = false, buzzer = true;
+  int sound = 2;            // how loud, while buzzer is on: 1 low, 2 medium, 3 high
   int rot = 0;              // quarter turns clockwise; followed by the IMU while autoRotate
   int sleepMin = 5;         // minutes idle before deep sleep
   int fullEvery = 10;       // partial refreshes between full ones
@@ -32,7 +33,7 @@ struct Weather {
 #define PERCH_VERSION "0.9.0"   // what a board reports as its firmware
 struct Playing { bool valid = false, playing = false; std::string title, artist, device; int posSec = 0, durSec = 0, volume = 0; bool linked = true; };   // linked: the board has a Spotify sign-in
 struct Status {
-  int hour = 0, min = 0, wday = 0, day = 1, month = 1;   // wday 0 = Sunday, month 1..12
+  int hour = 0, min = 0, wday = 0, day = 1, month = 1, year = 2026;   // wday 0 = Sunday, month 1..12
   bool wifi = false; char ssid[33] = "";
   int batPct = 0; bool external = false, charging = false;   // on USB power; the charger is filling the cell
   int batMv = 0, trendMv = 0, bootPct = 0, upMin = 0;   // cell voltage, change over the last 5 minutes, level at boot, minutes since boot

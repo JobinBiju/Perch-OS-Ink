@@ -64,7 +64,8 @@ struct Storage {
   virtual ~Storage() {}
 };
 
-struct Buzzer { virtual void tone(int hz, int ms) = 0; virtual ~Buzzer() {} };
+// tone: a note added to those waiting to be played, without waiting for it (hz 0: a rest). volume: 1 quiet .. 3 loud, for the notes after it.
+struct Buzzer { virtual void tone(int hz, int ms) = 0; virtual void volume(int) {} virtual ~Buzzer() {} };
 struct Env { virtual bool read(float &celsius, float &humidity) = 0; virtual ~Env() {} };   // optional
 struct Light { virtual void set(uint8_t level) = 0; virtual ~Light() {} };                  // optional frontlight
 

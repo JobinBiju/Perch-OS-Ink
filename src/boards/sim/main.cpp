@@ -56,6 +56,11 @@
 #include "../../apps/photos.h"
 #include "../../apps/manga.h"
 #include "../../apps/articles.h"
+#include "../../apps/games.h"
+#include "../../apps/games_word.h"
+#include "../../apps/games_mines.h"
+#include "../../apps/games_sudoku.h"
+#include "../../apps/games_solitaire.h"
 #include "../../apps/splash.h"
 #include "../../sys/reqauth.h"
 #include "../../sys/manga.h"
@@ -294,7 +299,7 @@ static uint32_t seed = 0x5EED1234;   // fixed, so pairing codes repeat from run 
 uint32_t hal::entropy() { seed = seed * 1664525u + 1013904223u; return seed ^ (seed >> 15); }
 
 static void fakeState() {
-  st.hour = 10; st.min = 24; st.wday = 2; st.day = 17; st.month = 11;
+  st.hour = 10; st.min = 24; st.wday = 2; st.day = 17; st.month = 11; st.year = 2026;
   st.wifi = true; strcpy(st.ssid, "Home"); st.batPct = 86; st.external = false;
   st.batMv = 4020; st.trendMv = -3; st.bootPct = 88; st.upMin = 41; strcpy(st.ip, "192.168.0.88"); st.rssi = -48;
   flash.used = 16 * 1024; flash.total = 24ull << 20; card.used = 544 * 1024; card.total = 14800ull << 20;
@@ -361,6 +366,11 @@ static void run(const char *c, const char *prev) {
     if (l) { l->build(); for (auto &it : l->items) shown += (shown.empty() ? "" : "|") + (it.book < 0 ? "[" + it.folder + "]" : book::lib[it.book].title); }
     printf("lib=%s\nfolders=%s\nshown=%s\n", o.c_str(), f.c_str(), shown.c_str()); return;
   }
+  if (is("game")) {   // the game on top, as it describes itself
+    for (auto &g : games::list()) if (ui::top() == g.screen && g.dump) { printf("%s\n", g.dump().c_str()); return; }
+    printf("game=none\n"); return;
+  }
+  if (is("heard")) { printf("heard=%s\n", sound::heard.c_str()); sound::heard.clear(); return; }   // the sounds asked for since the last time
   if (is("articles")) {   // every source and its posts: "title[*]|post:here|gate|-[:kept][:new|:percent] ..."; * marks a favourite
     if (!articles::loaded) articles::load();
     for (auto &so : articles::all) {
@@ -412,6 +422,10 @@ static void run(const char *c, const char *prev) {
   else if (is("open") && !strcmp(v, "photos")) ui::push(&gallery::grid);
   else if (is("open") && !strcmp(v, "manga")) ui::push(&mangaui::libraryScreen);
   else if (is("open") && !strcmp(v, "articles")) ui::push(&articlesui::sourcesScreen);
+  else if (is("open") && !strcmp(v, "games")) ui::push(&games::menuScreen);
+  else if (is("open") && [&] { for (auto &g : games::list()) if (!strcmp(v, g.id)) { ui::push(g.screen); return true; } return false; }()) {}
+  else if (is("seed")) games::fixedSeed = strtoul(v, nullptr, 10);   // the games' "random" deals, the same every run
+  else if (is("sounds")) { cfg.buzzer = atoi(v) > 0; if (atoi(v) > 0) cfg.sound = atoi(v); }   // 0 off, 1 to 3 how loud
   else if (is("open") && !strcmp(v, "connect")) ui::push(&info::connectScreen);
   else if (is("mangacheck")) {}
   else if (is("articlescheck") || is("articlesrecheck")) {}
@@ -464,7 +478,7 @@ int main(int argc, char **argv) {
   if (keep) { store::begin(flash.dir); store::loadSettings(); pairing::load(); cloud::load(); book::loadLast(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
   radiosChanged = [] { st.wifi = cfg.wifiOn; if (st.wifi) strcpy(st.ssid, "Home"); };
-  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; home::target[5] = &mangaui::libraryScreen; home::target[6] = &articlesui::sourcesScreen; photos::decode = simJpeg; manga::inflate = simInflate;
+  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; home::target[5] = &mangaui::libraryScreen; home::target[6] = &articlesui::sourcesScreen; home::target[7] = &games::menuScreen; photos::decode = simJpeg; manga::inflate = simInflate;
   spotify::command = [](int c) {
     if (c == spotify::TOGGLE) now.playing = !now.playing; else if (c == spotify::VOL_UP) now.volume = now.volume > 90 ? 100 : now.volume + 10; else if (c == spotify::VOL_DOWN) now.volume = now.volume < 10 ? 0 : now.volume - 10;
     else now.posSec = 0;

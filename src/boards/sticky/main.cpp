@@ -27,6 +27,11 @@
 #include "../../apps/photos.h"
 #include "../../apps/manga.h"
 #include "../../apps/articles.h"
+#include "../../apps/games.h"
+#include "../../apps/games_word.h"
+#include "../../apps/games_mines.h"
+#include "../../apps/games_sudoku.h"
+#include "../../apps/games_solitaire.h"
 #include "../../apps/splash.h"
 #include "jpeg.h"
 #include <miniz.h>   // the inflater in the chip's ROM
@@ -298,7 +303,25 @@ struct StickyMotion : hal::Motion {
   }
   void armWake(bool) override {}
 };
-struct StickyBuzzer : hal::Buzzer { void tone(int hz, int ms) override { ::tone(BUZZER, hz, ms); } };
+// The buzzer is a bare piezo on a PWM pin: its pitch is the PWM's frequency, and its loudness follows how wide the
+// pulse is, from a sliver (quiet) to half the period (as loud as it gets). Notes wait in a queue and a small task
+// plays them one after another, so a pattern keeps its timing while the screen is being drawn.
+struct StickyBuzzer : hal::Buzzer {
+  struct Note { uint16_t hz, ms, duty; };
+  QueueHandle_t q = nullptr; uint16_t duty = 96;
+  static void task(void *self) {
+    StickyBuzzer *b = (StickyBuzzer *)self; Note n; bool attached = false;
+    for (;;) {
+      if (xQueueReceive(b->q, &n, attached ? pdMS_TO_TICKS(200) : portMAX_DELAY) != pdTRUE) { ledcDetach(BUZZER); pinMode(BUZZER, OUTPUT); digitalWrite(BUZZER, LOW); attached = false; continue; }   // quiet for a while: the pin is let go
+      if (!attached) { ledcAttach(BUZZER, 2000, 10); attached = true; }
+      if (n.hz) { ledcWriteTone(BUZZER, n.hz); ledcWrite(BUZZER, n.duty); } else ledcWrite(BUZZER, 0);
+      vTaskDelay(pdMS_TO_TICKS(n.ms)); ledcWrite(BUZZER, 0);
+    }
+  }
+  void begin() { q = xQueueCreate(16, sizeof(Note)); xTaskCreatePinnedToCore(task, "buzzer", 3072, this, 3, nullptr, 0); }
+  void volume(int level) override { duty = level <= 1 ? 12 : level == 2 ? 96 : 512; }   // of 1024: a sliver, a tenth, a half
+  void tone(int hz, int ms) override { if (!q) return; Note n = {(uint16_t)hz, (uint16_t)ms, duty}; xQueueSend(q, &n, 0); }
+};
 struct StickyFlash : hal::Storage {
   bool up = false;
   bool mount() override { if (!up) up = LittleFS.begin(true, "/flash", 10, "spiffs"); return up; }   // formats itself the first time
@@ -402,7 +425,7 @@ static void readStatus() {
   uint32_t e = 0;
   if (rtc.now(e)) {
     time_t t = e + atoi(store::get("tz", "330").c_str()) * 60; struct tm g; gmtime_r(&t, &g);
-    st.hour = g.tm_hour; st.min = g.tm_min; st.wday = g.tm_wday; st.day = g.tm_mday; st.month = g.tm_mon + 1;
+    st.hour = g.tm_hour; st.min = g.tm_min; st.wday = g.tm_wday; st.day = g.tm_mday; st.month = g.tm_mon + 1; st.year = g.tm_year + 1900;
   }
   st.batPct = power.percent(); st.batMv = power.millivolts(); st.external = power.external(); st.charging = power.charging(); st.upMin = millis() / 60000;
   float c, h; if (env.read(c, h)) { st.envValid = true; st.inTemp = c; st.inHum = h; panel.roomTemp = c < 0 ? 0 : c > 60 ? 60 : (int)(c + 0.5f); }
@@ -586,7 +609,7 @@ void setup() {
   SPI.begin(EPD_SCK, EPD_MISO, EPD_MOSI, -1);
   Wire1.begin(I2C_SDA, I2C_SCL, 100000);
   keys.begin(); if (!panel.begin()) Serial.println("panel: no memory");
-  touchLock = xSemaphoreCreateMutex(); touchOn = true; xTaskCreatePinnedToCore(touchTask, "touch", 4096, nullptr, 2, nullptr, 0);
+  buzzer.begin(); touchLock = xSemaphoreCreateMutex(); touchOn = true; xTaskCreatePinnedToCore(touchTask, "touch", 4096, nullptr, 2, nullptr, 0);
   uint32_t t0 = millis(); bool fs = flashVol.mount(); Serial.printf("flash: %s in %lu ms, %u KB free\n", fs ? "mounted" : "FAILED", (unsigned long)(millis() - t0), fs ? (unsigned)((LittleFS.totalBytes() - LittleFS.usedBytes()) >> 10) : 0);
   if (cardVol.mount()) sticky.card = &cardVol;   // a second library, and where new books go
   if (fs) { firstBooks(); store::begin("/flash"); store::loadSettings(); pairing::load(); cloud::load(); book::loadLast(); }
@@ -599,7 +622,7 @@ void setup() {
   cv.setRotation(cfg.rot); readStatus(); st.bootPct = st.batPct; lastMin = st.min;
 
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
-  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; home::target[5] = &mangaui::libraryScreen; home::target[6] = &articlesui::sourcesScreen; photos::decode = jpeg::decode; manga::inflate = romInflate; net::receiving = [] { return ui::top() == &gallery::grid || ui::top() == &gallery::viewer || ui::top() == &info::portalScreen; };
+  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; home::target[5] = &mangaui::libraryScreen; home::target[6] = &articlesui::sourcesScreen; home::target[7] = &games::menuScreen; photos::decode = jpeg::decode; manga::inflate = romInflate; net::receiving = [] { return ui::top() == &gallery::grid || ui::top() == &gallery::viewer || ui::top() == &info::portalScreen; };
   home::openLastBook = [] { if (last.kind == 1) mangaui::openLast(); else reader::openLast(); }; book::shelfSetup();
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen; settings::sub[settings::R_MANGA] = &mangaui::settingsScreen;

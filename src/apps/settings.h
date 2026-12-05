@@ -3,6 +3,7 @@
 // a board lacks (a frontlight) are left out.
 #include "../ui/ui.h"
 #include "../sys/store.h"
+#include "../sys/sound.h"
 
 namespace settings {
 using namespace ui;
@@ -30,7 +31,7 @@ struct Settings : Paged {
       case R_SLEEP: snprintf(b, sizeof b, "%d min", cfg.sleepMin); rowValue(y, IC_TIMER, "Sleep after", b, last); break;
       case R_UNITS: rowValue(y, IC_THERMOMETER, "Temperature", cfg.fahrenheit ? "°F" : "°C", last); break;
       case R_FULL: snprintf(b, sizeof b, "Every %d pages", cfg.fullEvery); rowValue(y, IC_SPARKLES, "Full refresh", b, last); break;
-      case R_SOUNDS: rowSwitch(y, IC_VOLUME_2, "Sounds", cfg.buzzer, last); break;
+      case R_SOUNDS: { static const char *const L[] = {"Off", "Low", "Medium", "High"}; rowValue(y, IC_VOLUME_2, "Sounds", L[sound::level()], last); break; }
       case R_TILT: rowSwitch(y, IC_SMARTPHONE, "Tilt to turn pages", cfg.tiltTurn, last); break;
       case R_BRIGHT: snprintf(b, sizeof b, "%d%%", cfg.bright * 100 / 255); rowValue(y, IC_SUN, "Brightness", b, last); break;
       case R_BATTERY: snprintf(b, sizeof b, "%d%%", st.batPct); rowValue(y, batteryIcon(), "Battery", b, last); break;
@@ -59,7 +60,7 @@ struct Settings : Paged {
       case R_SLEEP: cfg.sleepMin = cycle(cfg.sleepMin, SLEEP, 5); break;
       case R_UNITS: cfg.fahrenheit = !cfg.fahrenheit; break;
       case R_FULL: cfg.fullEvery = cycle(cfg.fullEvery, FULL, 3); break;
-      case R_SOUNDS: cfg.buzzer = !cfg.buzzer; break;
+      case R_SOUNDS: { int l = (sound::level() + 1) % 4; cfg.buzzer = l > 0; if (l) cfg.sound = l; sound::play(sound::GOOD); break; }   // Off, Low, Medium, High; each is heard as it is chosen
       case R_TILT: cfg.tiltTurn = !cfg.tiltTurn; break;
       default: if (sub[id]) push(sub[id]); return;
     }
