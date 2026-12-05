@@ -48,7 +48,7 @@ struct Chapter {
   std::string id, num, title; uint32_t t = 0; int pages = 0; uint8_t flags = 0;
   int got = 0, ready = 0;   // pages downloaded (or already prepared), pages prepared; counted from the card
 };
-struct Series { std::string id, title; uint32_t since = 0, checked = 0; std::vector<Chapter> chapters; bool hasCover = false, coverWaiting = false; };   // chapters newest first; coverWaiting: downloaded, not prepared
+struct Series { std::string id, title; uint32_t since = 0, checked = 0, cv = 0; std::vector<Chapter> chapters; bool hasCover = false, coverWaiting = false; };   // chapters newest first; coverWaiting: downloaded, not prepared
 std::vector<Series> all;
 bool want = false, changed = false, loaded = false, fresh = false;   // changed: the screens should look again; fresh: chapter lists are wanted now
 uint32_t lastList = 0; bool listed = false; std::string err;   // listed: the list of series was read, at lastList
@@ -108,7 +108,7 @@ inline void count(const Series &s, Chapter &c) {   // what of the chapter is on 
 inline void save(const Series &s) {
   mkdir(root().c_str(), 0755); mkdir(seriesDir(s).c_str(), 0755);
   std::string p = seriesDir(s) + "/series", tmp = p + ".tmp"; FILE *f = fopen(tmp.c_str(), "w"); if (!f) return;
-  fprintf(f, "title %s\nsince %lu\nchecked %lu\n", s.title.c_str(), (unsigned long)s.since, (unsigned long)s.checked);
+  fprintf(f, "title %s\nsince %lu\nchecked %lu\ncover %lu\n", s.title.c_str(), (unsigned long)s.since, (unsigned long)s.checked, (unsigned long)s.cv);
   for (auto &c : s.chapters) fprintf(f, "ch %s %lu %d %d %s %s\n", c.id.c_str(), (unsigned long)c.t, c.pages, c.flags, c.num.empty() ? "-" : c.num.c_str(), c.title.c_str());
   bool ok = !fclose(f); if (ok) { remove(p.c_str()); rename(tmp.c_str(), p.c_str()); } else remove(tmp.c_str());
 }
@@ -120,6 +120,7 @@ inline bool readSeries(const std::string &id, Series &s) {
     if (!strncmp(line, "title ", 6)) s.title = line + 6;
     else if (sscanf(line, "since %lu", &a) == 1) s.since = a;
     else if (sscanf(line, "checked %lu", &a) == 1) s.checked = a;
+    else if (sscanf(line, "cover %lu", &a) == 1) s.cv = a;
     else if (!strncmp(line, "ch ", 3)) {
       Chapter c; char cid[48], num[16]; int pages = 0, flags = 0, used = 0;
       if (sscanf(line + 3, "%47s %lu %d %d %15s %n", cid, &a, &pages, &flags, num, &used) < 5) continue;
@@ -170,6 +171,11 @@ inline void applyList(const std::string &out) {
     if (!s) { Series n; n.id = id; n.since = t ? t : now; all.push_back(n); s = &all.back(); changed = true; }
     std::string title = clean(cloud::str(it, "title"), 120); if (title.empty()) title = "Untitled";
     if (s->title != title) { s->title = title; changed = true; }
+    uint32_t cv = 0; cloud::unum(it, "cv", cv);   // when an imported series' cover was last set: a new time, a new cover
+    if (s->cv != cv) {
+      remove((seriesDir(*s) + "/cover.pl").c_str()); remove((seriesDir(*s) + "/cover.pg").c_str());
+      s->cv = cv; s->hasCover = s->coverWaiting = false; fails.erase(id); changed = true;
+    }
     save(*s);
   }
   for (size_t i = 0; i < all.size();) {   // unfollowed: gone from the card with everything in it

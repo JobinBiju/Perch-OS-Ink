@@ -21,6 +21,14 @@ D="$T/card/manga/$A/$C3"
 head -c 2 "$D/01.pp" | grep -q MP || { echo "manga test: a prepared page starts MP"; exit 1; }
 W=$(od -An -tu1 -j2 -N4 "$D/01.pp" | awk 'NF{print $1+$2*256 "x" $3+$4*256}'); is "$W" "480x681" "an upright page fills the width"
 W=$(od -An -tu1 -j2 -N4 "$D/01.pl" | awk 'NF{print $1+$2*256 "x" $3+$4*256}'); is "$W" "800x1136" "sideways, the page fills the width"
+# a cover is fetched again only when the service says it was set anew (cv), not on every check
+CV="$T/card/manga/$A/cover.pl"; K0=$(cksum < "$CV"); cp sim-data/manga/page.pg "$T/cloud/manga/cover.pg"
+$M mangacheck >/dev/null; is "$(cksum < "$CV")" "$K0" "a cover on the card is kept while cv is unchanged"
+printf '{"items":[{"id":"%s","title":"Sample Series","t":1795300000,"cv":1795310000}]}' $A > "$T/cloud/manga/index.json"
+$M mangacheck >/dev/null; K1=$(cksum < "$CV"); [ -s "$CV" ] && [ "$K1" != "$K0" ] || { echo "manga test: a new cv brings the new cover"; exit 1; }
+cp sim-data/manga/cover.pg "$T/cloud/manga/cover.pg"
+$M mangacheck >/dev/null; is "$(cksum < "$CV")" "$K1" "the same cv again leaves the cover alone"
+grep -q '^cover 1795310000$' "$T/card/manga/$A/series" || { echo "manga test: cv is kept in the series file"; exit 1; }
 # a chapter that comes out after the follow is fetched by itself; an older one waits to be asked for
 printf '{"items":[%s,%s,%s,%s]}' "$(ch $C4 4 1 1795395000)" "$(ch $C3 3 3 1795390000)" "$(ch $C2 2 2 1795200000)" "$(ch $C1 1 2 1795100000)" > "$T/cloud/manga/$A.json"
 sed -i.x 's/^checked .*/checked 2/' "$T/card/manga/$A/series"
