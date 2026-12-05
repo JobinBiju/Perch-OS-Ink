@@ -495,6 +495,7 @@ static void command() {
     else if (w == "define") { std::string word = arg(i), raw, head; files(); uint32_t t0 = millis(); bool ok = dict::find(word, raw, head); Serial.printf("define: %s -> %s, %u bytes in %lu ms\n", word.c_str(), ok ? head.c_str() : "not found", (unsigned)raw.size(), (unsigned long)(millis() - t0)); }
     else if (w == "sleep") goToSleep();
     else if (w == "city") { cities.query = arg(i); cities.found.clear(); cities.state = 1; }   // a city search, as Settings > Location makes it; the answer is logged
+    else if (w == "tls") { std::string host = arg(i), out; int code = net::get("https://" + host + "/", out); Serial.printf("tls: %s -> %d (%s)\n", host.c_str(), code, code > 0 ? "answered: its certificate was accepted" : "refused or unreachable"); }   // tls <host>: does a request to it get through the certificate check
     else if (w == "bat") {   // the gauge counts current and capacity in tenths (the board's sense resistor is 100 milliohms, and the 750 mAh cell is entered as 7500)
       auto tenth = [](int v) { return (v + (v < 0 ? -5 : 5)) / 10; }; int left = gauge(0x16);   // minutes to empty; 65535 (read as -1) when not discharging
       Serial.printf("bat: gauge %d %%, %d mV, %d mA (average %d), %d of %d mAh, ", gauge(0x2C), gauge(0x08), tenth(gauge(0x0C)), tenth(gauge(0x14)), tenth(gauge(0x10)), tenth(gauge(0x12)));
