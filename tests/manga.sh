@@ -17,7 +17,7 @@ printf '{"items":[%s,%s,%s]}' "$(ch $C3 3 3 1795390000)" "$(ch $C2 2 2 179520000
 is "$($M mangacheck manga)" "series=Sample Series|cover 3:1:3/3/3:0 2:0:0/0/2:0 1:0:0/0/2:0" "a new series brings its newest chapter"
 D="$T/card/manga/$A/$C3"
 [ -s "$D/01.pp" ] && [ -s "$D/03.pl" ] && [ ! -e "$D/01.pg" ] || { echo "manga test: a page is prepared upright and sideways, and the download goes"; exit 1; }
-[ -s "$T/card/manga/$A/cover.pl" ] && [ ! -e "$T/card/manga/$A/cover.pg" ] || { echo "manga test: the cover is prepared"; exit 1; }
+[ -s "$T/card/manga/$A/cover.pl" ] && [ -s "$T/card/manga/$A/cover.pv" ] && [ ! -e "$T/card/manga/$A/cover.pg" ] || { echo "manga test: the cover is prepared, for the shelf and for the sleep screen"; exit 1; }
 head -c 2 "$D/01.pp" | grep -q MP || { echo "manga test: a prepared page starts MP"; exit 1; }
 W=$(od -An -tu1 -j2 -N4 "$D/01.pp" | awk 'NF{print $1+$2*256 "x" $3+$4*256}'); is "$W" "480x681" "an upright page fills the width"
 W=$(od -An -tu1 -j2 -N4 "$D/01.pl" | awk 'NF{print $1+$2*256 "x" $3+$4*256}'); is "$W" "800x1136" "sideways, the page fills the width"
@@ -29,6 +29,8 @@ $M mangacheck >/dev/null; K1=$(cksum < "$CV"); [ -s "$CV" ] && [ "$K1" != "$K0" 
 cp sim-data/manga/cover.pg "$T/cloud/manga/cover.pg"
 $M mangacheck >/dev/null; is "$(cksum < "$CV")" "$K1" "the same cv again leaves the cover alone"
 grep -q '^cover 1795310000$' "$T/card/manga/$A/series" || { echo "manga test: cv is kept in the series file"; exit 1; }
+rm "$T/card/manga/$A/cover.pv"; $M mangacheck >/dev/null   # a card from before the sleep screen's cover
+[ -s "$T/card/manga/$A/cover.pv" ] || { echo "manga test: a card without the screen-sized cover fetches it once"; exit 1; }
 # a chapter that comes out after the follow is fetched by itself; an older one waits to be asked for
 printf '{"items":[%s,%s,%s,%s]}' "$(ch $C4 4 1 1795395000)" "$(ch $C3 3 3 1795390000)" "$(ch $C2 2 2 1795200000)" "$(ch $C1 1 2 1795100000)" > "$T/cloud/manga/$A.json"
 sed -i.x 's/^checked .*/checked 2/' "$T/card/manga/$A/series"

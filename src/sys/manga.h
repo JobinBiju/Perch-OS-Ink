@@ -48,7 +48,7 @@ struct Chapter {
   std::string id, num, title; uint32_t t = 0; int pages = 0; uint8_t flags = 0;
   int got = 0, ready = 0;   // pages downloaded (or already prepared), pages prepared; counted from the card
 };
-struct Series { std::string id, title; uint32_t since = 0, checked = 0, cv = 0; std::vector<Chapter> chapters; bool hasCover = false, coverWaiting = false; };   // chapters newest first; coverWaiting: downloaded, not prepared
+struct Series { std::string id, title; uint32_t since = 0, checked = 0, cv = 0; std::vector<Chapter> chapters; bool hasCover = false, hasBig = false, coverWaiting = false; };   // chapters newest first; hasBig: the screen-sized cover too; coverWaiting: downloaded, not prepared
 std::vector<Series> all;
 bool want = false, changed = false, loaded = false, fresh = false;   // changed: the screens should look again; fresh: chapter lists are wanted now
 uint32_t lastList = 0; bool listed = false; std::string err;   // listed: the list of series was read, at lastList
@@ -130,7 +130,7 @@ inline bool readSeries(const std::string &id, Series &s) {
   }
   fclose(f);
   for (auto &c : s.chapters) count(s, c);
-  s.hasCover = sizeOf(seriesDir(s) + "/cover.pl") > 0; s.coverWaiting = !s.hasCover && sizeOf(seriesDir(s) + "/cover.pg") > 0;
+  s.hasCover = sizeOf(seriesDir(s) + "/cover.pl") > 0; s.hasBig = sizeOf(seriesDir(s) + "/cover.pv") > 0; s.coverWaiting = !s.hasCover && sizeOf(seriesDir(s) + "/cover.pg") > 0;
   return true;
 }
 // every series on the card, by title
@@ -173,8 +173,8 @@ inline void applyList(const std::string &out) {
     if (s->title != title) { s->title = title; changed = true; }
     uint32_t cv = 0; cloud::unum(it, "cv", cv);   // when an imported series' cover was last set: a new time, a new cover
     if (s->cv != cv) {
-      remove((seriesDir(*s) + "/cover.pl").c_str()); remove((seriesDir(*s) + "/cover.pg").c_str());
-      s->cv = cv; s->hasCover = s->coverWaiting = false; fails.erase(id); changed = true;
+      for (const char *f : {"/cover.pl", "/cover.pv", "/cover.pg"}) remove((seriesDir(*s) + f).c_str());
+      s->cv = cv; s->hasCover = s->hasBig = s->coverWaiting = false; fails.erase(id); changed = true;
     }
     save(*s);
   }
@@ -311,7 +311,7 @@ inline bool pass() {
   }
   fresh = false;
   if (!shelf::fetch) return false;
-  for (auto &s : all) if (!s.hasCover && !s.coverWaiting && !fails.count(s.id)) {
+  for (auto &s : all) if ((!s.hasCover || !s.hasBig) && !s.coverWaiting && !fails.count(s.id)) {   // a card from before the screen-sized cover fetches it once
     std::string dst = seriesDir(s) + "/cover.pg", part = dst + ".part"; mkdir(seriesDir(s).c_str(), 0755);
     int code = shelf::fetch(cloud::url + "/v1/manga/cover/" + s.id + (inflate ? "?bits=4&z=1" : "?bits=4"), cloud::key, part); card();
     if (code == 200 && isPicture(part) && !rename(part.c_str(), dst.c_str())) { s.coverWaiting = true; return true; }
@@ -373,13 +373,20 @@ inline bool preparePage(const Series &s, Chapter &c, int i) {
 // how many screens a page takes sideways, and where the n-th starts: evenly spread so neighbours overlap a little
 inline int stops(int tall) { return tall <= LH ? 1 : (tall - LH + (LH - OVERLAP) - 1) / (LH - OVERLAP) + 1; }
 inline int stopAt(int tall, int k) { int n = stops(tall); return n < 2 ? 0 : (int)((long long)(tall - LH) * k / (n - 1)); }
+// the picture shrunk by a whole factor k, each pixel the mean of a k x k block
+inline void shrink(const std::vector<uint8_t> &lum, int w, int h, int k, std::vector<uint8_t> &out, int &dw, int &dh) {
+  dw = w / k; dh = h / k; out.resize((size_t)dw * dh);
+  for (int y = 0; y < dh; y++) for (int x = 0; x < dw; x++) { int sum = 0; for (int q = 0; q < k; q++) for (int u = 0; u < k; u++) sum += lum[(size_t)(y * k + q) * w + x * k + u]; out[(size_t)y * dw + x] = sum / (k * k); }
+}
+// cover.pl, about 300 px, for the shelf's cards; cover.pv, as large as covers the whole glass, for the sleep screen
 inline bool prepareCover(Series &s) {
-  std::string src = seriesDir(s) + "/cover.pg"; std::vector<uint8_t> lum, small; int w = 0, h = 0;
-  if (loadPicture(src, lum, w, h, 300)) {
-    int k = std::max(1, std::max(w, h) / 300), dw = w / k, dh = h / k; small.resize((size_t)dw * dh);
-    for (int y = 0; y < dh; y++) for (int x = 0; x < dw; x++) { int sum = 0; for (int q = 0; q < k; q++) for (int u = 0; u < k; u++) sum += lum[(size_t)(y * k + q) * w + x * k + u]; small[(size_t)y * dw + x] = sum / (k * k); }
-    s.hasCover = photos::save(seriesDir(s) + "/cover.pl", small, dw, dh);
+  std::string src = seriesDir(s) + "/cover.pg"; std::vector<uint8_t> lum, out; int w = 0, h = 0, dw = 0, dh = 0;
+  if (loadPicture(src, lum, w, h, 800)) {
+    shrink(lum, w, h, std::max(1, std::max(w, h) / 300), out, dw, dh); s.hasCover = photos::save(seriesDir(s) + "/cover.pl", out, dw, dh);
+    int k = std::max({1, std::min(w, h) / PH, (w + 2047) / 2048, (h + 2047) / 2048});
+    shrink(lum, w, h, k, out, dw, dh); s.hasBig = photos::save(seriesDir(s) + "/cover.pv", out, dw, dh);
   }
+  if (!s.hasCover || !s.hasBig) fails[s.id] = 1;   // not fetched again this time awake
   remove(src.c_str()); s.coverWaiting = false; return true;
 }
 inline bool busy() {   // pages downloaded and not prepared yet
