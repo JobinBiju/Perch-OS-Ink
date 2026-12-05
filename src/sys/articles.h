@@ -182,7 +182,8 @@ inline void applyPosts(Source &s, const std::string &out) {
     if ((o.flags & KEEP) && o.here) in.push_back(o); else if (o.here) { remove(textPath(s, o).c_str()); remove(picsPath(s, o).c_str()); remove(facePath(s, o).c_str()); }
   }
   s.posts = in; save(s); changed = true;
-  for (auto &p : s.posts) if ((p.flags & WANT) && !p.here) want = true;
+  for (auto &p : s.posts) if (p.here && !p.gate && !(p.flags & NOFACE) && sizeOf(facePath(s, p)) < 0) p.flags |= WANT;   // a post from before writers had pictures asks for its own, once
+  for (auto &p : s.posts) if (p.flags & WANT) want = true;
 }
 
 inline bool postsDue(const Source &s) {
