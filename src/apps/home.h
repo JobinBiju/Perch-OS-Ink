@@ -84,8 +84,7 @@ struct Home : Paged {
       text(F24S, tx, cy - 14, "Nothing open yet"); text(F22, tx, cy + 16, "Pick a book from Books"); return;
     }
     if (last.kind == 1) {   // a manga chapter: the series' cover, kept beside it on the card
-      std::vector<uint8_t> px; int w = 0, h = 0; size_t sl = last.path.find('/');
-      std::string cov = hal::board().card && sl != std::string::npos ? std::string(hal::board().card->root()) + "/manga/" + last.path.substr(6, sl - 6) + "/cover.pl" : "";
+      std::vector<uint8_t> px; int w = 0, h = 0; std::string cov = lastMangaCover();
       if (!cov.empty() && photos::load(cov, px, w, h) == 1) greyImage({x, cy - ch / 2, cw, ch}, px, w, h, 2, 6, true); else cover({x, cy - ch / 2, cw, ch}, last.title, F20B);
     } else cover({x, cy - ch / 2, cw, ch}, last.title, F20B, last.path);
     std::string lines[2]; int n = wrap(F24S, last.title, tw, 2, lines), y = r.y + (p ? 16 : 8);

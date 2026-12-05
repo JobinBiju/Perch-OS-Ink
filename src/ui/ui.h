@@ -147,6 +147,11 @@ inline bool coverImage(const Rect &r, const std::string &book, int levels = 2, i
   std::vector<uint8_t> src; int sw, sh; if (!coverPixels(book, r.w, r.h, src, sw, sh)) return false;
   greyImage(r, src, sw, sh, levels, rad, edge); return true;
 }
+// a manga chapter being read: its series' cover on the card ("" when it is a book, or there is no card)
+inline std::string lastMangaCover() {
+  size_t sl = last.path.find('/'); if (last.kind != 1 || !hal::board().card || sl == std::string::npos || sl < 6) return "";
+  return std::string(hal::board().card->root()) + "/manga/" + last.path.substr(6, sl - 6) + "/cover.pl";
+}
 // the cover, or a stand-in: the title's initials on light grey
 inline void cover(const Rect &r, const std::string &title, const Font &f, const std::string &book = "") {
   if (!book.empty() && coverImage(r, book)) return;
