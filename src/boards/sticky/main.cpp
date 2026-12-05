@@ -358,9 +358,18 @@ static void firstBooks() {
 struct Sample { bool down; int16_t x, y; uint32_t t; };
 static Sample waiting[48]; static int nWaiting = 0; static Sample finger = {false, 0, 0, 0};
 static SemaphoreHandle_t touchLock; static volatile bool touchOn = false;
+// The buttons are watched from the same task, every 10 ms, and each press and release is kept with its time. The loop
+// can be away for most of a second (a screen being drawn, a page being prepared, a file being read), and a press made
+// and let go within that time was never seen by a loop that only looked at the buttons when it came round.
+struct KeyEdge { uint8_t mask; uint32_t t; };
+static KeyEdge keyWaiting[16]; static int nKeyWaiting = 0; static uint8_t keyNow = 0;
 static void touchTask(void *) {
   if (!touch.begin()) Serial.println("touch: not found");   // its reset takes a fifth of a second: done here, beside the rest of start-up
+  uint8_t keySeen = 0;
   for (;;) {
+    uint8_t k = keys.held();   // a change counts once two looks in a row agree: a contact's bounce is over well within 10 ms
+    if (k == keySeen && k != keyNow) { xSemaphoreTake(touchLock, portMAX_DELAY); keyNow = k; if (nKeyWaiting < 16) keyWaiting[nKeyWaiting++] = {k, millis()}; xSemaphoreGive(touchLock); }
+    keySeen = k;
     if (touchOn) {
       int px, py; bool d = touch.read(px, py);
       xSemaphoreTake(touchLock, portMAX_DELAY);
@@ -598,7 +607,7 @@ void setup() {
   else splash::show();     // switched on or restarted: Perch's mark first
   if (!netStarted) net::setup(&rtc);   // the radio after the first screen: it takes a few tenths of a second to start, and nothing on the screen waits for it
   if (!woke) { delay(900); ui::refresher.forceFull = true; ui::invalidate(); ui::flush(); }   // long enough to be seen, then Home on a clean screen
-  if (woke) { uint32_t t0 = millis(); while (keys.held() && millis() - t0 < 3000) delay(10); Serial.println("woke from sleep"); }   // the press that woke it is not also a command
+  if (woke) { uint32_t t0 = millis(); while (keys.held() && millis() - t0 < 3000) delay(10); delay(30); xSemaphoreTake(touchLock, portMAX_DELAY); nKeyWaiting = 0; xSemaphoreGive(touchLock); Serial.println("woke from sleep"); }   // the press that woke it is not also a command
   Serial.printf("up %lu ms after reset (setup began at %lu, first screen sent at %lu)\n", (unsigned long)millis(), (unsigned long)began, (unsigned long)drawAt);
   lastActive = lastUser = millis(); net::pump = uiStep; net::filesReady = files;
   Serial.println("ready. serial lines: r (turn), f (full refresh), t (touch log), sleep, stay, wifi <name> <password>, sync <address> <key>, sync address <address>, sync off, tz <minutes east>, shelf, manga [check | get <n>]");
@@ -607,13 +616,22 @@ void setup() {
 // Touches, buttons and the redraw they cause. The loop runs it every pass, and the network service runs it while a
 // request is in flight (net::pump), so a page turns during a ten-second request as it does at any other time.
 static void uiStep() {
-  ui::Event e; uint32_t now = millis(); Sample got[48]; int n; Sample cur;
-  xSemaphoreTake(touchLock, portMAX_DELAY); n = nWaiting; memcpy(got, waiting, n * sizeof(Sample)); nWaiting = 0; cur = finger; xSemaphoreGive(touchLock);
-  if (n || cur.down || keys.held() || Serial.available()) { lastUser = lastActive = now; if (slow) { slow = false; setCpuFrequencyMhz(240); } files(); }   // full speed, and the card, as soon as something happens
+  ui::Event e; uint32_t now = millis(); Sample got[48]; int n; Sample cur; KeyEdge edge[16]; int nk; uint8_t k;
+  xSemaphoreTake(touchLock, portMAX_DELAY);
+  n = nWaiting; memcpy(got, waiting, n * sizeof(Sample)); nWaiting = 0; cur = finger;
+  nk = nKeyWaiting; memcpy(edge, keyWaiting, nk * sizeof(KeyEdge)); nKeyWaiting = 0; k = keyNow;
+  xSemaphoreGive(touchLock);
+  if (n || cur.down || nk || k || Serial.available()) { lastUser = lastActive = now; if (slow) { slow = false; setCpuFrequencyMhz(240); } files(); }   // full speed, and the card, as soon as something happens
   for (int i = 0; i < n; i++) if (input.touch(cv, got[i].down, got[i].x, got[i].y, got[i].t, e)) { files(); ui::dispatch(e); ui::flush(); }   // what was touched since the last pass, one event (and its redraw) at a time
   if (input.touch(cv, cur.down, cur.x, cur.y, now, e)) { files(); ui::dispatch(e); }   // and the finger as it is now, for a hold
-  static uint8_t lastKeys = 0; uint8_t k = keys.held(); if (k != lastKeys) { lastKeys = k; Serial.printf("keys: %s%s%s\n", k & hal::ACT_PREV ? "Up " : "", k & hal::ACT_NEXT ? "Down " : "", k & hal::ACT_SELECT ? "OK" : k ? "" : "released"); }
-  if (input.keys(k, now, e)) { files(); ui::dispatch(e); }
+  static uint8_t fed = 0;
+  for (int i = 0; i < nk; i++) {   // each press and release since the last pass, at the time it happened
+    uint8_t m = edge[i].mask; Serial.printf("keys: %s%s%s (%lu ms ago)\n", m & hal::ACT_PREV ? "Up " : "", m & hal::ACT_NEXT ? "Down " : "", m & hal::ACT_SELECT ? "OK" : m ? "" : "released", (unsigned long)(now - edge[i].t));
+    if (!m && fed && input.keys(fed, edge[i].t, e)) { files(); ui::dispatch(e); ui::flush(); }   // held long before it was let go: a long press, though the loop was away for all of it
+    if (input.keys(m, edge[i].t, e)) { files(); ui::dispatch(e); ui::flush(); }
+    fed = m;
+  }
+  if (input.keys(k, now, e)) { files(); ui::dispatch(e); }   // and as they are now, for a long press
   if (ui::invalid) files();   // a screen about to be drawn may read covers or pictures
   ui::flush();
 }
