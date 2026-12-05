@@ -37,7 +37,7 @@ static constexpr int FAILS = 3, MAX_POSTS = 40, MAX_LATEST = 20;
 static const int NEWEST[4] = {3, 5, 10, 0};   // cfg.articlesNewest picks one
 inline int newest() { return NEWEST[cfg.articlesNewest & 3]; }
 static constexpr uint32_t LIST_EVERY_MS = 15 * 60000, POSTS_EVERY_S = 3 * 3600, OPENED_EVERY_S = 10 * 60;
-enum : int { WANT = 1, FAILED = 2, KEEP = 4, NOPICS = 8, GONE = 16 };   // NOPICS: the service has no pack for it, whatever its count said; GONE: removed here by the reader, so it is not fetched again unasked
+enum : int { WANT = 1, FAILED = 2, KEEP = 4, NOPICS = 8, GONE = 16, NOFACE = 32 };   // NOFACE: the service has no picture of its writer;   // NOPICS: the service has no pack for it, whatever its count said; GONE: removed here by the reader, so it is not fetched again unasked
 
 struct Post { std::string id, title, by, sub; uint32_t date = 0; int words = 0, pics = 0, gate = 0, flags = 0; bool here = false; };   // here: its text is on the device
 struct Source { std::string id, kind, title; bool fav = false; uint32_t checked = 0; std::vector<Post> posts; };   // posts newest first
@@ -51,6 +51,7 @@ inline std::string root() { hal::Storage *v = vol(); return v ? std::string(v->r
 inline std::string dirOf(const Source &s) { return root() + "/" + s.id; }
 inline std::string textPath(const Source &s, const Post &p) { return dirOf(s) + "/art-" + p.id + ".txt"; }
 inline std::string picsPath(const Source &s, const Post &p) { return dirOf(s) + "/art-" + p.id + ".img"; }
+inline std::string facePath(const Source &s, const Post &p) { return dirOf(s) + "/art-" + p.id + ".av"; }   // its writer's picture: "PG", 8 bits a pixel, 48 x 48
 inline long sizeOf(const std::string &p) { struct stat st; return stat(p.c_str(), &st) ? -1 : (long)st.st_size; }
 inline bool safeId(const std::string &s) {
   if (s.empty() || s.size() > 40) return false;
@@ -136,7 +137,7 @@ inline void check(bool opened = false) {
   if (!listed || hal::ms() - lastList >= LIST_EVERY_MS) want = true;
 }
 inline void ask(Source &s, Post &p) { if (p.gate) return; p.flags = (p.flags | WANT) & ~(FAILED | GONE); fails.erase(p.id); save(s); want = true; changed = true; }
-inline void removePost(Source &s, Post &p) { remove(textPath(s, p).c_str()); remove(picsPath(s, p).c_str()); p.here = false; p.flags = (p.flags & ~(WANT | FAILED | KEEP | NOPICS)) | GONE; }
+inline void removePost(Source &s, Post &p) { remove(textPath(s, p).c_str()); remove(picsPath(s, p).c_str()); remove(facePath(s, p).c_str()); p.here = false; p.flags = (p.flags & ~(WANT | FAILED | KEEP | NOPICS | NOFACE)) | GONE; }
 inline void keep(Source &s, Post &p, bool on) { if (on) { p.flags |= KEEP; if (!p.here) { ask(s, p); return; } } else p.flags &= ~KEEP; save(s); changed = true; }
 inline void forget(Source &s, Post &p) { removePost(s, p); save(s); changed = true; }   // off the device; it can be fetched again while it is listed
 
@@ -178,7 +179,7 @@ inline void applyPosts(Source &s, const std::string &out) {
   }
   for (auto &o : s.posts) {   // no longer listed: a kept one stays in the list, any other leaves the device
     if (std::any_of(in.begin(), in.end(), [&](const Post &p) { return p.id == o.id; })) continue;
-    if ((o.flags & KEEP) && o.here) in.push_back(o); else if (o.here) { remove(textPath(s, o).c_str()); remove(picsPath(s, o).c_str()); }
+    if ((o.flags & KEEP) && o.here) in.push_back(o); else if (o.here) { remove(textPath(s, o).c_str()); remove(picsPath(s, o).c_str()); remove(facePath(s, o).c_str()); }
   }
   s.posts = in; save(s); changed = true;
   for (auto &p : s.posts) if ((p.flags & WANT) && !p.here) want = true;
@@ -188,10 +189,13 @@ inline bool postsDue(const Source &s) {
   uint32_t now = epoch(); if (!s.checked) return true; if (!now) return false;
   return now - s.checked >= (fresh ? OPENED_EVERY_S : POSTS_EVERY_S);
 }
+inline bool needPics(const Source &s, const Post &p) { return p.pics && !(p.flags & NOPICS) && sizeOf(picsPath(s, p)) < 0; }
+inline bool needFace(const Source &s, const Post &p) { return !(p.flags & NOFACE) && sizeOf(facePath(s, p)) < 0; }
+inline bool isFace(const std::string &p) { FILE *f = fopen(p.c_str(), "rb"); if (!f) return false; uint8_t h[8]; bool ok = fread(h, 1, 8, f) == 8 && h[0] == 'P' && h[1] == 'G' && h[2] == 8 && h[3] == 0; fclose(f); return ok && sizeOf(p) == 8 + (long)(h[4] | h[5] << 8) * (h[6] | h[7] << 8); }
 struct Next { Source *s = nullptr; Post *p = nullptr; };
 inline Next nextPost() {
   Next n;
-  for (auto &s : all) for (auto &p : s.posts) if ((p.flags & WANT) && !(p.flags & FAILED) && !p.gate && (!p.here || (p.pics && !(p.flags & NOPICS) && sizeOf(picsPath(s, p)) < 0))) { if (!n.p || p.date > n.p->date) n = {&s, &p}; }
+  for (auto &s : all) for (auto &p : s.posts) if ((p.flags & WANT) && !(p.flags & FAILED) && !p.gate && (!p.here || needPics(s, p) || needFace(s, p))) { if (!n.p || p.date > n.p->date) n = {&s, &p}; }
   return n;
 }
 // one request; true when there may be more to do
@@ -218,14 +222,19 @@ inline bool pass() {
   std::string base = cloud::url + "/v1/articles/" + n.s->id + "/post/" + n.p->id; mkdir(root().c_str(), 0755); mkdir(dirOf(*n.s).c_str(), 0755);
   if (!n.p->here) {
     std::string dst = textPath(*n.s, *n.p), part = dst + ".part"; int code = shelf::fetch(base + "/text", cloud::key, part); vol();
-    if (code == 200 && isText(part)) { remove(dst.c_str()); if (!rename(part.c_str(), dst.c_str())) { n.p->here = true; if (!n.p->pics) n.p->flags &= ~WANT; save(*n.s); changed = true; return true; } }
+    if (code == 200 && isText(part)) { remove(dst.c_str()); if (!rename(part.c_str(), dst.c_str())) { n.p->here = true; save(*n.s); changed = true; return true; } }
     remove(part.c_str()); err = "post " + std::to_string(code);
     if (++fails[n.p->id] >= FAILS) { n.p->flags |= FAILED; save(*n.s); changed = true; }
     return true;
   }
-  std::string dst = picsPath(*n.s, *n.p), part = dst + ".part"; int code = shelf::fetch(base + "/pics", cloud::key, part); vol();
-  if (code == 200 && isPack(part) && (remove(dst.c_str()), !rename(part.c_str(), dst.c_str()))) n.p->flags &= ~WANT;
-  else { remove(part.c_str()); if (code == 404 || ++fails[n.p->id + "/pics"] >= FAILS) n.p->flags = (n.p->flags | NOPICS) & ~WANT; else err = "pictures " + std::to_string(code); }   // the words are here either way
+  if (needPics(*n.s, *n.p)) {
+    std::string dst = picsPath(*n.s, *n.p), part = dst + ".part"; int code = shelf::fetch(base + "/pics", cloud::key, part); vol();
+    if (!(code == 200 && isPack(part) && (remove(dst.c_str()), !rename(part.c_str(), dst.c_str())))) { remove(part.c_str()); if (code == 404 || ++fails[n.p->id + "/pics"] >= FAILS) n.p->flags |= NOPICS; else err = "pictures " + std::to_string(code); }   // the words are here either way
+  } else if (needFace(*n.s, *n.p)) {   // last and least: the writer's picture, tried once
+    std::string dst = facePath(*n.s, *n.p), part = dst + ".part"; int code = shelf::fetch(base + "/avatar", cloud::key, part); vol();
+    if (!(code == 200 && isFace(part) && (remove(dst.c_str()), !rename(part.c_str(), dst.c_str())))) { remove(part.c_str()); n.p->flags |= NOFACE; }
+  }
+  if (!needPics(*n.s, *n.p) && !needFace(*n.s, *n.p)) n.p->flags &= ~WANT;
   save(*n.s); changed = true; return true;
 }
 inline void service() {

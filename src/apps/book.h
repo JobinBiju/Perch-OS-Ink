@@ -147,6 +147,7 @@ inline std::string locate(const std::string &path) {
 struct Article {
   bool on = false;                               // the open book is one
   std::string pub, author, sub, when;            // the head; when: "DEC 04, 2026 \xC2\xB7 9 MIN"
+  std::string face;                              // a file holding the writer's picture ("PG", 8 bits a pixel), when there is one
   std::string nextPath, nextTitle, nextMeta; int nextPct = -1;   // the next unread post of the publication; no path: there is none
 };
 Article art;

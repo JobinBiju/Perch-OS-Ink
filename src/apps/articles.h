@@ -440,6 +440,7 @@ struct SettingsScreen : Screen {
 inline void fillArticle(const std::string &path, book::Article &a) {
   articles::Source *s; articles::Post *p; if (!articles::byPath(path, s, p)) return;
   if (!s->title.empty()) a.pub = s->title; if (!p->by.empty()) a.author = p->by;
+  if (articles::sizeOf(articles::facePath(*s, *p)) > 8) a.face = articles::facePath(*s, *p);
   a.sub = p->sub; a.when = whenOf(*p);
   if (articles::Post *n = articles::nextUnread(*s, *p)) { a.nextPath = articles::textPath(*s, *n); a.nextTitle = n->title; a.nextMeta = metaOf(*n); a.nextPct = articles::readPct(*s, *n); }
 }

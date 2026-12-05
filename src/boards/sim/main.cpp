@@ -220,7 +220,7 @@ static int simFetch(const std::string &url, const std::string &, const std::stri
   size_t mp = url.find("/v1/manga/page/"), mc = url.find("/v1/manga/cover/"), ar = url.find("/v1/articles/");
   if (ar != std::string::npos) {   // a post: <dir>/articles/<source>/<post>.txt and .img
     std::string rest = url.substr(ar + 13); size_t a = rest.find("/post/"), b = rest.find_last_of('/');
-    if (a != std::string::npos && b > a + 6) from = cloudDir + "/articles/" + rest.substr(0, a) + "/" + rest.substr(a + 6, b - a - 6) + (rest.substr(b) == "/pics" ? ".img" : ".txt");
+    if (a != std::string::npos && b > a + 6) from = cloudDir + "/articles/" + rest.substr(0, a) + "/" + rest.substr(a + 6, b - a - 6) + (rest.substr(b) == "/pics" ? ".img" : rest.substr(b) == "/avatar" ? ".av" : ".txt");
     if (FILE *log = fopen((cloudDir + "/articles/fetched.log").c_str(), "a")) { fprintf(log, "%s\n", url.substr(ar).c_str()); fclose(log); }
   }
   if (mp != std::string::npos) {   // <dir>/manga/<chapter>/<page>.pg when the test made one, else <dir>/manga/page.pg for every page

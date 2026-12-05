@@ -184,7 +184,20 @@ struct Page : Screen {
     if (!a.sub.empty()) { y += 12; for (auto &l : a.sub) { text(F24, x, y + 15, l); y += 30; } }
     if (a.by) {   // the writer's initial in a circle, the name over the date and reading time
       y += 18; std::string in; if (!t.author.empty()) { const char *p = t.author.c_str(), *q = p; utf8Next(q, p + t.author.size()); in = caps(std::string(p, q)); }
-      cv.fillCircle(x + 24, y + 24, 24, BLACK); cv.fillCircle(x + 24, y + 24, 22, LIGHT); cv.fillCircle(x + 24, y + 24, 15, WHITE); text(F22B, x + 24, y + 24, in, CENTER);   // paper under the letter keeps it crisp on the dither
+      // the writer's picture when the service had one, in a ring; else the initial straight on grey, with a rim of paper a pixel wide
+      cv.fillCircle(x + 24, y + 24, 24, BLACK); bool face = false;
+      if (!t.face.empty()) if (FILE *f = fopen(t.face.c_str(), "rb")) {
+        uint8_t h[8]; std::vector<uint8_t> px; int pw = 0, ph = 0;
+        if (fread(h, 1, 8, f) == 8 && h[0] == 'P' && h[1] == 'G' && h[2] == 8 && h[3] == 0) { pw = h[4] | h[5] << 8; ph = h[6] | h[7] << 8; if (pw > 0 && ph > 0 && pw <= 256 && ph <= 256) { px.resize((size_t)pw * ph); face = fread(px.data(), 1, px.size(), f) == px.size(); } }
+        fclose(f);
+        static const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};   // the page is ink and paper only: the greys become a fine pattern
+        if (face) for (int dy = -22; dy <= 22; dy++) for (int dx = -22; dx <= 22; dx++) {
+          if (dx * dx + dy * dy > 22 * 22) continue;
+          int v = px[(size_t)((dy + 22) * ph / 45) * pw + (dx + 22) * pw / 45]; bool ink = v < BAYER[(y + dy) & 3][(x + dx) & 3] * 16 + 8;
+          cv.set(x + 24 + dx, y + 24 + dy, (ink != cfg.dark) ? BLACK : WHITE);
+        }
+      }
+      if (!face) { cv.fillCircle(x + 24, y + 24, 22, LIGHT); for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) if (dx || dy) text(F22B, x + 24 + dx, y + 24 + dy, in, CENTER, WHITE); text(F22B, x + 24, y + 24, in, CENTER); }
       text(F20M, x + 64, y + (t.when.empty() ? 24 : 13), fit(F20M, caps(t.author), w - 64 - 24), LEFT, BLACK, 1);
       if (!t.when.empty()) text(F20, x + 64, y + (t.author.empty() ? 24 : 37), fit(F20, t.when, w - 64));
       y += 48;
