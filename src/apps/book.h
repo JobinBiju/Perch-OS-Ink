@@ -502,7 +502,7 @@ inline int layLine(const Line &L, int x0, int y, std::vector<Piece> &out) {   //
   }
   int inset = L.kind == 1 || L.kind == 2 ? indentPx() : 0, tw = bk.textW - (L.kind == 1 ? 2 : 1) * inset;
   int indent = L.kind ? inset : L.first ? indentPx() : 0, slack = tw + (L.kind ? inset : 0) - indent - width - gaps * spaceW;
-  bool just = L.kind != 3 && !L.last && gaps > 0 && slack > 0 && slack <= bk.textW / 3;   // a very loose line reads better ragged
+  bool just = L.kind != 3 && !L.last && gaps > 0 && slack > 0 && slack <= (L.kind ? tw / 4 : bk.textW / 3);   // a very loose line reads better ragged
   int extra = just ? slack / gaps : 0, rem = just ? slack % gaps : 0, x = x0 + indent + (L.kind == 3 && slack > 0 ? slack / 2 : 0);
   out.clear(); st = L.style;
   for (const char *p = L.s; p < L.e;) {
