@@ -25,8 +25,8 @@ struct Battery : Screen {
   void draw() override {
     bool p = portrait(); int w = p ? 432 : 352, top = p ? 136 : 140; char b[40];
     cv.clear(); statusBar(); navHeader("Battery");
-    snprintf(b, sizeof b, "%d%%", st.batPct); text(p ? F104X : F84X, 24, top + 52, b, LEFT, BLACK, -3);
-    const char *state = !st.external ? "On battery" : st.charging ? "Charging" : st.batPct >= 100 ? "Full" : "Plugged in";
+    snprintf(b, sizeof b, "%d%%", st.batPct); text(p && st.batPct < 100 ? F104X : F84X, 24, top + 52, b, LEFT, BLACK, -3);   // three digits in the smaller size: at the larger they ran into the state beside them
+    const char *state = !st.external ? "On battery" : st.batPct >= 100 ? "Full" : st.charging ? "Charging" : "Plugged in";   // at 100 the charger is only topping up: that is full to a person
     int tw = width(F22S, state), pw = (st.external ? 12 + 22 + 6 : 16) + tw + 16, px = 24 + w - pw;
     outline(px, top + 30, pw, 44, 22); if (st.external) icon(IC22, px + 23, top + 52, IC_ZAP);
     text(F22S, px + pw - 16, top + 52, state, RIGHT);
