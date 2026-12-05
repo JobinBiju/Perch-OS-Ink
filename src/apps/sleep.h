@@ -35,16 +35,18 @@ struct Sleep : Screen {
     if (b.kind == 1) {   // a manga chapter: its series' cover, the screen-sized one (the shelf's on a card from before it)
       std::vector<uint8_t> px; int w = 0, h = 0;
       if (photos::load(lastMangaCover(true), px, w, h) == 1 || photos::load(lastMangaCover(), px, w, h) == 1) { greyImage({0, 0, W(), H()}, px, w, h, 4, 0, false); return; }
-    } else if (coverImage({0, 0, W(), H()}, b.path, 4, 0, false)) return;   // the cover alone, edge to edge
-    char pc[48]; if (b.kind == 1) snprintf(pc, sizeof pc, "%s", b.detail.c_str()); else snprintf(pc, sizeof pc, "Chapter %d \xc2\xb7 %d%%", b.chapter, b.pct);   // "Ch 112 · p 5/19"
+    } else if (b.kind != 2 && coverImage({0, 0, W(), H()}, b.path, 4, 0, false)) return;   // the cover alone, edge to edge
+    const std::string &name = b.kind == 2 && !b.detail.empty() ? b.detail : b.title;   // the stand-in's letters: a post's are its publication's
+    char pc[64]; if (b.kind == 1) snprintf(pc, sizeof pc, "%s", b.detail.c_str()); else snprintf(pc, sizeof pc, "Chapter %d \xc2\xb7 %d%%", b.chapter, b.pct);   // "Ch 112 · p 5/19"
+    if (b.kind == 2) snprintf(pc, sizeof pc, "%s \xc2\xb7 %d%%", fit(F22, b.detail, 280).c_str(), b.pct);   // a post has no cover: its title, and its publication where a book's chapter is
     if (p) {   // no cover: the stand-in across the width, the title and progress under it
       Rect c{24, 24, 432, 648};
-      cover(c, b.title, F44B, "");
+      cover(c, name, F44B, "");
       text(F28B, 24, 704, fit(F28B, b.title, 432));
       text(F22, 24, 744, pc); text(F22, 456, 744, "Asleep", RIGHT);
     } else {   // the cover full height on the left, the book beside it
       Rect c{24, 24, 288, 432};
-      cover(c, b.title, F44B, "");
+      cover(c, name, F44B, "");
       int x = 344, w = W() - x - 24, y = 72; std::string lines[3]; int n = wrap(F28B, b.title, w, 3, lines);
       for (int i = 0; i < n; i++, y += 36) text(F28B, x, y, lines[i]);
       y += 16; bar(x, y, w, b.pct); y += 40; text(F24, x, y, pc);

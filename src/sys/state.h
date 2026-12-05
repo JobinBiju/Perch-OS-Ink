@@ -20,6 +20,8 @@ struct Settings {
   int bookFace = 0;                    // reader typeface, an index into book::FACES
   int librarySort = 0;                 // the library's order, a book::Sort
   int mangaCheck = 0;                  // new manga chapters looked for while asleep: 0 every 6 hours, 1 nightly, 2 never
+  int articlesNewest = 0;              // how many of a favourite's newest posts come by themselves: 0 three, 1 five, 2 ten, 3 none
+  int articlesCheck = 2;               // new posts looked for while asleep: 0 every 6 hours, 1 nightly, 2 never
   char city[24] = "";
   bool autoLocation = false;   // place from the IP address rather than a chosen city
 };
@@ -59,7 +61,7 @@ struct KnownPlace { const char *name; float lat, lon; };
 static const KnownPlace KNOWN_PLACES[] = {{"Kalamassery", 10.0614f, 76.3263f}, {"Kochi", 9.9399f, 76.2602f}, {"Kanjiramkulam", 8.3598f, 77.0525f}, {"Kumarapuram", 8.5241f, 76.9366f}};
 
 // the book the Home card offers to continue
-struct LastBook { bool valid = false; std::string title, path; int chapter = 0, pct = 0; int kind = 0; std::string detail; };   // kind 1: a manga chapter, path "manga:<series>/<chapter>", detail "Ch 112 · p 5/19"
+struct LastBook { bool valid = false; std::string title, path; int chapter = 0, pct = 0; int kind = 0; std::string detail; };   // kind 1: a manga chapter, path "manga:<series>/<chapter>", detail "Ch 112 · p 5/19"; kind 2: a post from Articles, path its file, detail its publication
 
 void (*radiosChanged)();   // set by the board's network service: act on cfg.wifiOn, cfg.bluetooth, cfg.airplane
 void (*sleepNow)();        // set by the power manager

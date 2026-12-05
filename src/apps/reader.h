@@ -158,8 +158,9 @@ struct Page : Screen {
     int tw = text(F20M, W() - 24 - 26 - 10, 28, timeText(), RIGHT);
     int rx = W() - 24 - 26 - 10 - tw - 24 - 20;   // a bookmarked page shows a ribbon left of the clock
     if (book::markHere() >= 0) { fill(rx, 0, 20, 36); for (int i = 0; i < 9; i++) fill(rx + 10 - i - 1, 27 + i, 2 + 2 * i, 1, WHITE); }   // 20 x 36, hangs from the top edge, notched 9 deep
-    text(F20M, 24, 28, fit(F20M, chapterLabel(bk.ch), rx - 24 - 24));
+    text(F20M, 24, 28, fit(F20M, book::art.on ? bk.title : chapterLabel(bk.ch), rx - 24 - 24));   // an article has no chapters to name: its title
     book::showNotes(); book::drawPage(cv, sel);
+    if (book::art.on) { if (bk.ch == 0 && bk.page == 0) drawHead(); drawEnd(); }
     if (selecting()) { drawBar(); return; }
     // footer: progress through the book as a hairline, page in chapter on the left, book percent on the right
     int y = H() - 52, w = W() - 64, pct = bk.percent(); char b[24];
@@ -168,10 +169,88 @@ struct Page : Screen {
     else { snprintf(b, sizeof b, "%d / %d", bk.page + 1, bk.npages()); text(F20M, 32, y + 24, b); }
     snprintf(b, sizeof b, "%d%%", pct); text(F20M, W() - 32, y + 24, b, RIGHT);
   }
-  void enter() override { note.clear(); sel = book::Range(); book::syncPull(); }   // has another device read further?
+  void enter() override { note.clear(); sel = book::Range(); endFocus = -1; book::syncPull(); }   // has another device read further?
   void leave() { book::savePlace(); book::syncPush(); }
   void onBack() override { leave(); }   // Select or a swipe from the left edge: back to the Library
-  void turn(int d) { int ch = bk.ch; if (!book::turn(cv, d)) return; note.clear(); book::touched(); if (bk.ch != ch || ++turns % 10 == 0) book::savePlace(); invalidate(); }
+  void turn(int d) { int ch = bk.ch; if (!book::turn(cv, d)) return; endFocus = -1; note.clear(); book::touched(); if (bk.ch != ch || ++turns % 10 == 0) book::savePlace(); invalidate(); }
+  // ---- an article (book.h): the head on its first page, and the card that ends its last. The card's buttons take a
+  // tap, or the outline: on the last page Next moves it down them, Prev back up and away, and Select presses ----
+  int endFocus = -1;
+  void drawHead() {
+    book::ArticleHead a = book::articleHead(cv, bk.textW); int x = bk.textX, y = bk.textY, w = bk.textW; const book::Article &t = book::art;
+    auto caps = [](std::string v) { for (auto &c : v) if (c >= 'a' && c <= 'z') c -= 32; return v; };
+    text(F20M, x, y + 13, fit(F20M, caps(t.pub), w - (int)t.pub.size()), LEFT, BLACK, 1); y += 32;   // less the tracking, a pixel a letter
+    for (auto &l : a.title) { text(F32B, x, y + 20, l); y += 40; }
+    if (!a.sub.empty()) { y += 12; for (auto &l : a.sub) { text(F24, x, y + 15, l); y += 30; } }
+    if (a.by) {   // the writer's initial in a circle, the name over the date and reading time
+      y += 18; std::string in; if (!t.author.empty()) { const char *p = t.author.c_str(), *q = p; utf8Next(q, p + t.author.size()); in = caps(std::string(p, q)); }
+      cv.fillCircle(x + 24, y + 24, 24, BLACK); cv.fillCircle(x + 24, y + 24, 22, LIGHT); cv.fillCircle(x + 24, y + 24, 15, WHITE); text(F22B, x + 24, y + 24, in, CENTER);   // paper under the letter keeps it crisp on the dither
+      text(F20M, x + 64, y + (t.when.empty() ? 24 : 13), fit(F20M, caps(t.author), w - 64 - 24), LEFT, BLACK, 1);
+      if (!t.when.empty()) text(F20, x + 64, y + (t.author.empty() ? 24 : 37), fit(F20, t.when, w - 64));
+      y += 48;
+    }
+    rule(x, y + 19, w);
+  }
+  // where the card's parts are on this page; on: this page has the card
+  struct EndGeo { bool on = false, next = false; int x = 0, y = 0, w = 0; Rect card{0, 0, 0, 0}, btn[3]; int n = 0; };   // btn: Read next (when there is a next), Keep, Back to list
+  EndGeo endGeo() {
+    EndGeo g; if (!book::art.on || !bk.isOpen()) return g;
+    book::eachLine([&](const book::Line &L, int x, int y) { if (L.kind == 4 && L.span) { g.on = true; g.x = x; g.y = y; } });
+    if (!g.on) return g;
+    bool tall = portrait(); int bh = tall ? 64 : 56, y = g.y + (tall ? 52 : 36), half = (bk.textW - 16) / 2; g.w = bk.textW; g.next = !book::art.nextPath.empty();
+    if (g.next) { g.card = {g.x, g.y + (tall ? 92 : 56), g.w, tall ? 128 : 96}; y = g.card.y + g.card.h + (tall ? 16 : 12); g.btn[g.n++] = {g.x, y, g.w, bh}; y += bh + (tall ? 16 : 12); }
+    g.btn[g.n++] = {g.x, y, half, bh}; g.btn[g.n++] = {g.x + g.w - half, y, half, bh};
+    return g;
+  }
+  void drawEnd() {
+    EndGeo g = endGeo(); if (!g.on) return; bool tall = portrait(); const book::Article &t = book::art; int i = 0;
+    rule(g.x, g.y + (tall ? 31 : 19), g.w);
+    if (g.next) {
+      std::string o = "NEXT UNREAD"; if (!t.pub.empty()) { o += " \xC2\xB7 "; for (char c : t.pub) o += c >= 'a' && c <= 'z' ? (char)(c - 32) : c; }
+      text(F20M, g.x, g.y + (tall ? 68 : 38), fit(F20M, o, g.w - (int)o.size()), LEFT, BLACK, 1);   // less the tracking, a pixel a letter
+      const Rect &c = g.card; card(c); char pc[8]; snprintf(pc, sizeof pc, "%d%%", t.nextPct);
+      text(F24S, c.x + 20, c.y + (tall ? 29 : 26), fit(F24S, t.nextTitle, c.w - 40));
+      if (tall) {
+        text(F22, c.x + 20, c.y + 63, fit(F22, t.nextMeta, c.w - 40));
+        if (t.nextPct >= 0) { bar(c.x + 20, c.y + 100, 120, t.nextPct); text(F22S, c.x + 152, c.y + 100, pc); }
+        else { outline(c.x + 20, c.y + 84, 68, 32, 16); text(F20S, c.x + 54, c.y + 100, "New", CENTER); }
+      } else {   // the short card: the percent at the end of the second line
+        int pw = t.nextPct >= 0 ? text(F22S, c.x + c.w - 20, c.y + 64, pc, RIGHT) : text(F22S, c.x + c.w - 20, c.y + 64, "New", RIGHT);
+        text(F22, c.x + 20, c.y + 64, fit(F22, t.nextMeta, c.w - 40 - pw - 12));
+      }
+      button(g.btn[i++], "Read next", true, tall ? F24B : F22B);
+    }
+    bool kept = book::articleKeep && book::articleKeep(bk.path, false); const Font &f = tall ? F24B : F22B; const Rect &k = g.btn[i];
+    outline(k.x, k.y, k.w, k.h, 16);
+    if (kept) text(f, k.x + k.w / 2, k.y + k.h / 2, "Stop keeping", CENTER);
+    else { int tw = width(f, "Keep"), x0 = k.x + (k.w - 24 - 8 - tw) / 2; icon(IC24, x0 + 12, k.y + k.h / 2, IC_BOOKMARK); text(f, x0 + 32, k.y + k.h / 2, "Keep"); }
+    button(g.btn[i + 1], "Back to list", false, f);
+    if (endFocus >= g.n) endFocus = g.n - 1;
+    if (endFocus >= 0) { const Rect &r = g.btn[endFocus]; outline(r.x - 6, r.y - 6, r.w + 12, r.h + 12, 20, 4); }
+  }
+  void pressEnd(const EndGeo &g, int i) {
+    int what = i + (g.next ? 0 : 1);   // 0 Read next, 1 Keep, 2 Back to list
+    if (what == 0) {   // the next post takes this one's place on the page; this one's place is saved first
+      std::string p = book::art.nextPath; FILE *f = fopen(p.c_str(), "rb"); if (!f) { invalidate(); return; } fclose(f);
+      leave(); if (book::open(cv, p)) { enter(); refresher.forceFull = true; invalidate(); } else pop();
+    } else if (what == 1) { if (book::articleKeep) book::articleKeep(bk.path, true); invalidate(); }
+    else { leave(); if (book::articleBack) book::articleBack(); else pop(); }
+  }
+  bool endEvent(const Event &e) {
+    EndGeo g = endGeo(); if (!g.on) return false;
+    if (e.type == Ev::Tap) {
+      for (int i = 0; i < g.n; i++) if (inside(g.btn[i], e.x, e.y)) { endFocus = -1; pressEnd(g, i); return true; }
+      if (g.next && inside(g.card, e.x, e.y)) { endFocus = -1; pressEnd(g, 0); return true; }
+      if (endFocus >= 0) { endFocus = -1; invalidate(); }
+      return false;
+    }
+    if (e.type != Ev::Key) return false;
+    if (e.arg == hal::ACT_NEXT) { if (endFocus < g.n - 1) { endFocus++; invalidate(); } return true; }
+    if (endFocus < 0) return false;
+    if (e.arg == hal::ACT_PREV) { endFocus--; invalidate(); return true; }
+    if (e.arg == hal::ACT_SELECT) { pressEnd(g, endFocus); return true; }
+    return false;
+  }
   // ---- highlighting: hold a word to select it, tap another word to stretch the selection to it, then Highlight.
   // Holding a highlighted word selects the whole highlight, with Remove instead. The buttons sit at the bottom, or at
   // the top when the selection starts in the lower half of the page.
@@ -226,6 +305,7 @@ struct Page : Screen {
       book::Range w = book::wordAt(e.x, e.y); if (w.empty()) return true;
       existing = book::noteAt(w); sel = anchor = existing >= 0 ? book::rangeOf(book::notes[existing]) : w; invalidate(); return true;
     }
+    if (book::art.on && endEvent(e)) return true;
     if (e.type == Ev::Key && e.arg == hal::ACT_NEXT) { turn(1); return true; }
     if (e.type == Ev::Key && e.arg == hal::ACT_PREV) { turn(-1); return true; }
     if (e.type == Ev::Swipe && (e.arg == DIR_LEFT || e.arg == DIR_RIGHT)) { turn(e.arg == DIR_LEFT ? 1 : -1); return true; }

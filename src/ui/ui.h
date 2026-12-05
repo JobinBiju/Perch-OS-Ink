@@ -162,6 +162,15 @@ inline void cover(const Rect &r, const std::string &title, const Font &f, const 
   int tw = width(f, in); fill(r.x + r.w / 2 - tw / 2 - 4, r.y + r.h / 2 - f.px / 2 - 2, tw + 8, f.px + 4, WHITE);   // paper under the letters keeps them crisp
   text(f, r.x + r.w / 2, r.y + r.h / 2, in, CENTER);
 }
+// a publication's tile: the first letter of its name on light grey, where a book has its cover; paper under the
+// letter, as under a cover's initials
+inline void tile(const Rect &r, const std::string &name, const Font &f) {
+  const char *p = name.c_str(), *q = p; if (*p) utf8Next(q, p + name.size());
+  std::string in(p, q); if (in.size() == 1 && in[0] >= 'a' && in[0] <= 'z') in[0] -= 32;
+  fillRound(r.x, r.y, r.w, r.h, 6, LIGHT); outline(r.x, r.y, r.w, r.h, 6);
+  int tw = width(f, in); fill(r.x + r.w / 2 - tw / 2 - 4, r.y + r.h / 2 - f.px / 2 - 2, tw + 8, f.px + 4, WHITE);
+  text(f, r.x + r.w / 2, r.y + r.h / 2, in, CENTER);
+}
 
 // ---- list rows, 80 px: glyph 32 at x24, label 28 at x80, then a value with a chevron or a toggle; hairlines from x80 ----
 inline void rowBase(int y, const char *ic, const std::string &label, bool last, int reserve) {

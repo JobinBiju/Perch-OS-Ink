@@ -140,12 +140,31 @@ inline std::string locate(const std::string &path) {
   return path;
 }
 
+// ---- an article: a post kept by Articles (sys/articles.h) is a small book, and the reader sets it as one, with two
+// differences: its first page starts with a head (publication, title, subtitle, who wrote it and when) in place of the
+// chapter heading, and its last page ends with a card (the next unread post, Keep, Back to list). What the file does
+// not hold comes from the Articles app through the hooks; without them the head is made from the file alone. ----
+struct Article {
+  bool on = false;                               // the open book is one
+  std::string pub, author, sub, when;            // the head; when: "DEC 04, 2026 \xC2\xB7 9 MIN"
+  std::string nextPath, nextTitle, nextMeta; int nextPct = -1;   // the next unread post of the publication; no path: there is none
+};
+Article art;
+void (*articleInfo)(const std::string &path, Article &a) = nullptr;   // fills the rest in, as the book opens
+bool (*articleKeep)(const std::string &path, bool toggle) = nullptr;  // is it kept for good, after changing that when `toggle`
+void (*articleBack)() = nullptr;                                      // "Back to list"
+// a post's file: <volume>/articles/<source>/art-<post>.txt
+inline bool isArticle(const std::string &path) {
+  size_t f = path.find_last_of('/'); if (f == std::string::npos || f < 1 || path.compare(f + 1, 4, "art-")) return false;
+  size_t d = path.find_last_of('/', f - 1); return d != std::string::npos && d >= 9 && !path.compare(d - 9, 9, "/articles");
+}
+
 // ---- the open book ----
 struct Chapter { const char *title; int titleLen; const char *text, *end; };
 struct Line {
   const char *s, *e; bool hyph, last, first; uint8_t style;   // hyph: ends in a drawn '-'; first/last of its paragraph; style at its start
   int16_t pic = -1, span = 0, pw = 0, ph = 0;   // a picture's lines: which one, and on its first line how many lines it takes and its size as drawn
-  uint8_t kind = 0;   // its paragraph: 0 body, 1 a quote (the paragraph starts with \x05), 2 a list item (\x06), 3 centred (a rule, "* * *")
+  uint8_t kind = 0;   // its paragraph: 0 body, 1 a quote (the paragraph starts with \x05), 2 a list item (\x06), 3 centred (a rule, "* * *"), 4 room kept for an article's end card (span on its first line)
 };
 struct Pic { uint32_t at; int w, h; uint32_t off, len; };   // at: offset in the book's text; off, len: its pixels in the pack
 
@@ -162,7 +181,11 @@ struct Book {
   const char *pageStart(int p) const { return lines.empty() ? chapters[ch].text : lines[pages[p]].s; }
   bool pagePic() const { if (lines.empty()) return false; int a = pages[page], b = page + 1 < npages() ? pages[page + 1] : (int)lines.size(); for (int i = a; i < b; i++) if (lines[i].pic >= 0) return true; return false; }   // a picture on the page being read
   // how far in: where the page starts, and 100 on the last page of the last chapter (a one-page post is read once it is seen)
-  int percent() const { if (data.empty()) return 0; if (ch + 1 == (int)chapters.size() && page + 1 >= npages()) return 100; return (int)((pageStart(page) - data.data()) * 100LL / (long long)data.size()); }
+  int percent() const {
+    if (data.empty()) return 0; if (ch + 1 == (int)chapters.size() && page + 1 >= npages()) return 100;
+    if (art.on && ch + 1 == (int)chapters.size() && page + 2 == npages() && lines[pages[page + 1]].s == chapters[ch].end) return 100;   // an article's last words, when its end card has a page to itself
+    return (int)((pageStart(page) - data.data()) * 100LL / (long long)data.size());
+  }
 } bk;
 
 inline bool isToggle(char c) { return c == 3 || c == 4; }
@@ -182,13 +205,13 @@ inline int chapterNum(const Chapter &c, std::string &title) {
   if (i && i < len && p[i] == ' ') { while (i < len && p[i] == ' ') i++; title.assign(p + i, len - i); return n; }
   title.assign(p, len); return 0;
 }
-// a heading wrapped greedily into at most three lines of `maxw` px; what is left over after that ends in an ellipsis
-inline std::vector<std::string> wrapTitle(const std::string &t, const Font &f, int maxw, const Canvas &cv) {
+// a heading wrapped greedily into at most three lines (or `maxLines`) of `maxw` px; what is left over after that ends in an ellipsis
+inline std::vector<std::string> wrapTitle(const std::string &t, const Font &f, int maxw, const Canvas &cv, size_t maxLines = 3) {
   std::vector<std::string> out; std::string line; size_t i = 0;
   while (i < t.size()) {
     size_t sp = t.find(' ', i); std::string word = t.substr(i, sp == std::string::npos ? std::string::npos : sp - i);
     std::string trial = line.empty() ? word : line + " " + word;
-    if (!line.empty() && cv.textWidth(f, trial.c_str()) > maxw && out.size() < 2) { out.push_back(line); line = word; } else line = trial;
+    if (!line.empty() && cv.textWidth(f, trial.c_str()) > maxw && out.size() + 1 < maxLines) { out.push_back(line); line = word; } else line = trial;
     if (sp == std::string::npos) break; i = sp + 1;
   }
   if (!line.empty()) out.push_back(line);
@@ -254,6 +277,19 @@ inline void breakParagraph(const std::vector<Frag> &fr, std::vector<Line> &out, 
 // size has three line heights and its own paragraph indent. As many whole lines as fit are centred between the top
 // line of chrome and the footer.
 inline int indentPx() { static const int IND[3] = {24, 28, 34}; return IND[bk.size]; }
+// An article's head, as the design measures it: publication 32, title lines of 40, subtitle lines of 30 after 12, the
+// byline (48) after 18, a hairline 19 under it, and 20 to the body. Sideways the column is short: two lines each.
+struct ArticleHead { std::vector<std::string> title, sub; bool by; int h; };
+inline ArticleHead articleHead(const Canvas &cv, int w) {
+  ArticleHead a; bool tall = cv.H > cv.W;
+  a.title = wrapTitle(bk.title, F32B, w, cv, tall ? 3 : 2); if (!art.sub.empty()) a.sub = wrapTitle(art.sub, F24, w, cv, tall ? 3 : 2);
+  a.by = !art.author.empty() || !art.when.empty();
+  a.h = 32 + (int)a.title.size() * 40 + (a.sub.empty() ? 0 : 12 + (int)a.sub.size() * 30) + (a.by ? 18 + 48 : 0) + 19 + 1 + 20;
+  return a;
+}
+// the end card's height in a column of width w: the hairline, then the next post's card and "Read next" when there is
+// one, then Keep and Back to list. A portrait column gets the designed sizes, a landscape one a shorter set.
+inline int articleEndH(bool tall, bool next) { return tall ? (next ? 380 : 116) : (next ? 288 : 92); }
 inline int headingLines(const Canvas &cv, int w) { std::string t; chapterNum(bk.chapters[bk.ch], t); return (int)wrapTitle(t, titleFace(), w, cv).size(); }
 // lay the current chapter out for the canvas as it is now; keeps the reading position when `at` is given
 inline void paginate(const Canvas &cv, int size, int spacing, const char *at = nullptr) {
@@ -265,8 +301,10 @@ inline void paginate(const Canvas &cv, int size, int spacing, const char *at = n
   bk.textW = (cv.W - 2 * bk.textX - (bk.cols - 1) * bk.colGap) / bk.cols;
   const Chapter &c = bk.chapters[bk.ch]; std::string title; int num = chapterNum(c, title);
   bk.headH = (num ? 36 : 0) + headingLines(cv, bk.textW) * 48 + 20;
-  bk.perCol = boxH / bk.lineH; bk.perFirst = (boxH - bk.headH) / bk.lineH;
-  if (bk.perCol < 1) bk.perCol = 1; if (bk.perFirst < 1) bk.perFirst = 1;
+  bool head = art.on && bk.ch == 0, alone = false;   // an article's head: the body starts on the next whole line under it
+  if (head) { bk.headH = (articleHead(cv, bk.textW).h + bk.lineH - 1) / bk.lineH * bk.lineH; alone = !tall && boxH - bk.headH < 3 * bk.lineH; }   // sideways it may fill the first column
+  bk.perCol = boxH / bk.lineH; bk.perFirst = alone ? 0 : (boxH - bk.headH) / bk.lineH;
+  if (bk.perCol < 1) bk.perCol = 1; if (bk.perFirst < 1 && !alone) bk.perFirst = 1;
   bk.lines.clear(); bk.pages.clear();
   int spaceW = adv(f, ' '), hyphW = adv(f, '-'); std::vector<Frag> fr;
   // pictures due at or before p: each scaled down to the column if it must be, on whole lines, centred when drawn
@@ -294,6 +332,12 @@ inline void paginate(const Canvas &cv, int size, int spacing, const char *at = n
     p = pe + 1;
   }
   pictures(c.end);
+  if (art.on && bk.ch + 1 == (int)bk.chapters.size()) {   // room for the end card after the last words, kept whole as a picture is
+    int n = (int)bk.lines.size(), cap = n < bk.perFirst ? bk.perFirst : bk.perCol, pos = n < bk.perFirst ? n : (n - bk.perFirst) % bk.perCol;
+    int span = std::min(bk.perCol, (articleEndH(tall, !art.nextPath.empty()) + bk.lineH - 1) / bk.lineH);
+    if (span > cap - pos) for (int i = pos; i < cap; i++) bk.lines.push_back({c.end, c.end, false, true, false, 0});
+    for (int i = 0; i < span; i++) { Line L{c.end, c.end, false, true, false, 0}; L.kind = 4; if (!i) L.span = span; bk.lines.push_back(L); }
+  }
   int full = bk.cols * bk.perCol, first = bk.perFirst + (bk.cols - 1) * bk.perCol;
   for (int l = 0; l < (int)bk.lines.size(); l += bk.pages.size() == 1 ? first : full) bk.pages.push_back(l);
   if (bk.pages.empty()) bk.pages.push_back(0);
@@ -307,7 +351,8 @@ inline void savePlace() {
   const Chapter &c = bk.chapters[bk.ch]; char v[80];
   snprintf(v, sizeof v, "%d %d %d %d %d %lu", bk.ch, (int)(bk.pageStart(bk.page) - c.text), (int)(c.end - c.text), bk.stamp, bk.percent(), (unsigned long)bk.posT);
   store::set(keyFor(bk.path), v); store::set("lastbook", bk.path); store::set("lasttitle", bk.title);
-  std::string t; int num = chapterNum(c, t); last = {true, bk.title, bk.path, num ? num : bk.ch + 1, bk.percent(), 0, ""};
+  std::string t; int num = chapterNum(c, t); last = {true, bk.title, bk.path, num ? num : bk.ch + 1, bk.percent(), art.on ? 2 : 0, art.on ? art.pub : std::string()};
+  if (art.on) store::set("lastdetail", art.pub);   // Home's card names the publication
   store::setInt("lastch", last.chapter); store::save();
 }
 // the book Home offers to continue, as the store remembers it
@@ -315,6 +360,7 @@ inline void loadLast() {
   last = LastBook(); last.path = store::get("lastbook"); if (last.path.empty()) return;
   if (!last.path.compare(0, 6, "manga:")) { last.valid = true; last.kind = 1; last.title = store::get("lasttitle"); last.detail = store::get("lastdetail"); last.pct = store::getInt("lastpct", 0); return; }
   Place p; if (!loadPlace(last.path, p)) return;
+  if (isArticle(last.path)) { last.kind = 2; last.detail = store::get("lastdetail"); }
   last.valid = true; last.title = store::get("lasttitle"); last.chapter = store::getInt("lastch", p.ch + 1); last.pct = p.pct;
 }
 inline void openChapter(const Canvas &cv, int ch, const char *at = nullptr) {
@@ -341,7 +387,7 @@ bool marksGivenIds = false;   // loadMarks() had to give a mark its id
 inline bool open(const Canvas &cv, const std::string &path) {
   FILE *f = fopen(path.c_str(), "rb"); if (!f) return false;
   fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
-  bk = Book(); bk.path = path; bk.data.resize(n > 0 ? n : 0);
+  bk = Book(); art = Article(); bk.path = path; bk.data.resize(n > 0 ? n : 0);
   bool ok = n > 0 && fread(bk.data.data(), 1, n, f) == (size_t)n; fclose(f); if (!ok) { bk = Book(); return false; }
   const char *p = bk.data.data(), *e = p + n;
   if (*p == 2) {
@@ -356,6 +402,11 @@ inline bool open(const Canvas &cv, const std::string &path) {
   }
   if (bk.chapters.empty()) { bk = Book(); return false; }
   loadPics();
+  if (isArticle(path)) {   // its second line is "Author \xC2\xB7 Publication"
+    art.on = true; size_t d = bk.author.rfind(" \xC2\xB7 ");
+    if (d == std::string::npos) art.author = bk.author; else { art.author = bk.author.substr(0, d); art.pub = bk.author.substr(d + 4); }
+    if (articleInfo) articleInfo(path, art);
+  }
   Place pl; bool had = loadPlace(path, pl); bk.posT = had ? pl.t : 0;
   bk.stamp = store::getInt("bookseq", 0) + 1; store::setInt("bookseq", bk.stamp);
   if (had && pl.ch < (int)bk.chapters.size()) {
@@ -533,7 +584,7 @@ inline void rangeBlock(Canvas &cv, const std::vector<Piece> &ps, const Range &r,
 }
 inline void drawLine(Canvas &cv, const Line &L, int x0, int y, const Range &sel) {
   static std::vector<Piece> ps; int by = layLine(L, x0, y, ps);
-  if (L.kind == 1) cv.fillRect(x0 + 4, y, 3, bk.lineH, BLACK);   // a quote: a bar down its side
+  if (L.kind == 1) cv.fillRect(art.on ? x0 : x0 + 4, y, art.on ? 4 : 3, bk.lineH, BLACK);   // a quote: a bar down its side (an article's as its design draws it)
   for (auto &h : shown) rangeBlock(cv, ps, h, y, LIGHT);   // highlights: light grey under black words
   if (!sel.empty()) rangeBlock(cv, ps, sel, y, BLACK);     // the selection: ink, the words in paper
   for (auto &pc : ps) {
@@ -587,7 +638,7 @@ template <class F> inline void eachLine(F fn) {
 }
 inline void drawPage(Canvas &cv, const Range &sel = Range()) {
   const Chapter &c = bk.chapters[bk.ch]; int y = bk.textY;
-  if (bk.page == 0) {   // chapter heading at the top of the first column
+  if (bk.page == 0 && !(art.on && bk.ch == 0)) {   // chapter heading at the top of the first column (an article's head is the reader's to draw)
     std::string title; int num = chapterNum(c, title);
     if (num) { char b[24]; snprintf(b, sizeof b, "CHAPTER %d", num); cv.textMid(F20S, bk.textX, y + 14, b, BLACK, LEFT, 1); y += 36; }
     for (auto &l : wrapTitle(title, titleFace(), bk.textW, cv)) { cv.textMid(titleFace(), bk.textX, y + 24, l.c_str()); y += 48; }

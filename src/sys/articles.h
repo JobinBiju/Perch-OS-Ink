@@ -2,16 +2,20 @@
 // Articles: the publications followed in the portal (Substack ones, and any other feed), their posts listed, and the
 // posts themselves kept on the device as small books, so they are read like one and read with no network.
 //   GET <url>/v1/articles                     the sources followed: {"items":[{"id":..,"kind":"substack","title":..,"fav":1,"t":..} | {"id":..,"del":1,"t":..}]}
-//   GET <url>/v1/articles/<id>/posts          its newest posts: {"items":[{"p":..,"title":..,"by":..,"date":..,"words":..,"pics":..,"gate":0}]}
+//   GET <url>/v1/articles/<id>/posts          its newest posts: {"items":[{"p":..,"title":..,"sub":..,"by":..,"date":..,"words":..,"pics":..,"gate":0}]}
+//                                             ("sub", a post's subtitle, may be absent)
 //   GET <url>/v1/articles/<id>/post/<p>/text  a post in the reader's own text format (apps/book.h)
 //   GET <url>/v1/articles/<id>/post/<p>/pics  its pictures, in a pack as a book's are; 404 when it has none
 // The Worker reads the feeds and does the converting; the board never talks to a publisher itself. gate 1 is a post
 // of which only the opening is public (it wants a subscription): it is listed, marked, and not fetched.
 // On the device, on the card when there is one and in the flash storage when not:
-//   articles/<source>/source      what is known of it
+//   articles/<source>/source      what is known of it: "title", "kind", "fav", "checked", a "po" line a post, and a
+//                                 "ps <post>" line for each subtitle (its own line, so the first firmware, which reads
+//                                 a "po" line's last field to its end as the title, still reads the file)
 //   articles/<source>/art-<p>.txt a post, and art-<p>.img beside it when it has pictures
-// The newest posts of a favourite come by themselves (NEWEST of them); any other post when it is asked for. A post
-// marked kept stays for good. The others stay while the service still lists them, and go with their source.
+// The newest posts of a favourite come by themselves (three, five, ten or none: Settings > Articles); any other post
+// when it is asked for. A post marked kept stays for good. The others stay while the service still lists them, and go
+// with their source. A post taken off the device by the reader does not come back by itself.
 // Nothing here holds a file open between calls: the card may be switched off after any of them.
 #include <dirent.h>
 #include <unistd.h>
@@ -29,14 +33,16 @@
 
 namespace articles {
 
-static constexpr int NEWEST = 3, FAILS = 3, MAX_POSTS = 40;
+static constexpr int FAILS = 3, MAX_POSTS = 40, MAX_LATEST = 20;
+static const int NEWEST[4] = {3, 5, 10, 0};   // cfg.articlesNewest picks one
+inline int newest() { return NEWEST[cfg.articlesNewest & 3]; }
 static constexpr uint32_t LIST_EVERY_MS = 15 * 60000, POSTS_EVERY_S = 3 * 3600, OPENED_EVERY_S = 10 * 60;
-enum : int { WANT = 1, FAILED = 2, KEEP = 4, NOPICS = 8 };   // NOPICS: the service has no pack for it, whatever its count said
+enum : int { WANT = 1, FAILED = 2, KEEP = 4, NOPICS = 8, GONE = 16 };   // NOPICS: the service has no pack for it, whatever its count said; GONE: removed here by the reader, so it is not fetched again unasked
 
-struct Post { std::string id, title, by; uint32_t date = 0; int words = 0, pics = 0, gate = 0, flags = 0; bool here = false; };   // here: its text is on the device
+struct Post { std::string id, title, by, sub; uint32_t date = 0; int words = 0, pics = 0, gate = 0, flags = 0; bool here = false; };   // here: its text is on the device
 struct Source { std::string id, kind, title; bool fav = false; uint32_t checked = 0; std::vector<Post> posts; };   // posts newest first
 std::vector<Source> all; bool loaded = false, changed = false, want = false, listed = false, fresh = false;
-uint32_t lastList = 0; std::string err; std::map<std::string, int> fails;
+uint32_t lastList = 0, listedAt = 0; std::string err; std::map<std::string, int> fails;   // listedAt: when the list of sources last came, epoch seconds, kept in the store ("artlisted")
 
 inline uint32_t epoch() { uint32_t e = 0; hal::Clock *c = hal::board().clock; return c && c->now(e) ? e : 0; }
 // where they are kept: the card when one is in, else the flash storage
@@ -73,6 +79,7 @@ inline void save(const Source &s) {
   FILE *f = fopen(tmp.c_str(), "wb"); if (!f) return;
   fprintf(f, "title %s\nkind %s\nfav %d\nchecked %lu\n", s.title.c_str(), s.kind.c_str(), (int)s.fav, (unsigned long)s.checked);
   for (auto &p2 : s.posts) fprintf(f, "po %s %lu %d %d %d %d\t%s\t%s\n", p2.id.c_str(), (unsigned long)p2.date, p2.words, p2.pics, p2.gate, p2.flags, p2.by.c_str(), p2.title.c_str());
+  for (auto &p2 : s.posts) if (!p2.sub.empty()) fprintf(f, "ps %s\t%s\n", p2.id.c_str(), p2.sub.c_str());
   if (!fclose(f)) { remove(p.c_str()); rename(tmp.c_str(), p.c_str()); } else remove(tmp.c_str());
 }
 inline bool readSource(const std::string &id, Source &s) {
@@ -90,12 +97,16 @@ inline bool readSource(const std::string &id, Source &s) {
       char *t2 = strchr(t1 + 1, '\t'); if (!t2) continue; *t2 = 0;
       p.id = pid; p.date = date; p.by = t1 + 1; p.title = t2 + 1; p.here = isText(textPath(s, p)); s.posts.push_back(p);
     }
+    else if (!strncmp(line, "ps ", 3)) {   // a subtitle, for a post already read above
+      char *t1 = strchr(line, '\t'); if (!t1) continue; *t1 = 0;
+      for (auto &p : s.posts) if (p.id == line + 3) p.sub = t1 + 1;
+    }
   }
   fclose(f); return true;
 }
 inline void sortAll() { std::stable_sort(all.begin(), all.end(), [](const Source &a, const Source &b) { return a.fav != b.fav ? a.fav : a.title < b.title; }); }   // favourites first
 inline void load() {
-  all.clear(); loaded = true;
+  all.clear(); loaded = true; listedAt = strtoul(store::get("artlisted").c_str(), nullptr, 10);
   if (DIR *d = opendir(root().c_str())) {
     std::vector<std::string> ids; while (dirent *e = readdir(d)) { std::string n = e->d_name; if (safeId(n)) ids.push_back(n); }
     closedir(d);
@@ -124,8 +135,8 @@ inline void check(bool opened = false) {
   if (opened) { fresh = true; listed = false; }
   if (!listed || hal::ms() - lastList >= LIST_EVERY_MS) want = true;
 }
-inline void ask(Source &s, Post &p) { if (p.gate) return; p.flags = (p.flags | WANT) & ~FAILED; fails.erase(p.id); save(s); want = true; changed = true; }
-inline void removePost(Source &s, Post &p) { remove(textPath(s, p).c_str()); remove(picsPath(s, p).c_str()); p.here = false; p.flags &= ~(WANT | FAILED | KEEP | NOPICS); }
+inline void ask(Source &s, Post &p) { if (p.gate) return; p.flags = (p.flags | WANT) & ~(FAILED | GONE); fails.erase(p.id); save(s); want = true; changed = true; }
+inline void removePost(Source &s, Post &p) { remove(textPath(s, p).c_str()); remove(picsPath(s, p).c_str()); p.here = false; p.flags = (p.flags & ~(WANT | FAILED | KEEP | NOPICS)) | GONE; }
 inline void keep(Source &s, Post &p, bool on) { if (on) { p.flags |= KEEP; if (!p.here) { ask(s, p); return; } } else p.flags &= ~KEEP; save(s); changed = true; }
 inline void forget(Source &s, Post &p) { removePost(s, p); save(s); changed = true; }   // off the device; it can be fetched again while it is listed
 
@@ -155,14 +166,14 @@ inline void applyPosts(Source &s, const std::string &out) {
   while (cloud::nextItem(out, at, it) && (int)in.size() < MAX_POSTS) {
     Post p; p.id = cloud::str(it, "p"); if (!safeId(p.id)) continue;
     long v = 0; cloud::unum(it, "date", p.date); if (cloud::num(it, "words", v)) p.words = (int)v; if (cloud::num(it, "pics", v)) p.pics = (int)v; if (cloud::num(it, "gate", v)) p.gate = (int)v;
-    p.title = clean(cloud::str(it, "title"), 160); p.by = clean(cloud::str(it, "by"), 60); in.push_back(p);
+    p.title = clean(cloud::str(it, "title"), 160); p.by = clean(cloud::str(it, "by"), 60); p.sub = clean(cloud::str(it, "sub"), 240); in.push_back(p);
   }
   std::stable_sort(in.begin(), in.end(), [](const Post &a, const Post &b) { return a.date > b.date; });
   int fresh2 = 0;
   for (auto &p : in) {
     auto was = std::find_if(s.posts.begin(), s.posts.end(), [&](const Post &o) { return o.id == p.id; });
     if (was != s.posts.end()) { p.flags = was->flags; p.here = was->here; if (p.gate) p.flags &= ~WANT; }
-    if (s.fav && fresh2 < NEWEST && !p.gate && !p.here && !(p.flags & FAILED)) p.flags |= WANT;   // a favourite's newest come by themselves
+    if (s.fav && fresh2 < newest() && !p.gate && !p.here && !(p.flags & (FAILED | GONE))) p.flags |= WANT;   // a favourite's newest come by themselves
     if (!p.gate) fresh2++;
   }
   for (auto &o : s.posts) {   // no longer listed: a kept one stays in the list, any other leaves the device
@@ -191,7 +202,9 @@ inline bool pass() {
   if (!listed || hal::ms() - lastList >= LIST_EVERY_MS) {
     lastList = hal::ms(); listed = true; int code = cloud::http("GET", cloud::url + "/v1/articles", cloud::key, "", out);
     if (code != 200) { err = "articles list " + std::to_string(code); return false; }
-    if (!vol()) return false; applyList(out); err.clear(); return true;
+    if (!vol()) return false; applyList(out); err.clear();
+    if (uint32_t e = epoch()) { bool stale = e - listedAt >= 60; listedAt = e; if (stale) { store::set("artlisted", std::to_string(e)); store::save(); } }   // the store is written a minute apart at most
+    return true;
   }
   for (auto &s : all) if (postsDue(s)) {
     int code = cloud::http("GET", cloud::url + "/v1/articles/" + s.id + "/posts", cloud::key, "", out);
@@ -225,6 +238,60 @@ struct Kept { Source *s; Post *p; };
 inline std::vector<Kept> kept() {
   std::vector<Kept> v; for (auto &s : all) for (auto &p : s.posts) if ((p.flags & KEEP) && p.here) v.push_back({&s, &p});
   std::sort(v.begin(), v.end(), [](const Kept &a, const Kept &b) { return a.p->date > b.p->date; }); return v;
+}
+// the newest posts of the favourites, whatever their publication, newest first; one that wants a subscription is left out
+inline std::vector<Kept> latest() {
+  std::vector<Kept> v; for (auto &s : all) if (s.fav) for (auto &p : s.posts) if (!p.gate) v.push_back({&s, &p});
+  std::stable_sort(v.begin(), v.end(), [](const Kept &a, const Kept &b) { return a.p->date > b.p->date; });
+  if ((int)v.size() > MAX_LATEST) v.resize(MAX_LATEST);
+  return v;
+}
+inline int favourites() { int n = 0; for (auto &s : all) n += s.fav; return n; }
+// the setting changed: a favourite's newest posts that are now within it are asked for (fewer never takes one away)
+inline void applyNewest() {
+  for (auto &s : all) if (s.fav) {
+    int n = 0; bool any = false;
+    for (auto &p : s.posts) { if (p.gate) continue; if (n++ >= newest()) break; if (!p.here && !(p.flags & (WANT | FAILED | GONE))) { p.flags |= WANT; any = true; } }
+    if (any) { save(s); want = true; changed = true; }
+  }
+}
+// what one post takes on the device, in bytes: its words and its pictures
+inline uint64_t postBytes(const Source &s, const Post &p) { long a = sizeOf(textPath(s, p)), b = sizeOf(picsPath(s, p)); return (uint64_t)(a > 0 ? a : 0) + (uint64_t)(b > 0 ? b : 0); }
+inline uint64_t keptBytes() { uint64_t n = 0; for (auto &s : all) for (auto &p : s.posts) if ((p.flags & KEEP) && p.here) n += postBytes(s, p); return n; }
+// posts on the device that have been read to the end and are not kept: what "Remove read posts" takes away
+inline bool removable(const Source &s, const Post &p) { return p.here && !(p.flags & KEEP) && isRead(s, p); }
+inline uint64_t readBytes() { uint64_t n = 0; for (auto &s : all) for (auto &p : s.posts) if (removable(s, p)) n += postBytes(s, p); return n; }
+inline uint64_t removeRead() {   // returns the bytes freed
+  uint64_t n = 0;
+  for (auto &s : all) { bool any = false; for (auto &p : s.posts) if (removable(s, p)) { n += postBytes(s, p); removePost(s, p); any = true; } if (any) { save(s); changed = true; } }
+  return n;
+}
+struct Counts { int here = 0, read = 0, kept = 0; };
+inline Counts counts() { Counts c; for (auto &s : all) for (auto &p : s.posts) if (p.here) { c.here++; c.read += isRead(s, p); c.kept += (p.flags & KEEP) != 0; } return c; }
+// a source's downloads under way: how many of the posts coming have arrived unread (done) out of those and the ones still to come
+inline bool progress(const Source &s, int &done, int &total) {
+  int coming = 0; done = 0; for (auto &p : s.posts) { if ((p.flags & WANT) && !(p.flags & FAILED) && !p.here && !p.gate) coming++; else if (isNew(s, p)) done++; }
+  total = done + coming; return coming > 0;
+}
+// the post to read after `cur`: the next one down the list that is on the device and not read to the end, else the newest such
+inline Post *nextUnread(Source &s, const Post &cur) {
+  bool after = false; Post *first = nullptr;
+  for (auto &p : s.posts) {
+    if (&p == &cur) { after = true; continue; }
+    if (!p.here || isRead(s, p)) continue;
+    if (after) return &p; if (!first) first = &p;
+  }
+  return first;
+}
+// the source and the post a file on the device belongs to (".../articles/<source>/art-<post>.txt")
+inline bool byPath(const std::string &path, Source *&s, Post *&p) {
+  size_t f = path.find_last_of('/'); if (f == std::string::npos || f < 1 || path.compare(f + 1, 4, "art-") || path.size() < f + 10) return false;
+  size_t d = path.find_last_of('/', f - 1); if (d == std::string::npos) return false;
+  if (!loaded) load();
+  s = find(path.substr(d + 1, f - d - 1)); if (!s) return false;
+  std::string id = path.substr(f + 5, path.size() - f - 9);
+  for (auto &q : s->posts) if (q.id == id) { p = &q; return true; }
+  return false;
 }
 // what the articles on the device take, in bytes
 inline uint64_t used() {

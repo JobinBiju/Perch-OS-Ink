@@ -86,12 +86,18 @@ struct Home : Paged {
     if (last.kind == 1) {   // a manga chapter: the series' cover, kept beside it on the card
       std::vector<uint8_t> px; int w = 0, h = 0; std::string cov = lastMangaCover();
       if (!cov.empty() && photos::load(cov, px, w, h) == 1) greyImage({x, cy - ch / 2, cw, ch}, px, w, h, 2, 6, true); else cover({x, cy - ch / 2, cw, ch}, last.title, F20B);
-    } else cover({x, cy - ch / 2, cw, ch}, last.title, F20B, last.path);
+    } else if (last.kind == 2) tile({x, cy - cw / 2, cw, cw}, last.detail.empty() ? last.title : last.detail, F24B);   // a post: its publication's tile
+    else cover({x, cy - ch / 2, cw, ch}, last.title, F20B, last.path);
     std::string lines[2]; int n = wrap(F24S, last.title, tw, 2, lines), y = r.y + (p ? 16 : 8);
     if (p) { text(F16S, tx, y + 10, "CONTINUE READING", LEFT, BLACK, 1); y += 24; }
     if (n < 2) y += 15;   // one line sits in the middle of the room for two
     for (int i = 0; i < n; i++, y += 30) text(F24S, tx, y + 15, lines[i]);
-    int by = r.y + (p ? 120 : 84); bar(tx, by, 180, last.pct);
+    int by = r.y + (p ? 120 : 84);
+    if (last.kind == 2) {   // "Publication · 34%" after a shorter bar: the name is the long part
+      snprintf(b, sizeof b, " \xC2\xB7 %d%%", last.pct); bar(tx, by, 132, last.pct);
+      text(F14M, tx + 140, by, fit(F14M, last.detail, r.x + r.w - 20 - (tx + 140) - width(F14M, b)) + b); icon(IC28, r.x + r.w - 32, cy, IC_CHEVRON_RIGHT); return;
+    }
+    bar(tx, by, 180, last.pct);
     if (last.kind == 1) snprintf(b, sizeof b, "%s", last.detail.c_str()); else snprintf(b, sizeof b, "Ch %d \xC2\xB7 %d%%", last.chapter, last.pct);
     text(F14M, tx + 188, by, b);
     icon(IC28, r.x + r.w - 32, cy, IC_CHEVRON_RIGHT);

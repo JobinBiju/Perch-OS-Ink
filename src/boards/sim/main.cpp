@@ -24,6 +24,9 @@
 //   sleep                    show the sleep screen, as the power code does before deep sleep; any touch or key wakes
 //   word:x,y                 print the word under a point of the page
 //   define:word              print the dictionary headword a word is found under
+//   articles                 print every source and its posts; articleshub, articleslatest, articlesscreen, article and
+//                            last print the hub's words, the Latest list, the screen on top, the open post, Home's card
+//   articlescheck|articlesrecheck   a pass over the followed sources now; articlesask:<post> articleskeep:<post>
 //   book                     print the open book's place: chapter, page, text size, typeface, offset, percent, and the library size
 // Options, before any command:
 //   -root <dir>   the internal volume (default sim-data/flash); books are read from <dir>/books
@@ -383,6 +386,27 @@ static void run(const char *c, const char *prev) {
     }
     return;
   }
+  if (is("articleshub")) {   // the hub's words, from what the hub draws: its status line and the two cards
+    if (!articles::loaded) articles::load();
+    printf("status=%s%s|latest=%s|kept=%s\n", articlesui::hubStatus().icn ? "(offline) " : "", articlesui::hubStatus().words.c_str(), articlesui::latestLabel().c_str(), articlesui::keptLabel().c_str()); return;
+  }
+  if (is("articleslatest")) {   // Latest, as listed: "post:publication ..."
+    if (!articles::loaded) articles::load(); bool sp = false;
+    for (auto &k : articles::latest()) { printf("%s%s:%s", sp ? " " : "", k.p->id.c_str(), k.s->title.c_str()); sp = true; }
+    printf("\n"); return;
+  }
+  if (is("articlesscreen")) {   // which of the Articles screens is on top, and the sheet's rows and outline when it is up
+    ui::Screen *t = ui::top(); const char *n = t == &articlesui::sourcesScreen ? "hub" : t == &articlesui::postsScreen ? "posts" : t == &articlesui::latestScreen ? "latest" : t == &articlesui::keptScreen ? "kept" : t == &articlesui::gatedScreen ? "gated" : t == &articlesui::settingsScreen ? "settings" : t == &reader::pageScreen ? "page" : t == &info::portalScreen ? "portal" : "other";
+    printf("screen=%s", n);
+    if (ui::overlay == &articlesui::sheet) { articlesui::sheet.build(); printf(" sheet=%s focus=%d rows=", articlesui::sheet.pid.c_str(), articlesui::sheet.focus); for (auto &r : articlesui::sheet.rows) printf("%s%s%s;", r.label, r.value.empty() ? "" : ":", r.value.empty() ? "" : "size"); }
+    if (articlesui::Lister *l = dynamic_cast<articlesui::Lister *>(t)) printf(" page=%d/%d focus=%d", l->page + 1, l->pageCount(), l->focus);
+    printf("\n"); return;
+  }
+  if (is("article")) {   // the open post as the reader sets its head and end card
+    const book::Article &a = book::art; if (!book::bk.isOpen() || !a.on) { printf("article=none\n"); return; }
+    printf("pub=%s|sub=%s|by=%s|when=%s|next=%s|kept=%d\n", a.pub.c_str(), a.sub.c_str(), a.author.c_str(), a.when.c_str(), a.nextTitle.c_str(), (int)(book::articleKeep && book::articleKeep(book::bk.path, false))); return;
+  }
+  if (is("last")) { printf("last=%d|%s|%s|%d\n", last.valid ? last.kind : -1, last.title.c_str(), last.detail.c_str(), last.pct); return; }   // what Home's continue card offers
   if (is("manga")) {   // every series and its chapters: "title|chapter:flags:got/ready/pages:read ..."
     if (!manga::loaded) manga::load();
     for (auto &se : manga::all) {
@@ -482,11 +506,11 @@ int main(int argc, char **argv) {
   spotify::command = [](int c) {
     if (c == spotify::TOGGLE) now.playing = !now.playing; else if (c == spotify::VOL_UP) now.volume = now.volume > 90 ? 100 : now.volume + 10; else if (c == spotify::VOL_DOWN) now.volume = now.volume < 10 ? 0 : now.volume - 10;
     else now.posSec = 0;
-  }; home::openLastBook = [] { if (last.kind == 1) mangaui::openLast(); else reader::openLast(); };
+  }; home::openLastBook = [] { if (last.kind == 1) mangaui::openLast(); else if (last.kind == 2) articlesui::openLast(); else reader::openLast(); };
   settings::sub[settings::R_WIFI] = &network::wifiScreen; settings::sub[settings::R_LOCATION] = &network::locationScreen;
   network::connect = [](const std::string &ssid, const std::string &) { st.wifi = true; snprintf(st.ssid, sizeof st.ssid, "%s", ssid.c_str()); };
   network::forget = [] { st.wifi = false; st.ssid[0] = 0; };
-  settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen; settings::sub[settings::R_MANGA] = &mangaui::settingsScreen;
+  settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen; settings::sub[settings::R_MANGA] = &mangaui::settingsScreen; settings::sub[settings::R_ARTICLES] = &articlesui::settingsScreen;
   book::shelfSetup(); shelf::fetch = syncUrl.empty() ? simFetch : curlFetch;
   if (!syncUrl.empty()) { cloud::http = curlHttp; if (!cloud::configure(syncUrl, syncKey)) { fprintf(stderr, "sim: -sync needs an https address and a key of 24-128 characters\n"); return 2; } }
   else if (!cloudDir.empty()) { cloud::http = simHttp; cloud::configure("https://sim.cloud", "simulated-home-key-0123456789"); }
