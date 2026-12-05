@@ -276,7 +276,7 @@ struct Library : Paged {
     navHeader("Manga", n ? width(F22, hb) + 16 : 0);
     if (!hal::board().card) { message(IC_HARD_DRIVE, "Insert a microSD card", "Manga is kept on the card."); return; }
     if (!cloud::on()) { message(IC_GLOBE, "Connect to the Portal", "Series you follow in the Portal come here. Settings > Portal."); return; }
-    if (!n) { message(IC_PANELS_TOP_LEFT, "No series yet", "Follow series in the Portal, under Manga."); return; }
+    if (!n) { message(IC_MANGA_PANELS, "No series yet", "Follow series in the Portal, under Manga."); return; }
     int per = perPage();
     for (int k = 0; k < per && page * per + k < n; k++) {
       const manga::Series &s = manga::all[page * per + k]; Rect r = slot(k); card(r);

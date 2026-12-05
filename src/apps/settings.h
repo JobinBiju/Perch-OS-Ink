@@ -36,7 +36,7 @@ struct Settings : Paged {
       case R_BRIGHT: snprintf(b, sizeof b, "%d%%", cfg.bright * 100 / 255); rowValue(y, IC_SUN, "Brightness", b, last); break;
       case R_BATTERY: snprintf(b, sizeof b, "%d%%", st.batPct); rowValue(y, batteryIcon(), "Battery", b, last); break;
       case R_STORAGE: rowValue(y, IC_HARD_DRIVE, "Storage", hal::board().card ? "SD card" : "Internal", last); break;
-      case R_MANGA: { static const char *const C[] = {"Every 6 hours", "Nightly", "Off"}; rowValue(y, IC_PANELS_TOP_LEFT, "Manga", C[cfg.mangaCheck % 3], last); break; }
+      case R_MANGA: { static const char *const C[] = {"Every 6 hours", "Nightly", "Off"}; rowValue(y, IC_MANGA_PANELS, "Manga", C[cfg.mangaCheck % 3], last); break; }
       case R_PORTAL: rowValue(y, IC_GLOBE, "Portal", st.wifi ? "perch.local" : "Offline", last); break;
       case R_ABOUT: rowValue(y, IC_INFO, "About", "", last); break;
     }

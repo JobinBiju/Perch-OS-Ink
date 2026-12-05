@@ -9,7 +9,7 @@ namespace home {
 using namespace ui;
 
 struct App { const char *name, *icon; };
-static const App APPS[] = {{"Books", IC_BOOK_OPEN}, {"Weather", IC_CLOUD_SUN}, {"Spotify", IC_MUSIC}, {"Settings", IC_SETTINGS}, {"Photos", IC_IMAGE}, {"Manga", IC_PANELS_TOP_LEFT}, {"Articles", IC_NEWSPAPER}, {"Games", IC_DICE_5}};
+static const App APPS[] = {{"Books", IC_BOOK_OPEN}, {"Weather", IC_CLOUD_SUN}, {"Spotify", IC_MUSIC}, {"Settings", IC_SETTINGS}, {"Photos", IC_IMAGE}, {"Manga", IC_MANGA_PANELS}, {"Articles", IC_NEWSPAPER}, {"Games", IC_DICE_5}};
 static constexpr int NAPPS = 8, PER = 4;   // tiles a page
 Screen *target[NAPPS];        // the screen each tile opens; null until that app exists
 Screen *weatherTarget;        // the weather card opens the same screen as its tile

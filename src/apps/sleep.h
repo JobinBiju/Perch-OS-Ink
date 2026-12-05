@@ -18,7 +18,7 @@ struct Sleep : Screen {
     int n = store::getInt("manganew", 0); if (n <= 0) return;
     char b[32]; snprintf(b, sizeof b, n == 1 ? "1 new chapter" : "%d new chapters", n);
     int w = 16 + 24 + 10 + width(F22S, b) + 20, x = 24, y = H() - 24 - 48;
-    fillRound(x, y, w, 48, 24, WHITE); outline(x, y, w, 48, 24); icon(IC24, x + 16 + 12, y + 24, IC_PANELS_TOP_LEFT); text(F22S, x + 16 + 24 + 10, y + 24, b);
+    fillRound(x, y, w, 48, 24, WHITE); outline(x, y, w, 48, 24); icon(IC24, x + 16 + 12, y + 24, IC_MANGA_PANELS); text(F22S, x + 16 + 24 + 10, y + 24, b);
   }
   void draw() override { drawPage(); news(); }
   void drawPage() {
