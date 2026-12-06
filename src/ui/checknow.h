@@ -67,7 +67,7 @@ struct CheckStop {
     if (!available) { on = false; return false; }
     if (e.arg == hal::ACT_SELECT) { if (on && e.type == Ev::Key) go(); return on; }
     int d = e.arg == hal::ACT_NEXT ? 1 : -1, n = p.count();
-    if (on) { if (d < 0) { on = false; p.focus = n ? n - 1 : -1; if (n) p.page = p.focus / p.perPage(); } invalidate(); return true; }
+    if (on) { if (d < 0) { on = false; p.focus = n ? n - 1 : -1; if (n) p.page = p.pageOf(p.focus); } invalidate(); return true; }
     if (d > 0 && ((p.focus >= 0 && p.focus == n - 1) || (!n && e.type == Ev::KeyLong))) { on = true; p.focus = -1; invalidate(); return true; }
     return false;
   }

@@ -12,6 +12,12 @@ namespace asleep {
 using namespace ui;
 
 struct Sleep : Screen {
+  // a book without a cover: a grey board the size its cover would be, and its initials large on a rounded plate of paper
+  static void standIn(const Rect &c, const std::string &name) {
+    fillRound(c.x, c.y, c.w, c.h, 6, LIGHT); outline(c.x, c.y, c.w, c.h, 6);
+    std::string in = initials(name); int cx = c.x + c.w / 2, cy = c.y + c.h / 2, tw = width(F84X, in, -3), pw = tw + 24 > 160 ? tw + 24 : 160;
+    fillRound(cx - pw / 2, cy - 50, pw, 100, 16, WHITE); text(F84X, cx, cy, in, CENTER, BLACK, -3);
+  }
   bool grey() const override { return true; }   // the cover's greys; this frame is refreshed in full anyway
   // new manga chapters that arrived while asleep, in a pill at the foot (none until the Manga app is next opened)
   void news() {
@@ -41,12 +47,12 @@ struct Sleep : Screen {
     if (b.kind == 2) snprintf(pc, sizeof pc, "%s \xc2\xb7 %d%%", fit(F22, b.detail, 280).c_str(), b.pct);   // a post has no cover: its title, and its publication where a book's chapter is
     if (p) {   // no cover: the stand-in across the width, the title and progress under it
       Rect c{24, 24, 432, 648};
-      cover(c, name, F44B, "");
+      standIn(c, name);
       text(F28B, 24, 704, fit(F28B, b.title, 432));
       text(F22, 24, 744, pc); text(F22, 456, 744, "Asleep", RIGHT);
     } else {   // the cover full height on the left, the book beside it
       Rect c{24, 24, 288, 432};
-      cover(c, name, F44B, "");
+      standIn(c, name);
       int x = 344, w = W() - x - 24, y = 72; std::string lines[3]; int n = wrap(F28B, b.title, w, 3, lines);
       for (int i = 0; i < n; i++, y += 36) text(F28B, x, y, lines[i]);
       y += 16; bar(x, y, w, b.pct); y += 40; text(F24, x, y, pc);

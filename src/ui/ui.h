@@ -154,13 +154,19 @@ inline std::string lastMangaCover(bool big = false) {
   return std::string(hal::board().card->root()) + "/manga/" + last.path.substr(6, sl - 6) + (big ? "/cover.pv" : "/cover.pl");
 }
 // the cover, or a stand-in: the title's initials on light grey
-inline void cover(const Rect &r, const std::string &title, const Font &f, const std::string &book = "") {
-  if (!book.empty() && coverImage(r, book)) return;
+inline std::string initials(const std::string &title) {   // the first letters of the first two words, in capitals
   std::string in; bool start = true;
   for (char c : title) { if (c == ' ') start = true; else if (start) { if (c >= 'a' && c <= 'z') c -= 32; if (c >= 'A' && c <= 'Z' && in.size() < 2) in += c; start = false; } }
+  return in;
+}
+inline void cover(const Rect &r, const std::string &title, const Font &f, const std::string &book = "") {
+  if (!book.empty() && coverImage(r, book)) return;
+  std::string in = initials(title);
   fillRound(r.x, r.y, r.w, r.h, 6, LIGHT); outline(r.x, r.y, r.w, r.h, 6);
-  int tw = width(f, in); fill(r.x + r.w / 2 - tw / 2 - 4, r.y + r.h / 2 - f.px / 2 - 2, tw + 8, f.px + 4, WHITE);   // paper under the letters keeps them crisp
-  text(f, r.x + r.w / 2, r.y + r.h / 2, in, CENTER);
+  // the letters straight on the grey, as designed, with a rim of paper one pixel wide (see tile(), below)
+  int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+  for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) if (dx || dy) text(f, cx + dx, cy + dy, in, CENTER, WHITE);
+  text(f, cx, cy, in, CENTER);
 }
 // a publication's tile: the first letter of its name on light grey, where a book has its cover; paper under the
 // letter, as under a cover's initials
@@ -252,20 +258,25 @@ struct Paged : Screen {
   virtual int dotsX() { return W() / 2; }
   virtual Rect focusRect(int k) { return slot(k); }
 
-  int pages() { int n = count(), per = perPage(); return n ? (n + per - 1) / per : 1; }
+  // A page holds perPage() items unless a screen says otherwise (the library's folder rows are half a book's height):
+  // then it gives the three below, and slot(k) is still the k-th item of the page shown.
+  virtual int pages() { int n = count(), per = perPage(); return n ? (n + per - 1) / per : 1; }
+  virtual int firstOn(int pg) { return pg * perPage(); }
+  virtual int pageOf(int i) { return i / perPage(); }
+  int shownOn(int pg) { int n = count() - firstOn(pg), next = pg + 1 < pages() ? firstOn(pg + 1) - firstOn(pg) : n; return n < 0 ? 0 : n < next ? n : next; }
   void clamp() { if (page >= pages()) page = pages() - 1; if (page < 0) page = 0; if (focus >= count()) focus = -1; }
   void turn(int d) { int p = page + d; if (p >= 0 && p < pages()) { page = p; invalidate(); } }
   // dots and the focus outline: call at the end of draw()
   void drawPaging() {
     int n = pages(), cy = dotsY(), x = dotsX() - (n * 14 + (n - 1) * 10) / 2;
     if (n > 1) for (int i = 0; i < n; i++, x += 24) { if (i == page) cv.fillCircle(x + 7, cy, 7, BLACK); else outline(x, cy - 7, 14, 14, 7); }
-    if (focus >= 0 && focus / perPage() == page) { Rect r = focusRect(focus % perPage()); outline(r.x, r.y, r.w, r.h, 16, 4); }
+    if (focus >= 0 && pageOf(focus) == page) { Rect r = focusRect(focus - firstOn(page)); outline(r.x, r.y, r.w, r.h, 16, 4); }
   }
   void moveFocus(int d) {
-    int per = perPage(), n = count(); if (!n) return;
-    if (focus < 0) focus = d > 0 ? page * per : (page * per + per - 1 < n ? page * per + per - 1 : n - 1);
+    int n = count(); if (!n) return;
+    if (focus < 0) focus = d > 0 ? firstOn(page) : firstOn(page) + shownOn(page) - 1;
     else { focus += d; if (focus >= n) focus = n - 1; }   // moving above the first item puts the outline away
-    if (focus >= 0) page = focus / per;
+    if (focus >= 0) page = pageOf(focus);
     invalidate();
   }
   bool onEvent(const Event &e) override {
@@ -282,7 +293,7 @@ struct Paged : Screen {
     if (e.type == Ev::Swipe && e.arg == DIR_DOWN) { turn(-1); return true; }
     if (e.type == Ev::Tap) {
       if (pages() > 1 && e.y >= dotsY() - 24 && e.y < dotsY() + 24 && e.x >= dotsX() - 80 && e.x < dotsX() + 80) { page = (page + 1) % pages(); invalidate(); return true; }
-      for (int k = 0; k < perPage() && page * perPage() + k < count(); k++) if (inside(slot(k), e.x, e.y)) { activate(page * perPage() + k); return true; }
+      for (int k = 0, n = shownOn(page); k < n; k++) if (inside(slot(k), e.x, e.y)) { activate(firstOn(page) + k); return true; }
     }
     return false;
   }

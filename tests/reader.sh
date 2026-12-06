@@ -222,9 +222,9 @@ is "$(field "$L" folders)" "Classics:1" "a folder and its count; a dot folder is
 is "$(echo "$L" | grep '^shown=' | cut -d= -f2)" "[Classics]|Apple|The Zebra" "folders first, then the books outside them, by title when none was opened"
 is "$(echo "$($FO open:books tap:200,200 lib)" | grep '^shown=' | cut -d= -f2)" "Mango" "a folder shows its own books"
 # the order: Author goes by author, Title ignores "The", and the choice is kept
-$FO open:books tap:690,88 tap:100,272 >/dev/null
+$FO open:books tap:690,88 tap:400,372 >/dev/null
 is "$(echo "$($FO open:books lib)" | grep '^lib=' | cut -d= -f2)" "Classics/Mango|The Zebra|Apple" "sorted by author, and the order is kept"
-$FO open:books tap:690,88 tap:100,192 >/dev/null
+$FO open:books tap:690,88 tap:400,300 >/dev/null
 is "$(echo "$($FO open:books lib)" | grep '^lib=' | cut -d= -f2)" "Apple|Classics/Mango|The Zebra" "sorted by title, \"The\" set aside"
 # search: every word, in the title or the author, case ignored, across folders
 is "$(echo "$($FO open:books search:mango lib)" | grep '^shown=' | cut -d= -f2)" "Mango" "a search finds a book in a folder"

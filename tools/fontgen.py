@@ -25,7 +25,7 @@ for px, weights in ((20, ["", "M", "S", "B"]), (22, ["", "M", "S", "B"]), (24, [
     for w in weights: SPECS.append((f"F{px}{w}", JAKARTA, px, W[w], 14))
 SPECS += [("F14M", JAKARTA, 14, 500, 14), ("F16S", JAKARTA, 16, 600, 14)]   # the continue-reading card's caption and its chapter and percent
 SPECS += [("F44B", JAKARTA, 44, 700, 24, ASCII + ["°"]), ("F52B", JAKARTA, 52, 700, 24, DIGITS)]
-SPECS += [(f"F{px}X", JAKARTA, px, 800, 32, DIGITS) for px in (72, 84, 104, 112)]
+SPECS += [(f"F{px}X", JAKARTA, px, 800, 32, DIGITS + (list("ABCDEFGHIJKLMNOPQRSTUVWXYZ") if px == 84 else [])) for px in (72, 84, 104, 112)]   # 84 has capitals too: the initials on the sleep screen
 SPECS += [(f"F{px}B", JAKARTA, px, 700, 32, DIGITS) for px in (116, 128)]   # the Home clock, landscape and portrait
 # Reader typefaces: prefix, then the files for regular, italic, bold and bold italic. A variable font is one file for
 # both weights; "@slant" after a file leans the upright for a family that has no italic. The order is the order of
