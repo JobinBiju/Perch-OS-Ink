@@ -60,6 +60,18 @@ is "$($M $K key:next key:select key:next key:next key:select articlesscreen arti
 is "$($M $P tap:240,320 articlesscreen key:select articlesscreen | tr '\n' ' ')" "screen=gated screen=posts page=1/1 focus=-1 " "a locked post explains itself"
 # asked for, a post is fetched; kept, it stays when the service stops listing it, and the others go
 is "$($M articlesask:101 articles | head -1)" "The Paper*|105:here:new 104:gate 103:here:new 102:here:new 101:here:new" "a post asked for is fetched"
+# converted again by the service ("v" in its list), a post already here is fetched again, in the same file, so its place
+# is kept; its pictures and writer come again with it
+cp "$T/cloud/articles/$A.json" "$T/a.json"; text "Post 102, converted again" > "$T/cloud/articles/$A/102.txt"
+sed -i.bak 's/{"p":"102"/{"v":1,"p":"102"/' "$T/cloud/articles/$A.json"
+is "$($M articlesrecheck articles | head -1)" "The Paper*|105:here:new 104:gate 103:here:new 102:here:new 101:here:new" "a post converted again is still here"
+grep -q "converted again" "$D/art-102.txt" || { echo "articles test: a post converted again is fetched again"; exit 1; }
+grep -q '^pv 102 1 1$' "$D/source" || { echo "articles test: the conversion fetched is remembered"; exit 1; }
+N1=$(grep -c "/post/102/text" "$T/cloud/articles/fetched.log"); $M articlesrecheck >/dev/null
+[ "$(grep -c "/post/102/text" "$T/cloud/articles/fetched.log")" = "$N1" ] || { echo "articles test: a post is fetched again once per conversion"; exit 1; }
+mv "$T/a.json" "$T/cloud/articles/$A.json"; rm -f "$T/cloud/articles/$A.json.bak"; text "Post 102" > "$T/cloud/articles/$A/102.txt"
+$M articlesrecheck >/dev/null   # back as it was: its list without a "v" is another conversion, so the first words come again
+grep -q "converted again" "$D/art-102.txt" && { echo "articles test: back to the first conversion"; exit 1; }
 $M articleskeep:102 >/dev/null
 printf '{"items":[%s,%s]}' "$(post 106 'Post six' 1795390006 800 0 0)" "$(post 105 'Post five' 1795390005 900 0 0 | sed 's/"by"/"sub":"What the fifth post is about","by"/')" > "$T/cloud/articles/$A.json"; text "Post 106" > "$T/cloud/articles/$A/106.txt"
 is "$($M articlesrecheck articles | head -1)" "The Paper*|106:here:new 105:here:new 102:here:kept:new" "a kept post outlives the feed; the others leave the device"

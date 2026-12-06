@@ -37,9 +37,9 @@ static constexpr int FAILS = 3, MAX_POSTS = 40, MAX_LATEST = 20;
 static const int NEWEST[4] = {3, 5, 10, 0};   // cfg.articlesNewest picks one
 inline int newest() { return NEWEST[cfg.articlesNewest & 3]; }
 static constexpr uint32_t LIST_EVERY_MS = 15 * 60000, POSTS_EVERY_S = 3 * 3600, OPENED_EVERY_S = 10 * 60;
-enum : int { WANT = 1, FAILED = 2, KEEP = 4, NOPICS = 8, GONE = 16, NOFACE = 32 };   // NOFACE: the service has no picture of its writer;   // NOPICS: the service has no pack for it, whatever its count said; GONE: removed here by the reader, so it is not fetched again unasked
+enum : int { WANT = 1, FAILED = 2, KEEP = 4, NOPICS = 8, GONE = 16, NOFACE = 32, REDO = 64 };   // REDO: the service has converted it again since the copy here was made, so it is fetched again;   // NOFACE: the service has no picture of its writer;   // NOPICS: the service has no pack for it, whatever its count said; GONE: removed here by the reader, so it is not fetched again unasked
 
-struct Post { std::string id, title, by, sub; uint32_t date = 0; int words = 0, pics = 0, gate = 0, flags = 0; bool here = false; };   // here: its text is on the device
+struct Post { std::string id, title, by, sub; uint32_t date = 0; int words = 0, pics = 0, gate = 0, flags = 0, v = 0, got = 0; bool here = false; };   // v: the service's conversion of it, got: the one here   // here: its text is on the device
 struct Source { std::string id, kind, title; bool fav = false; uint32_t checked = 0, tried = 0; bool retried = false, asked = false; std::vector<Post> posts; };   // posts newest first; checked: its list last came, tried: last asked for in vain, asked: by the button
 // (the last three not kept)
 std::vector<Source> all; bool loaded = false, changed = false, want = false, listed = false, fresh = false;
@@ -83,6 +83,7 @@ inline void save(const Source &s) {
   fprintf(f, "title %s\nkind %s\nfav %d\nchecked %lu\n", s.title.c_str(), s.kind.c_str(), (int)s.fav, (unsigned long)s.checked);
   for (auto &p2 : s.posts) fprintf(f, "po %s %lu %d %d %d %d\t%s\t%s\n", p2.id.c_str(), (unsigned long)p2.date, p2.words, p2.pics, p2.gate, p2.flags, p2.by.c_str(), p2.title.c_str());
   for (auto &p2 : s.posts) if (!p2.sub.empty()) fprintf(f, "ps %s\t%s\n", p2.id.c_str(), p2.sub.c_str());
+  for (auto &p2 : s.posts) if (p2.v || p2.got) fprintf(f, "pv %s %d %d\n", p2.id.c_str(), p2.v, p2.got);
   if (!fclose(f)) { remove(p.c_str()); rename(tmp.c_str(), p.c_str()); } else remove(tmp.c_str());
 }
 inline bool readSource(const std::string &id, Source &s) {
@@ -99,6 +100,10 @@ inline bool readSource(const std::string &id, Source &s) {
       if (sscanf(line + 3, "%47s %lu %d %d %d %d", pid, &date, &p.words, &p.pics, &p.gate, &p.flags) < 6 || !safeId(pid)) continue;
       char *t2 = strchr(t1 + 1, '\t'); if (!t2) continue; *t2 = 0;
       p.id = pid; p.date = date; p.by = t1 + 1; p.title = t2 + 1; p.here = isText(textPath(s, p)); s.posts.push_back(p);
+    }
+    else if (!strncmp(line, "pv ", 3)) {   // which conversion of a post the service has, and which is here
+      char pid[48] = ""; int v = 0, got = 0; if (sscanf(line + 3, "%47s %d %d", pid, &v, &got) < 3) continue;
+      for (auto &p : s.posts) if (p.id == pid) { p.v = v; p.got = got; }
     }
     else if (!strncmp(line, "ps ", 3)) {   // a subtitle, for a post already read above
       char *t1 = strchr(line, '\t'); if (!t1) continue; *t1 = 0;
@@ -148,7 +153,7 @@ inline void refresh(Source *only = nullptr) {
 inline bool listsDone() { return !want || !fresh; }
 inline bool listsFailed() { return fresh || !err.compare(0, 13, "articles list") || !err.compare(0, 5, "posts"); }
 inline void ask(Source &s, Post &p) { if (p.gate) return; p.flags = (p.flags | WANT) & ~(FAILED | GONE); fails.erase(p.id); save(s); want = true; changed = true; }
-inline void removePost(Source &s, Post &p) { remove(textPath(s, p).c_str()); remove(picsPath(s, p).c_str()); remove(facePath(s, p).c_str()); p.here = false; p.flags = (p.flags & ~(WANT | FAILED | KEEP | NOPICS | NOFACE)) | GONE; }
+inline void removePost(Source &s, Post &p) { remove(textPath(s, p).c_str()); remove(picsPath(s, p).c_str()); remove(facePath(s, p).c_str()); p.here = false; p.flags = (p.flags & ~(WANT | FAILED | KEEP | NOPICS | NOFACE | REDO)) | GONE; }
 inline void keep(Source &s, Post &p, bool on) { if (on) { p.flags |= KEEP; if (!p.here) { ask(s, p); return; } } else p.flags &= ~KEEP; save(s); changed = true; }
 inline void forget(Source &s, Post &p) { removePost(s, p); save(s); changed = true; }   // off the device; it can be fetched again while it is listed
 
@@ -177,14 +182,15 @@ inline void applyPosts(Source &s, const std::string &out) {
   std::vector<Post> in; std::string it;
   while (cloud::nextItem(out, at, it) && (int)in.size() < MAX_POSTS) {
     Post p; p.id = cloud::str(it, "p"); if (!safeId(p.id)) continue;
-    long v = 0; cloud::unum(it, "date", p.date); if (cloud::num(it, "words", v)) p.words = (int)v; if (cloud::num(it, "pics", v)) p.pics = (int)v; if (cloud::num(it, "gate", v)) p.gate = (int)v;
+    long v = 0; cloud::unum(it, "date", p.date); if (cloud::num(it, "words", v)) p.words = (int)v; if (cloud::num(it, "pics", v)) p.pics = (int)v; if (cloud::num(it, "gate", v)) p.gate = (int)v; if (cloud::num(it, "v", v)) p.v = (int)v;
     p.title = clean(cloud::str(it, "title"), 160); p.by = clean(cloud::str(it, "by"), 60); p.sub = clean(cloud::str(it, "sub"), 240); in.push_back(p);
   }
   std::stable_sort(in.begin(), in.end(), [](const Post &a, const Post &b) { return a.date > b.date; });
   int fresh2 = 0;
   for (auto &p : in) {
     auto was = std::find_if(s.posts.begin(), s.posts.end(), [&](const Post &o) { return o.id == p.id; });
-    if (was != s.posts.end()) { p.flags = was->flags; p.here = was->here; if (p.gate) p.flags &= ~WANT; }
+    if (was != s.posts.end()) { p.flags = was->flags; p.here = was->here; p.got = was->got; if (p.gate) p.flags &= ~WANT; }
+    if (p.here && !p.gate && p.got != p.v && !(p.flags & REDO)) { p.flags = (p.flags | WANT | REDO) & ~(FAILED | NOPICS | NOFACE); fails.erase(p.id); }   // converted again: the copy here is replaced, its place kept
     if (s.fav && fresh2 < newest() && !p.gate && !p.here && !(p.flags & (FAILED | GONE))) p.flags |= WANT;   // a favourite's newest come by themselves
     if (!p.gate) fresh2++;
   }
@@ -207,7 +213,7 @@ inline bool isFace(const std::string &p) { FILE *f = fopen(p.c_str(), "rb"); if 
 struct Next { Source *s = nullptr; Post *p = nullptr; };
 inline Next nextPost() {
   Next n;
-  for (auto &s : all) for (auto &p : s.posts) if ((p.flags & WANT) && !(p.flags & FAILED) && !p.gate && (!p.here || needPics(s, p) || needFace(s, p))) { if (!n.p || p.date > n.p->date) n = {&s, &p}; }
+  for (auto &s : all) for (auto &p : s.posts) if ((p.flags & WANT) && !(p.flags & FAILED) && !p.gate && (!p.here || (p.flags & REDO) || needPics(s, p) || needFace(s, p))) { if (!n.p || p.date > n.p->date) n = {&s, &p}; }
   return n;
 }
 // one request; true when there may be more to do
@@ -239,9 +245,15 @@ inline bool pass() {
   if (!shelf::fetch) return false;
   Next n = nextPost(); if (!n.p) return false;
   std::string base = cloud::url + "/v1/articles/" + n.s->id + "/post/" + n.p->id; mkdir(root().c_str(), 0755); mkdir(dirOf(*n.s).c_str(), 0755);
-  if (!n.p->here) {
+  if (!n.p->here || (n.p->flags & REDO)) {   // the words; again, the reader's place is kept under the file's name
     std::string dst = textPath(*n.s, *n.p), part = dst + ".part"; int code = shelf::fetch(base + "/text", cloud::key, part); vol();
-    if (code == 200 && isText(part)) { remove(dst.c_str()); if (!rename(part.c_str(), dst.c_str())) { n.p->here = true; save(*n.s); changed = true; return true; } }
+    if (code == 200 && isText(part)) {
+      remove(dst.c_str());
+      if (!rename(part.c_str(), dst.c_str())) {
+        if (n.p->flags & REDO) { remove(picsPath(*n.s, *n.p).c_str()); remove(facePath(*n.s, *n.p).c_str()); n.p->flags &= ~REDO; }   // its pictures and writer come again too
+        n.p->here = true; n.p->got = n.p->v; save(*n.s); changed = true; return true;
+      }
+    }
     remove(part.c_str()); err = "post " + std::to_string(code);
     if (++fails[n.p->id] >= FAILS) { n.p->flags |= FAILED; save(*n.s); changed = true; }
     return true;
