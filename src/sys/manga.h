@@ -41,6 +41,7 @@ namespace manga {
 
 static constexpr int KEEP_READ = 3, MAX_PAGES = 200, FAILS = 3;
 static constexpr uint32_t LIST_EVERY_MS = 15 * 60000, CHAPTERS_EVERY_S = 6 * 3600, OPENED_EVERY_S = 10 * 60;
+static constexpr int LOOK = 2;   // the way pages are prepared: 2, darker greys (gamma 1.8)
 static constexpr int PW = 480, PH = 800, LW = 800, LH = 480;   // the page upright; the screen sideways
 static constexpr int MAX_TALL = 4000, OVERLAP = 40;   // a page sideways, at the full width: as tall as it comes, read a screen at a time
 
@@ -143,6 +144,16 @@ inline void load() {
     for (auto &id : ids) { Series s; if (readSeries(id, s)) all.push_back(s); }
   }
   std::sort(all.begin(), all.end(), [](const Series &a, const Series &b) { return a.title < b.title; });
+  // once, when the way pages are prepared changes (LOOK): chapters not read yet are fetched again, so they get the new
+  // look; their places are kept. Finished chapters stay as they are.
+  if (store::getInt("mangalook", 1) < LOOK) {
+    for (auto &s : all) {
+      bool any = false;
+      for (auto &c : s.chapters) if (c.got > 0 && !place(c.id).done) { rmTree(chapterDir(s, c)); c.flags = (c.flags | WANT) & ~FAILED; count(s, c); any = true; }
+      if (any) { save(s); want = true; changed = true; }
+    }
+    store::setInt("mangalook", LOOK); store::save();
+  }
 }
 inline Series *find(const std::string &id) { for (auto &s : all) if (s.id == id) return &s; return nullptr; }
 // chapters not read yet that are on the card whole

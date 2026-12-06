@@ -130,5 +130,15 @@ is "$($N net:0 open:manga tap:428,80 net:1 work:1 said shot:$R/m-failed.png)" "s
 is "$($N net:0 open:manga tap:428,80 ms:30000 work:1 said ms:20000 work:1 said | tr '\n' ' ')" "said=Checking… said=Couldn't check " "a check with no answer gives up after 45 s"
 rm "$R/cloud/down"
 echo "wifion 0" >> "$R/root/perch.cfg"; is "$($N open:manga tap:428,80 said)" "said=No Wi-Fi" "with the radio off there is nothing to wait for"
+# when the way pages are prepared changes, chapters not read yet are fetched again, once; a finished one stays
+L="$T/look"; mkdir -p "$L/root" "$L/card" "$L/cloud/manga"; cp sim-data/manga/page.pg sim-data/manga/cover.pg "$L/cloud/manga/"
+printf '{"items":[{"id":"%s","title":"Sample Series","t":1795300000}]}' $A > "$L/cloud/manga/index.json"
+printf '{"items":[%s,%s]}' "$(ch $C3 3 3 1795390000)" "$(ch $C2 2 2 1795200000)" > "$L/cloud/manga/$A.json"
+ML="$SIM -root $L/root -card $L/card -keep -cloud $L/cloud"
+$ML mangacheck mangaask:2 >/dev/null; $ML mangadone:2 >/dev/null
+sed -i.x 's/^mangalook .*/mangalook 1/' "$L/root/perch.cfg"
+is "$($SIM -root $L/root -card $L/card -keep manga)" "series=Sample Series|cover 3:1:0/0/3:0 2:1:2/2/2:read" "an unread chapter is dropped to be fetched again, a finished one kept"
+is "$($ML mangacheck manga)" "series=Sample Series|cover 3:1:3/3/3:0 2:1:2/2/2:read" "and it comes back"
+grep -q '^mangalook 2$' "$L/root/perch.cfg" || { echo "manga test: the new look is remembered, so it happens once"; exit 1; }
 [ -z "$SHOTS" ] || cp "$R"/m-*.png "$SHOTS/"
 echo "manga tests passed"
