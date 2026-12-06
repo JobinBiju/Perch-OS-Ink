@@ -685,11 +685,10 @@ static void uiStep() {
   ui::flush();
 }
 
-static bool reading() { return ui::top() == &reader::pageScreen || ui::top() == &mangaui::viewer; }
 // one short turn (about 40 ms) of preparing manga pages, once nobody has touched for a moment; the loop runs it, and so
 // does the wait for a request (netPump), so pages are prepared while the next one downloads
 static void mangaPrep() {
-  if (!sticky.card || ui::overlay || finger.down || millis() - lastUser <= (reading() ? 45000u : 1500u) || !manga::busy()) return;
+  if (!sticky.card || ui::overlay || finger.down || millis() - lastUser <= 1500 || !manga::busy()) return;
   files(); uint32_t t = millis(); bool did = manga::prepareOne(); if (millis() - t > 250) Serial.printf("slow: preparing a manga page took %lu ms\n", (unsigned long)(millis() - t));
   if (did) { lastActive = millis(); if (manga::changed) { manga::changed = false; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); } }
 }
