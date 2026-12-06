@@ -657,6 +657,7 @@ void setup() {
   if (woke) { uint32_t t0 = millis(); while (keys.held() && millis() - t0 < 3000) delay(10); delay(30); xSemaphoreTake(touchLock, portMAX_DELAY); nKeyWaiting = 0; xSemaphoreGive(touchLock); Serial.println("woke from sleep"); }   // the press that woke it is not also a command
   Serial.printf("up %lu ms after reset (setup began at %lu, first screen sent at %lu)\n", (unsigned long)millis(), (unsigned long)began, (unsigned long)drawAt);
   lastActive = lastUser = millis(); net::pump = uiStep; net::filesReady = files;
+  net::fullSpeed = [] { if (slow) { slow = false; setCpuFrequencyMhz(240); } };   // a request's handshake at 80 MHz takes three times as long
   Serial.println("ready. serial lines: r (turn), f (full refresh), t (touch log), sleep, stay, wifi <name> <password>, sync <address> <key>, sync address <address>, sync off, tz <minutes east>, shelf, manga [check | get <n>]");
 }
 
@@ -717,6 +718,6 @@ void loop() {
   ui::flush();
   if (!stayAwake && cfg.sleepMin > 0 && millis() - lastActive > (uint32_t)cfg.sleepMin * 60000UL) goToSleep();
   // between touches the chip has little to do: a slower clock once nothing has happened for a few seconds
-  if (!slow && millis() - lastActive > 15000) { slow = true; setCpuFrequencyMhz(80); }   // not at once: the requests that follow a pause in use run at full speed
+  if (!slow && net::job.done && millis() - lastActive > 15000) { slow = true; setCpuFrequencyMhz(80); }   // not at once: the requests that follow a pause in use run at full speed
   delay(slow ? 25 : 8);
 }

@@ -80,12 +80,22 @@ inline void takeScan() {
 // A download goes to memory first, so the worker never touches the file system or the card: the caller writes the
 // file when the bytes are all there. The server's certificate is checked against the public authorities built into
 // the core (Mozilla's list), so the home key and the Spotify tokens only ever go to the server that was named.
-struct Job { const char *method = "GET"; std::string url, key, body, out, ctype = "application/json"; bool toMemory = false; uint8_t *data = nullptr; size_t len = 0; int code = -1; volatile bool done = true; };
-Job job; TaskHandle_t worker = nullptr; void (*pump)() = nullptr; void (*filesReady)() = nullptr;
+struct Job { const char *method = "GET"; std::string url, key, body, out, ctype = "application/json"; bool toMemory = false; uint8_t *data = nullptr; size_t len = 0; int code = -1; uint32_t tlsMs = 0; volatile bool done = true; };
+Job job; TaskHandle_t worker = nullptr; void (*pump)() = nullptr; void (*fullSpeed)() = nullptr; void (*filesReady)() = nullptr;
 static constexpr size_t MAX_DOWNLOAD = 6u << 20;
 inline void transfer() {   // on the worker
+  // the handshake (with the certificate check) is most of a short request: the radio's power saving is off for it, as
+  // dozing between its round trips multiplies them; the board keeps the full clock while a job is out (fullSpeed)
+  bool dozed = ::WiFi.getSleep(); ::WiFi.setSleep(false);
   WiFiClientSecure c; c.useBuiltinCACertBundle(); HTTPClient h; h.setTimeout(15000); h.setConnectTimeout(8000);
-  if (!h.begin(c, job.url.c_str())) { job.code = -1; return; }
+  job.tlsMs = 0;
+  size_t hs = job.url.find("://"), he = hs == std::string::npos ? hs : job.url.find_first_of("/:?", hs + 3);
+  if (hs != std::string::npos && !job.url.compare(0, 8, "https://")) {   // connected here, so the log can say what the handshake took; HTTPClient goes on with this connection
+    uint32_t t = millis(); std::string host = job.url.substr(hs + 3, he == std::string::npos ? std::string::npos : he - hs - 3);
+    if (!c.connect(host.c_str(), 443, 8000)) { job.code = -2; ::WiFi.setSleep(dozed); return; }
+    job.tlsMs = millis() - t;
+  }
+  if (!h.begin(c, job.url.c_str())) { job.code = -1; ::WiFi.setSleep(dozed); return; }
   if (!job.key.empty()) h.addHeader("Authorization", ("Bearer " + job.key).c_str());
   if (!job.body.empty()) h.addHeader("Content-Type", job.ctype.c_str());
   else if (strcmp(job.method, "GET")) h.addHeader("Content-Length", "0");   // Spotify answers 411 to a bodiless PUT or POST without it
@@ -95,23 +105,24 @@ inline void transfer() {   // on the worker
     int size = h.getSize(); WiFiClient *st = h.getStreamPtr(); uint32_t idle = millis();
     if (size <= 0 || (size_t)size > MAX_DOWNLOAD || !(job.data = (uint8_t *)ps_malloc(size))) code = -4;
     else {
-      ::WiFi.setSleep(false);   // the radio's power saving costs most of the speed; off for the length of the download
       while (h.connected() && job.len < (size_t)size && millis() - idle < 15000) {
         size_t n = st->available(); if (!n) { delay(1); continue; }
         int r = st->read(job.data + job.len, n > (size_t)size - job.len ? (size_t)size - job.len : n); if (r > 0) { job.len += r; idle = millis(); }
       }
-      ::WiFi.setSleep(true); if (job.len != (size_t)size) code = -3;
+      if (job.len != (size_t)size) code = -3;
     }
   }
   h.end(); job.code = code;
+  ::WiFi.setSleep(dozed);
 }
 inline void workerTask(void *) { for (;;) { ulTaskNotifyTake(pdTRUE, portMAX_DELAY); transfer(); job.done = true; } }
 inline int run(const char *what) {   // hand the job over and keep the screen alive until it is done
   if (!up()) return -1;
   if (!worker) xTaskCreatePinnedToCore(workerTask, "net", 12288, nullptr, 1, &worker, 0);
+  if (fullSpeed) fullSpeed();
   uint32_t t0 = millis(); job.code = -1; job.out.clear(); job.data = nullptr; job.len = 0; job.done = false; xTaskNotifyGive(worker);
   while (!job.done) { if (pump) pump(); delay(5); }
-  Serial.printf("net: %s %s -> %d in %lu ms\n", what, job.url.substr(8, job.url.find('?') == std::string::npos ? 60 : job.url.find('?') - 8).c_str(), job.code, (unsigned long)(millis() - t0));
+  Serial.printf("net: %s %s -> %d in %lu ms (tls %lu, heap %u)\n", what, job.url.substr(8, job.url.find('?') == std::string::npos ? 60 : job.url.find('?') - 8).c_str(), job.code, (unsigned long)(millis() - t0), (unsigned long)job.tlsMs, (unsigned)ESP.getFreeHeap());
   return job.code;
 }
 inline int http(const char *method, const std::string &url, const std::string &key, const std::string &body, std::string &out) {
