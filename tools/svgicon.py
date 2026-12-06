@@ -107,11 +107,11 @@ def shapes(svg):
             v = _numbers(a["points"]); pts = list(zip(v[0::2], v[1::2])); out.append(pts + [pts[0]] if tag == "polygon" else pts)
     return out
 
-def render(svg, px, stroke=2.0):
-    k = px / 24 * SS; w = stroke * k; r = w / 2
+def render(svg, px, stroke=2.0, shift=0.0):   # shift: the whole drawing moved right and down by so much of a pixel
+    k = px / 24 * SS; w = stroke * k; r = w / 2; o = shift * SS
     im = Image.new("L", (px * SS, px * SS), 0); d = ImageDraw.Draw(im)
     for poly in shapes(svg):
-        pts = [(x * k, y * k) for x, y in poly]
+        pts = [(x * k + o, y * k + o) for x, y in poly]
         if len(pts) > 1: d.line(pts, fill=255, width=max(1, round(w)))
         for x, y in pts: d.ellipse([x - r, y - r, x + r, y + r], fill=255)   # round caps and joins
     return im.resize((px, px), Image.LANCZOS)

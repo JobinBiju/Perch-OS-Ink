@@ -51,6 +51,7 @@ for pre, reg, ital, bold, boldital, wreg, scale in READER:
 WEATHER = ["sun", "cloud-sun", "cloud", "cloud-fog", "cloud-drizzle", "cloud-rain", "cloud-snow", "cloud-lightning", "moon"]
 ICON_SETS = [(22, 2, None), (24, 2, None), (26, 2, None), (28, 2, None), (32, 2, None), (36, 1.75, None), (40, 1.75, None), (42, 2, None),
              (44, 1.75, None), (48, 1.75, None), (56, 1.6, None), (160, 1.75, ["bird"]), (100, 1.4, WEATHER), (112, 1.4, WEATHER)]   # 160: the mark on the startup screen
+BOXES = {"image", "manga-panels", "dice-5"}   # squares on the grid: see build_icons
 ICONS = sorted(os.path.splitext(os.path.basename(f))[0] for f in glob.glob(os.path.join(ROOT, "icons", "*.svg")))
 CODE = {n: 0xE000 + i for i, n in enumerate(ICONS)}
 
@@ -136,7 +137,11 @@ def build_icons(px, stroke, only):
     for n in ICONS:
         if only and n not in only: continue
         inner = re.search(r"<svg[^>]*>(.*)</svg>", open(os.path.join(ROOT, "icons", n + ".svg")).read(), re.S).group(1)
-        img = svgicon.render(inner, px, stroke).point(lambda v: 255 if v >= 128 else 0)
+        # A box drawn on the 24 grid has its lines centred between two pixels at most sizes, where a stroke of 2.9 px
+        # comes out as 2 (each side just under half covered) while curves beside it come out as 3. Those icons are
+        # drawn half a pixel over when the stroke is not a whole number of pixels, and so keep their weight.
+        wpx = stroke * px / 24; shift = 0.5 if n in BOXES and abs(wpx - round(wpx)) > 0.2 else 0.0
+        img = svgicon.render(inner, px, stroke, shift).point(lambda v: 255 if v >= 128 else 0)
         glyphs.append((CODE[n], px, 0, px, px, px, len(bits))); bits += pack(img)   # the full square, so icons centre as drawn
     return emit(f"IC{px}", px, px, 0, px, glyphs, bits, f"icons {px} px stroke {stroke}")
 
