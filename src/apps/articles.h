@@ -7,6 +7,8 @@
 // "more" button, next post; OK opens the post, or the sheet from the button.
 #include <time.h>
 #include "../ui/ui.h"
+#include "../ui/checknow.h"
+#include <set>
 #include "../sys/articles.h"
 #include "settings.h"
 #include "reader.h"
@@ -45,7 +47,7 @@ inline std::string count(int n, const char *one, const char *many) { char b[40];
 inline bool offline() { return !st.wifi || !cfg.wifiOn || cfg.airplane || !cloud::on(); }
 
 // the line under a title: an icon, or none, and words
-struct Status { const char *icn; std::string words; };
+struct Status { const char *icn; std::string words; bool bold = false; };
 inline Status hubStatus() {
   if (offline()) return {IC_WIFI_OFF, join("Offline", updated(articles::listedAt))};
   return {nullptr, join(count((int)articles::all.size(), "publication", "publications"), updated(articles::listedAt))};
@@ -57,15 +59,18 @@ inline std::string keptLabel() { int n = (int)articles::kept().size(); return n 
 static constexpr Rect BACK = {0, 48, 56, 64};   // the chevron's touch area
 // status bar, the title (after a back chevron on every screen but the hub), and the status line: under the title
 // upright, beside it sideways
-inline void chrome(const std::string &title, bool back, const Status &s = Status{nullptr, ""}) {
-  cv.clear(); statusBar(); bool p = portrait(); int cy = SB_H + NAV_H / 2, x = back ? 56 : M, room = W() - x - M;
+// `chk`: the screen has the "check now" button, at the end of the title row, and everything else ends before it
+inline void chrome(const std::string &title, bool back, const Status &s = Status{nullptr, ""}, const CheckNow *chk = nullptr, bool chkFocus = false) {
+  cv.clear(); statusBar(); bool p = portrait(); int cy = SB_H + NAV_H / 2, x = back ? 56 : M, end = W() - M - (chk ? CheckNow::ROOM : 0), room = end - x;
+  const Font &sf = s.bold ? F22S : F22;
+  if (chk) chk->drawButton(chkFocus);
   if (!p && !s.words.empty()) {
-    int w = text(F22, W() - M, cy, s.words, RIGHT); if (s.icn) { icon(IC24, W() - M - w - 24, cy, s.icn); w += 36; }
+    int w = text(sf, end, cy, s.words, RIGHT); if (s.icn) { icon(IC24, end - w - 24, cy, s.icn); w += 36; }
     room -= w + 24;
   }
   if (back) icon(IC28, 32, cy, IC_CHEVRON_LEFT);
   text(F32B, x, cy, fit(F32B, title, room));
-  if (p && !s.words.empty()) { int tx = M; if (s.icn) { icon(IC24, M + 12, 128, s.icn); tx = 56; } text(F22, tx, 128, fit(F22, s.words, W() - M - tx)); }
+  if (p && !s.words.empty()) { int tx = M; if (s.icn) { icon(IC24, M + 12, 128, s.icn); tx = 56; } text(sf, tx, 128, fit(sf, s.words, W() - M - tx)); }
 }
 // nothing to list: a glyph, a headline and a line or two, in the middle of the screen; a button under them when there
 // is something to do about it
@@ -94,10 +99,21 @@ struct Lister : Screen {
   virtual void layout() = 0;        // the stops of `page`, in the order the outline visits them
   virtual void act(int id) = 0;
   virtual bool back() { return true; }   // has the chevron
+  // "check now": a screen that can says so and says what to ask; the button is then the last stop of every page
+  static constexpr int CHECK = -100;
+  CheckNow chk;
+  virtual bool canCheck() { return false; }
+  virtual void checkNow() {}
+  bool checkFocus() { return focus >= 0 && focus < (int)stops.size() && stops[focus].id == CHECK; }
+  Status said(const Status &otherwise) { return chk.showing() ? Status{nullptr, chk.words(), chk.state == CheckNow::RESULT && chk.strong} : otherwise; }   // how a check went, for a moment, in the status line
+  void go(int id) { if (id == CHECK) checkNow(); else act(id); }
+  bool busy() override { return chk.busy(); }
+  void work() override { chk.work(); }
   int dotsY() { return portrait() ? 755 : 447; }
   void settle() {
     int n = pageCount(); if (page >= n) page = n - 1; if (page < 0) page = 0;
-    stops.clear(); layout(); if (focus >= (int)stops.size()) focus = (int)stops.size() - 1;
+    stops.clear(); layout(); if (canCheck()) stops.push_back({CheckNow::button(), CheckNow::button(), CHECK});
+    if (focus >= (int)stops.size()) focus = (int)stops.size() - 1;
   }
   void turn(int d) { int p = page + d; if (p >= 0 && p < pageCount()) { page = p; invalidate(); } }
   void moveFocus(int d) {
@@ -113,20 +129,20 @@ struct Lister : Screen {
   void paging() {
     int n = pageCount(), cy = dotsY(), x = W() / 2 - (n * 14 + (n - 1) * 10) / 2;
     if (n > 1) for (int i = 0; i < n; i++, x += 24) { if (i == page) cv.fillCircle(x + 7, cy, 7, BLACK); else outline(x, cy - 7, 14, 14, 7); }
-    if (focus >= 0 && focus < (int)stops.size()) ring(stops[focus].ring);
+    if (focus >= 0 && focus < (int)stops.size() && !checkFocus()) ring(stops[focus].ring);   // the button draws its own
   }
   bool onEvent(const Event &e) override {
     if (e.type == Ev::Tick && articles::changed) { articles::changed = false; invalidate(); }
     settle(); bool key = e.type == Ev::Key || e.type == Ev::KeyLong;
     if (!key && e.type != Ev::Tick && e.type != Ev::Tilt && focus >= 0) { focus = -1; invalidate(); }   // touch puts the outline away
     if (key && e.arg != hal::ACT_SELECT) { int d = e.arg == hal::ACT_NEXT ? 1 : -1; if (e.type == Ev::KeyLong || focus >= 0) moveFocus(d); else turn(d); return true; }
-    if (e.type == Ev::Key && e.arg == hal::ACT_SELECT && focus >= 0) { act(stops[focus].id); return true; }
+    if (e.type == Ev::Key && e.arg == hal::ACT_SELECT && focus >= 0) { go(stops[focus].id); return true; }
     if (e.type == Ev::Swipe && e.arg == DIR_UP) { turn(1); return true; }
     if (e.type == Ev::Swipe && e.arg == DIR_DOWN) { turn(-1); return true; }
     if (e.type == Ev::Tap) {
       if (back() && inside(BACK, e.x, e.y)) { onBack(); pop(); return true; }
       if (pageCount() > 1 && inside({W() / 2 - 80, dotsY() - 23, 160, 48}, e.x, e.y)) { page = (page + 1) % pageCount(); invalidate(); return true; }
-      for (int i = (int)stops.size() - 1; i >= 0; i--) if (inside(stops[i].hit, e.x, e.y)) { act(stops[i].id); return true; }   // the last first: a button inside a row is laid out after it
+      for (int i = (int)stops.size() - 1; i >= 0; i--) if (inside(stops[i].hit, e.x, e.y)) { go(stops[i].id); return true; }   // the last first: a button inside a row is laid out after it
     }
     return false;
   }
@@ -286,11 +302,20 @@ struct PostList : Lister {
 struct Posts : PostList {
   std::string sid;
   void collect() override { items.clear(); if (articles::Source *s = articles::find(sid)) for (auto &p : s->posts) items.push_back({s, &p}); }
-  void enter() override { page = 0; focus = -1; articles::check(true); }
+  bool canCheck() override { return cloud::on() && articles::find(sid); }
+  void checkNow() override {   // this publication's posts alone
+    auto before = std::make_shared<std::set<std::string>>(); if (articles::Source *s = articles::find(sid)) for (auto &p : s->posts) before->insert(p.id);
+    std::string id = sid;
+    chk.start([id] { articles::refresh(articles::find(id)); }, [] { return articles::listsDone(); }, [before, id](CheckNow &c) {
+      int n = 0; if (articles::Source *s = articles::find(id)) for (auto &p : s->posts) n += !before->count(p.id);
+      if (articles::listsFailed()) c.result("Couldn't check"); else c.result(foundWords(n, "post", "posts"), n > 0);
+    });
+  }
+  void enter() override { page = 0; focus = -1; chk.reset(); articles::check(true); }
   void draw() override {
     settle(); articles::Source *s = articles::find(sid);
     Status st2 = !s ? Status{nullptr, ""} : s->fav ? Status{IC_STAR, join("Favourite", updated(s->checked))} : Status{nullptr, updated(s->checked, true)};
-    chrome(s ? (s->title.empty() ? s->id : s->title) : "Articles", true, hint(st2));
+    chrome(s ? (s->title.empty() ? s->id : s->title) : "Articles", true, said(checkFocus() ? st2 : hint(st2)), canCheck() ? &chk : nullptr, checkFocus());
     if (items.empty()) { message(IC56, IC_NEWSPAPER, "No posts yet", offline() ? "Its posts are listed here when the device is next online." : "Its posts are listed here once the service has read its feed."); return; }
     rows();
   }
@@ -343,8 +368,16 @@ struct Hub : Lister {
     if (!page) for (int i = 0; i < 2; i++) stops.push_back({cardRect(i), cardRect(i), i});
     for (int k = 0; k < shown(); k++) { Rect r = slot(k); stops.push_back({portrait() ? Rect{8, r.y + 4, 464, r.h - 8} : r, r, 2 + from() + k}); }
   }
+  bool canCheck() override { return cloud::on(); }
+  void checkNow() override {   // the publications followed, and every one's posts
+    auto before = std::make_shared<std::set<std::string>>(); for (auto &s : articles::all) for (auto &p : s.posts) before->insert(p.id);
+    chk.start([] { articles::refresh(); }, [] { return articles::listsDone(); }, [before](CheckNow &c) {
+      int n = 0; for (auto &s : articles::all) for (auto &p : s.posts) n += !before->count(p.id);
+      if (articles::listsFailed()) c.result("Couldn't check"); else c.result(foundWords(n, "post", "posts"), n > 0);
+    });
+  }
   void enter() override {
-    page = 0; focus = -1; if (!articles::loaded) articles::load(); articles::check(true);
+    page = 0; focus = -1; chk.reset(); if (!articles::loaded) articles::load(); articles::check(true);
     if (store::getInt("articlesnew", 0)) { store::setInt("articlesnew", 0); store::save(); }
   }
   void shortcut(const Rect &r, const char *icn, const char *name, const std::string &sub) {
@@ -364,7 +397,7 @@ struct Hub : Lister {
   }
   void draw() override {
     settle(); bool none = articles::all.empty();
-    chrome("Articles", false, none ? Status{nullptr, ""} : hubStatus());
+    chrome("Articles", false, said(none ? Status{nullptr, ""} : hubStatus()), canCheck() ? &chk : nullptr, checkFocus());
     if (unconnected()) { message(IC40, IC_GLOBE, "Connect to the Portal", "Publications you follow in the Portal\ncome here", "Portal settings"); paging(); return; }
     if (none) { message(IC56, IC_NEWSPAPER, "Nothing followed yet", "Follow publications in the Portal, under Articles"); return; }
     if (!page) { shortcut(cardRect(0), IC_CLOCK, "Latest", latestLabel()); shortcut(cardRect(1), IC_BOOKMARK, "Kept", keptLabel()); }

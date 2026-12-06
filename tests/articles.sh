@@ -102,4 +102,24 @@ rm -rf "$T/card"; M2="$SIM -root $T/root -keep -cloud $T/cloud"
 $M2 articlescheck articlesask:f00000000b1 >/dev/null; [ -s "$T/root/articles/$B/art-f00000000b1.txt" ] || { echo "articles test: with no card, a post is kept in the flash storage"; exit 1; }
 # a post whose end card is on a page of its own is read at its last words, the page before
 is "$($M2 rot:3 open:articles tap:240,300 tap:240,180 swipe:left book | cut -d' ' -f1,2,6)" "ch=1 page=1/2 pct=100" "the last words are the end, whatever page the card is on"
+# "check now", the button at the end of the title: the lists are asked for again whatever their age, and the line
+# under the title says how it went. net:0 holds the stand-in service; SHOTS=<dir> keeps the pictures.
+R="$T/rf"; mkdir -p "$R/root" "$R/card" "$R/cloud/articles/$A"
+N="$SIM -root $R/root -card $R/card -keep -cloud $R/cloud rot:3"
+printf '{"items":[{"id":"%s","kind":"substack","title":"The Paper","url":"https://paper.example","fav":0,"t":1795300000}]}' $A > "$R/cloud/articles/index.json"
+printf '{"items":[%s]}' "$(post 101 'Post one' 1795390001 900 0 0)" > "$R/cloud/articles/$A.json"
+$N articlescheck >/dev/null
+printf '{"items":[%s,%s,%s]}' "$(post 103 'Post three' 1795390003 900 0 0)" "$(post 102 'Post two' 1795390002 900 0 0)" "$(post 101 'Post one' 1795390001 900 0 0)" > "$R/cloud/articles/$A.json"
+O=$($N net:0 open:articles shot:$R/a-rest.png tap:428,80 said shot:$R/a-checking.png net:1 work:1 said shot:$R/a-new.png tap:428,80 work:1 said ms:4100 work:1 said | tr '\n' ' ')
+is "$O" "said=Checking… said=2 new posts* said=Up to date said=- " "the hub's check: checking, what is new, nothing new, then at rest"
+printf '{"items":[%s,%s,%s,%s]}' "$(post 104 'Post four' 1795390004 900 0 0)" "$(post 103 'Post three' 1795390003 900 0 0)" "$(post 102 'Post two' 1795390002 900 0 0)" "$(post 101 'Post one' 1795390001 900 0 0)" > "$R/cloud/articles/$A.json"
+O=$($N net:0 open:articles tap:240,300 tap:428,80 said shot:$R/a-posts-checking.png net:1 work:1 said shot:$R/a-posts-new.png | tr '\n' ' ')
+is "$O" "said=Checking… said=1 new post* " "a publication's own check lists its new post"
+O=$($N net:0 open:articles keylong:prev shot:$R/a-focus.png key:select said | tr '\n' ' '); is "$O" "said=Checking… " "the button is the last stop of the page, and OK presses it"
+touch "$R/cloud/down"
+is "$($N net:0 open:articles tap:428,80 net:1 work:1 said)" "said=Couldn't check" "a check the service refuses says so"
+rm "$R/cloud/down"
+$SIM -root $R/root -card $R/card -keep -cloud $R/cloud net:0 open:articles tap:748,80 shot:$R/a-land-checking.png >/dev/null
+echo "wifion 0" >> "$R/root/perch.cfg"; is "$($N open:articles tap:428,80 said)" "said=No Wi-Fi" "with the radio off there is nothing to wait for"
+[ -z "$SHOTS" ] || cp "$R"/a-*.png "$SHOTS/"
 echo "articles: ok"

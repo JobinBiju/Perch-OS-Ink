@@ -5,6 +5,8 @@
 // back. Upright, the whole page; turned sideways, the page at the full width, a screen at a time (three for a usual
 // page), each overlapping the last a little.
 #include "../ui/ui.h"
+#include "../ui/checknow.h"
+#include <set>
 #include "../sys/manga.h"
 #include "../sys/photos.h"
 
@@ -195,9 +197,24 @@ struct SeriesScreen : Paged {
   int count() override { manga::Series *s = series(); return s ? (int)s->chapters.size() : 0; }
   int perPage() override { return (H() - top() - 56) / CROW; }
   Rect slot(int k) override { return {0, top() + k * CROW, W(), CROW}; }
-  void enter() override { page = 0; focus = -1; }
+  // "check now": this series' chapters alone
+  CheckNow chk; CheckStop stop;
+  bool canCheck() { return cloud::on() && hal::board().card && series(); }
+  void checkNow() {
+    auto before = std::make_shared<std::set<std::string>>(); if (manga::Series *s = series()) for (auto &c : s->chapters) before->insert(c.id);
+    std::string id = sid;
+    chk.start([id] { manga::refresh(manga::find(id)); }, [] { return manga::listsDone(); }, [before, id](CheckNow &c) {
+      int n = 0; if (manga::Series *s = manga::find(id)) for (auto &ch : s->chapters) n += !before->count(ch.id);
+      if (manga::listsFailed()) c.result("Couldn't check"); else c.result(foundWords(n, "chapter", "chapters"), n > 0);
+    });
+  }
+  bool busy() override { return chk.busy(); }
+  void work() override { chk.work(); }
+  void enter() override { page = 0; focus = -1; chk.reset(); stop.on = false; }
   bool onEvent(const Event &e) override {
     if (e.type == Ev::Tick && manga::changed) { manga::changed = false; invalidate(); }
+    if (stop.keys(*this, e, canCheck(), [this] { checkNow(); })) return true;
+    if (canCheck() && chk.hit(e)) { checkNow(); return true; }
     return Paged::onEvent(e);
   }
   // the chapter being read: opened and not finished, the most recent
@@ -210,7 +227,8 @@ struct SeriesScreen : Paged {
     int x = M, y = CONTENT_Y + 4, cw = 96, ch = 144; seriesCover({x, y, cw, ch}, s, F28B);
     int tx = x + cw + 20, tw = W() - M - tx; char b[48];
     snprintf(b, sizeof b, "%d chapter%s here", (int)s.chapters.size(), s.chapters.size() == 1 ? "" : "s");
-    text(F24, tx, y + 18, b); text(F24, tx, y + 52, "English \xC2\xB7 reads right to left");
+    if (chk.showing()) chk.drawWords(tx, y + 18, LEFT); else text(F24, tx, y + 18, b);   // how a check went, for a moment, where the count is
+    text(F24, tx, y + 52, "English \xC2\xB7 reads right to left");
     const manga::Chapter *r = reading(s);
     if (r && !s.chapters.empty()) {
       snprintf(b, sizeof b, "Ch %s of %s", r->num.c_str(), s.chapters[0].num.c_str()); int bw = width(F22, b);
@@ -221,7 +239,10 @@ struct SeriesScreen : Paged {
   }
   void draw() override {
     int n = count(); clamp(); cv.clear(); statusBar(); manga::Series *s = series();
-    navHeader(s ? s->title : "Manga");
+    bool can = canCheck(), beside = can && chk.showing() && (!portrait() || !n);   // sideways there is no line of details: the words go beside the button
+    if (can) chk.drawButton(stop.on);
+    if (beside) chk.drawWords(W() - M - CheckNow::ROOM, SB_H + NAV_H / 2);
+    navHeader(s ? s->title : "Manga", can ? CheckNow::ROOM + (beside ? chk.wordsWidth() + 16 : 0) : 0);
     if (!s || !n) { message(IC_LIST, "No chapters yet", "English chapters appear here once the service has them."); return; }
     if (portrait()) details(*s);
     int per = perPage(); const manga::Chapter *cur = reading(*s);
@@ -261,19 +282,35 @@ struct Library : Paged {
     if (portrait()) return {M + (k % 2) * 224, CONTENT_Y + 4 + (k / 2) * 300, 208, 284};
     return {M + k * 188, CONTENT_Y + 4, 176, 324};
   }
+  // "check now": the list of series and every chapter list
+  CheckNow chk; CheckStop stop;
+  bool canCheck() { return cloud::on() && hal::board().card; }
+  void checkNow() {
+    auto before = std::make_shared<std::set<std::string>>(); for (auto &s : manga::all) for (auto &c : s.chapters) before->insert(c.id);
+    chk.start([] { manga::refresh(); }, [] { return manga::listsDone(); }, [before](CheckNow &c) {
+      int n = 0; for (auto &s : manga::all) for (auto &ch : s.chapters) n += !before->count(ch.id);
+      if (manga::listsFailed()) c.result("Couldn't check"); else c.result(foundWords(n, "chapter", "chapters"), n > 0);
+    });
+  }
+  bool busy() override { return chk.busy(); }
+  void work() override { chk.work(); }
   void enter() override {
-    page = 0; focus = -1; if (!manga::loaded) manga::load(); manga::check(true);
+    page = 0; focus = -1; chk.reset(); stop.on = false; if (!manga::loaded) manga::load(); manga::check(true);
     if (store::getInt("manganew", 0)) { store::setInt("manganew", 0); store::save(); }   // seen: the sleep screen no longer says so
   }
   bool onEvent(const Event &e) override {
     if (e.type == Ev::Tick && manga::changed) { manga::changed = false; invalidate(); }
+    if (stop.keys(*this, e, canCheck(), [this] { checkNow(); })) return true;
+    if (canCheck() && chk.hit(e)) { checkNow(); return true; }
     return Paged::onEvent(e);
   }
   void draw() override {
     int n = count(); clamp(); cv.clear(); statusBar();
     char hb[24]; snprintf(hb, sizeof hb, n == 1 ? "1 series" : "%d series", n);
-    if (n) text(F22, W() - M, SB_H + NAV_H / 2, hb, RIGHT);
-    navHeader("Manga", n ? width(F22, hb) + 16 : 0);
+    bool can = canCheck(); int right = W() - M - (can ? CheckNow::ROOM : 0), cy = SB_H + NAV_H / 2, w = 0;   // the count, or for a moment how a check went, before the button
+    if (can) chk.drawButton(stop.on);
+    if (can && chk.showing()) { chk.drawWords(right, cy); w = chk.wordsWidth(); } else if (n) w = text(F22, right, cy, hb, RIGHT);
+    navHeader("Manga", (can ? CheckNow::ROOM : 0) + (w ? w + 16 : 0));
     if (!hal::board().card) { message(IC_HARD_DRIVE, "Insert a microSD card", "Manga is kept on the card."); return; }
     if (!cloud::on()) { message(IC_GLOBE, "Connect to the Portal", "Series you follow in the Portal come here. Settings > Portal."); return; }
     if (!n) { message(IC_MANGA_PANELS, "No series yet", "Follow series in the Portal, under Manga."); return; }

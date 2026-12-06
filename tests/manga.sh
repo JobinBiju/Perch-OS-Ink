@@ -109,4 +109,26 @@ cmp -s "$U/card/manga/$A/$C5/01.pp" "$U/card/manga/$A/$C3/01.pp" 2>/dev/null || 
 printf '{"items":[%s,%s]}' "$(ch $C6 1 2 1795399500)" "$(ch $C5 5 1 1795399800)" > "$U/cloud/manga/$A.json"; sed -i.x 's/^checked .*/checked 2/' "$U/card/manga/$A/series"
 $MU mangacheck >/dev/null
 is "$(grep '^ch ' "$U/card/manga/$A/series" | head -2 | cut -d' ' -f6 | tr '\n' ' ')" "1 5 " "the service's order stands"
+# "check now", the button at the end of the title: the lists are asked for again whatever their age, and the header
+# says how it went. net:0 holds the stand-in service, as a request still out would; SHOTS=<dir> keeps the pictures.
+R="$T/rf"; mkdir -p "$R/root" "$R/card" "$R/cloud/manga"; cp sim-data/manga/page.pg sim-data/manga/cover.pg "$R/cloud/manga/"
+N="$SIM -root $R/root -card $R/card -keep -cloud $R/cloud rot:3"
+printf '{"items":[{"id":"%s","title":"Sample Series","t":1795300000}]}' $A > "$R/cloud/manga/index.json"
+printf '{"items":[%s]}' "$(ch $C1 1 1 1795100000)" > "$R/cloud/manga/$A.json"
+$N mangacheck >/dev/null
+printf '{"items":[%s,%s]}' "$(ch $C2 2 1 1795200000)" "$(ch $C1 1 1 1795100000)" > "$R/cloud/manga/$A.json"
+O=$($N net:0 open:manga shot:$R/m-rest.png tap:428,80 said shot:$R/m-checking.png net:1 work:1 said shot:$R/m-new.png tap:428,80 work:1 said ms:4100 work:1 said | tr '\n' ' ')
+is "$O" "said=Checking… said=1 new chapter* said=Up to date said=- " "the library's check: checking, what is new, nothing new, then at rest"
+printf '{"items":[%s,%s,%s]}' "$(ch $C3 3 1 1795300000)" "$(ch $C2 2 1 1795200000)" "$(ch $C1 1 1 1795100000)" > "$R/cloud/manga/$A.json"
+O=$($N net:0 open:manga tap:128,300 tap:428,80 said shot:$R/m-series-checking.png net:1 work:1 said shot:$R/m-series-new.png manga | tr '\n' ' ')
+case "$O" in "said=Checking… said=1 new chapter* series=Sample Series|cover 3:"*) ;; *) echo "manga test: a series' own check lists its new chapter: $O"; exit 1;; esac
+# the buttons reach it after the last card; OK presses it
+O=$($N net:0 open:manga keylong:next key:next shot:$R/m-focus.png key:select said | tr '\n' ' '); is "$O" "said=Checking… " "the outline goes to the button after the last series, and OK presses it"
+# no answer: the service refuses, never answers, or the radio is off
+touch "$R/cloud/down"
+is "$($N net:0 open:manga tap:428,80 net:1 work:1 said shot:$R/m-failed.png)" "said=Couldn't check" "a check the service refuses says so"
+is "$($N net:0 open:manga tap:428,80 ms:30000 work:1 said ms:20000 work:1 said | tr '\n' ' ')" "said=Checking… said=Couldn't check " "a check with no answer gives up after 45 s"
+rm "$R/cloud/down"
+echo "wifion 0" >> "$R/root/perch.cfg"; is "$($N open:manga tap:428,80 said)" "said=No Wi-Fi" "with the radio off there is nothing to wait for"
+[ -z "$SHOTS" ] || cp "$R"/m-*.png "$SHOTS/"
 echo "manga tests passed"

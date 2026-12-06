@@ -4,6 +4,8 @@
 // for the next page; the left third, swipe right or Prev for the previous one. Tapping the middle opens the Reading
 // menu over the page, and "Continue reading" closes it; the chapter name at the top or Select go back to the Library.
 #include "../ui/ui.h"
+#include "../ui/checknow.h"
+#include <set>
 #include "../ui/keyboard.h"
 #include "book.h"
 #include "dict.h"
@@ -617,10 +619,24 @@ struct Library : Paged {
   Rect chipRect() { std::string q = "\xE2\x80\x9C" + query + "\xE2\x80\x9D"; int w = std::min(width(F22S, q) + 16 + 24 + 16, W() - 2 * M - 120); return {M, CONTENT_Y + 4, w, 40}; }
   Rect focusRect(int k) override { Rect r = slot(k); return portrait() ? Rect{8, r.y + 4, r.w - 16, r.h - 8} : r; }
   // the header's controls: the magnifier at the end, the order before it (not in search results, which keep it)
-  Rect searchRect() { return {W() - M - 48, SB_H + 8, 48 + M, 48}; }
-  Rect sortRect() { int w = 16 + 24 + 8 + width(F22S, book::SORT_NAMES[cfg.librarySort]) + 16; return {W() - M - 48 - 12 - w, SB_H + 12, w, 40}; }
+  // and, in the library itself with a cloud shelf set up, "check now" after them: they move over for it
+  CheckNow chk; CheckStop stop;
+  bool canCheck() { return mode == TOP && cloud::on(); }
+  bool wordsForSort() { return canCheck() && chk.showing() && portrait(); }   // upright, the words take the order's place while they show
+  Rect searchRect() { return canCheck() ? Rect{W() - 152, SB_H + 8, 64, 48} : Rect{W() - M - 48, SB_H + 8, 48 + M, 48}; }
+  int searchX() { Rect s = searchRect(); return canCheck() ? s.x + 32 : s.x + 24; }
+  Rect sortRect() { int w = 16 + 24 + 8 + width(F22S, book::SORT_NAMES[cfg.librarySort]) + 16; return {(canCheck() ? W() - 160 : W() - M - 48 - 12) - w, SB_H + 12, w, 40}; }
+  void checkNow() {   // the shelf asked now; what it brought is counted by file, so a book that only moved is not "new"
+    auto before = std::make_shared<std::set<std::string>>(); for (auto &b : book::lib) before->insert(book::keyFor(b.path));
+    chk.start([] { shelf::err.clear(); shelf::check(); }, [] { return !shelf::want; }, [before](CheckNow &c) {
+      book::scan(); int n = 0; for (auto &b : book::lib) n += !before->count(book::keyFor(b.path));
+      if (!shelf::err.compare(0, 6, "shelf ")) c.result("Couldn't check"); else c.result(foundWords(n, "book", "books"), n > 0);
+    });
+  }
+  bool busy() override { return chk.busy(); }
+  void work() override { chk.work(); }
   void enter() override {
-    page = 0; focus = -1;
+    page = 0; focus = -1; chk.reset(); stop.on = false;
     if (mode == TOP) { book::scan(); shelf::check(); }   // and see what the cloud shelf holds
   }
   void ask() {   // the keyboard, for a search; an empty one closes the results
@@ -636,17 +652,22 @@ struct Library : Paged {
   static Library &folderScreen();
   bool onEvent(const Event &e) override {   // books that arrived from the shelf, or left
     if (e.type == Ev::Tick && shelf::changed) { shelf::changed = false; book::scan(); invalidate(); }
+    if (stop.keys(*this, e, canCheck(), [this] { checkNow(); })) return true;
+    if (canCheck() && chk.hit(e)) { checkNow(); return true; }
     if (e.type == Ev::Tap && inside(searchRect(), e.x, e.y)) { ask(); return true; }
-    if (e.type == Ev::Tap && inside(sortRect(), e.x, e.y)) { push(&sortsScreen); return true; }
+    if (e.type == Ev::Tap && !wordsForSort() && inside(sortRect(), e.x, e.y)) { push(&sortsScreen); return true; }
     if (e.type == Ev::Tap && mode == SEARCH && inside(chipRect(), e.x, e.y)) { pop(); return true; }   // the chip's cross: the search is done
     return Paged::onEvent(e);
   }
   std::string title() { return mode == FOLDER ? folder : "Library"; }
   void header() {
     Rect s = searchRect(), o = sortRect(); int cy = SB_H + NAV_H / 2;
-    icon(IC28, s.x + 24, cy, IC_SEARCH);
-    outline(o.x, o.y, o.w, o.h, o.h / 2); icon(IC24, o.x + 16 + 12, cy, IC_ARROW_UP_DOWN); text(F22S, o.x + 16 + 24 + 8, cy, book::SORT_NAMES[cfg.librarySort]);
-    navHeader(title(), W() - o.x + 8 - M);
+    icon(IC28, searchX(), cy, IC_SEARCH); int left = o.x;   // where the controls begin: the title has what is before it
+    if (canCheck()) chk.drawButton(stop.on);
+    if (wordsForSort()) { chk.drawWords(o.x + o.w, cy); left = o.x + o.w - chk.wordsWidth(); }
+    else { outline(o.x, o.y, o.w, o.h, o.h / 2); icon(IC24, o.x + 16 + 12, cy, IC_ARROW_UP_DOWN); text(F22S, o.x + 16 + 24 + 8, cy, book::SORT_NAMES[cfg.librarySort]); }
+    if (canCheck() && chk.showing() && !portrait()) { chk.drawWords(o.x - 16, cy); left = o.x - 16 - chk.wordsWidth(); }
+    navHeader(title(), W() - left + 8 - M);
     if (mode == SEARCH) {   // what was searched for, in a chip that clears it, and how many books it found
       Rect c = chipRect(); int ccy = c.y + c.h / 2; char n[24]; snprintf(n, sizeof n, items.size() == 1 ? "1 book" : "%d books", (int)items.size());
       outline(c.x, c.y, c.w, c.h, c.h / 2); text(F22S, c.x + 16, ccy, fit(F22S, "\xE2\x80\x9C" + query + "\xE2\x80\x9D", c.w - 16 - 24 - 16)); icon(IC22, c.x + c.w - 16 - 11, ccy, IC_X);

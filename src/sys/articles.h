@@ -136,6 +136,15 @@ inline void check(bool opened = false) {
   if (opened) { fresh = true; listed = false; }
   if (!listed || hal::ms() - lastList >= LIST_EVERY_MS) want = true;
 }
+// "check now", from the button: the list of publications again and every list of posts, whatever their age; or one
+// publication's posts alone
+inline void refresh(Source *only = nullptr) {
+  if (!cloud::on() || !vol()) return;
+  err.clear(); fresh = true; want = true;
+  if (only) only->checked = 0; else { listed = false; for (auto &s : all) s.checked = 0; }
+}
+inline bool listsDone() { return !want || !fresh; }
+inline bool listsFailed() { return fresh || !err.compare(0, 13, "articles list") || !err.compare(0, 5, "posts"); }
 inline void ask(Source &s, Post &p) { if (p.gate) return; p.flags = (p.flags | WANT) & ~(FAILED | GONE); fails.erase(p.id); save(s); want = true; changed = true; }
 inline void removePost(Source &s, Post &p) { remove(textPath(s, p).c_str()); remove(picsPath(s, p).c_str()); remove(facePath(s, p).c_str()); p.here = false; p.flags = (p.flags & ~(WANT | FAILED | KEEP | NOPICS | NOFACE)) | GONE; }
 inline void keep(Source &s, Post &p, bool on) { if (on) { p.flags |= KEEP; if (!p.here) { ask(s, p); return; } } else p.flags &= ~KEEP; save(s); changed = true; }

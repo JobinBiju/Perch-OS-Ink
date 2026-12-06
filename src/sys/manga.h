@@ -155,6 +155,15 @@ inline void check(bool opened = false) {
   if (opened) { fresh = true; listed = false; }   // the list now, then any chapter list ten minutes old
   if (!listed || hal::ms() - lastList >= LIST_EVERY_MS) want = true;
 }
+// "check now", from the button: the list of series again and every chapter list, whatever their age; or one series'
+// chapter list alone. listsDone() says when those answers are in (or will not come), listsFailed() how it went.
+inline void refresh(Series *only = nullptr) {
+  if (!cloud::on() || !hal::board().card) return;
+  err.clear(); fresh = true; want = true;
+  if (only) only->checked = 0; else { listed = false; for (auto &s : all) s.checked = 0; }
+}
+inline bool listsDone() { return !want || !fresh; }
+inline bool listsFailed() { return fresh || !err.compare(0, 10, "manga list") || !err.compare(0, 8, "chapters"); }
 // a chapter the reader asked for: fetched first, and tried again if it had failed
 inline void ask(Series &s, Chapter &c) { c.flags = (c.flags | WANT | ASKED) & ~FAILED; fails.erase(c.id); save(s); want = true; }
 

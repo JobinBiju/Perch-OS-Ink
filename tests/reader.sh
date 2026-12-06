@@ -242,4 +242,20 @@ fidx 11 "Later"; $SF open:books >/dev/null
 is "$(field "$($SF tap:200,400 book)" page)" "$(field "$P1" page)" "a moved book keeps its place, and the Home card finds it"
 fidx 12 "../up"; $SF open:books >/dev/null
 [ -e "$T/sf/books/welcome.txt" ] && [ ! -e "$T/up/welcome.txt" ] || { echo "reader test: a folder name that climbs out of books/ is not taken"; exit 1; }
+# "check now" in the library, with a cloud shelf: the shelf is asked again and the header says what came. Search and
+# the order move over for the button; without a shelf there is none and they stay where they were.
+R="$T/rf"; mkdir -p "$R/sh/books" "$R/shc/shelf"; for e in txt img cov; do cp $SB/welcome.$e "$R/sh/books/"; done
+N="$SIM -root $R/sh -keep -cloud $R/shc rot:3"
+printf '{"items":[]}' > "$R/shc/shelf/index.json"; $N open:books >/dev/null
+cp $SB/welcome.txt "$R/shc/shelf/second.txt"; printf '{"items":[{"f":"second.txt","size":%s,"t":200}]}' "$(sz $SB/welcome.txt)" > "$R/shc/shelf/index.json"
+O=$($N net:0 open:books shot:$R/b-rest.png tap:428,80 said shot:$R/b-checking.png net:1 work:1 said shot:$R/b-new.png tap:428,80 work:1 said ms:4100 work:1 said | tr '\n' ' ')
+[ "$O" = "said=Checking… said=1 new book* said=Up to date said=- " ] || { echo "reader test: the library's check says checking, what is new, nothing new, then nothing: $O"; exit 1; }
+[ -s "$R/sh/books/second.txt" ] || { echo "reader test: the check brings the new book"; exit 1; }
+O=$($N net:0 open:books keylong:next key:next key:next shot:$R/b-focus.png key:select said | tr '\n' ' ')
+[ "$O" = "said=Checking… " ] || { echo "reader test: the outline goes to the button after the last book, and OK presses it: $O"; exit 1; }
+touch "$R/shc/down"
+[ "$($N net:0 open:books tap:428,80 net:1 work:1 said)" = "said=Couldn't check" ] || { echo "reader test: a check the shelf refuses says so"; exit 1; }
+rm "$R/shc/down"
+$SIM -root $R/sh -keep -cloud $R/shc net:0 open:books tap:748,80 shot:$R/b-land-checking.png >/dev/null
+[ -z "$SHOTS" ] || cp "$R"/b-*.png "$SHOTS/"
 echo "reader tests passed"

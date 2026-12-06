@@ -172,7 +172,7 @@ static bool simJpeg(const std::string &path, int need, std::vector<uint8_t> &lum
   return ok;
 }
 static hal::Board simBoard = {"reTerminal Sticky", 20, &panel, nullptr, nullptr, nullptr, &simClock, &simMotion, &flash, nullptr, nullptr, nullptr, nullptr};
-static uint32_t fakeMs = 0;
+static uint32_t fakeMs = 0; static bool netHeld = false;
 hal::Board &hal::board() { return simBoard; }
 uint32_t hal::ms() { return fakeMs; }
 static tilt::Detector tiltDet;
@@ -234,6 +234,7 @@ static int simFetch(const std::string &url, const std::string &, const std::stri
   char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) fwrite(b, 1, n, o); fclose(in); fclose(o); return 200;
 }
 static int simHttp(const char *method, const std::string &url, const std::string &, const std::string &body, std::string &out) {
+  if (FILE *d = fopen((cloudDir + "/down").c_str(), "r")) { fclose(d); out.clear(); return 503; }   // a file named "down": the service refuses everything
   if (url.find("/v1/shelf") != std::string::npos) {   // the shelf's list as a test wrote it: <dir>/shelf/index.json
     FILE *in = fopen((cloudDir + "/shelf/index.json").c_str(), "r"); out = "{\"items\":[]}"; if (!in) return 200;
     out.clear(); char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) out.append(b, n); fclose(in); return 200;
@@ -448,6 +449,9 @@ static void run(const char *c, const char *prev) {
   else if (is("open") && !strcmp(v, "articles")) ui::push(&articlesui::sourcesScreen);
   else if (is("open") && !strcmp(v, "games")) ui::push(&games::menuScreen);
   else if (is("open") && [&] { for (auto &g : games::list()) if (!strcmp(v, g.id)) { ui::push(g.screen); return true; } return false; }()) {}
+  else if (is("said")) { ui::CheckNow *k = ui::checkSaid; printf("said=%s%s\n", k && k->showing() ? k->words().c_str() : "-", k && k->state == ui::CheckNow::RESULT && k->strong ? "*" : ""); }   // what "check now" says at the moment (* in bold)
+  else if (is("net")) netHeld = !atoi(v);   // net:0 the services answer nothing until net:1, as when a request is still out
+  else if (is("ms")) fakeMs += strtoul(v, nullptr, 10);   // time passing, for what waits on the clock
   else if (is("date")) { unsigned d = strtoul(v, nullptr, 10); st.year = d / 10000; st.month = d / 100 % 100; st.day = d % 100; }   // the day the games and the clock see
   else if (is("seed")) games::fixedSeed = strtoul(v, nullptr, 10);   // the games' "random" deals, the same every run
   else if (is("sounds")) { cfg.buzzer = atoi(v) > 0; if (atoi(v) > 0) cfg.sound = atoi(v); }   // 0 off, 1 to 3 how loud
@@ -476,6 +480,7 @@ static void run(const char *c, const char *prev) {
     else j = "{\"generationtime_ms\":0.4}";
     geo::parse(j); cities.state = 2; ui::invalidate();
   }
+  if (netHeld) { ui::flush(); return; }
   cloud::service(); for (int i = 0; i < 64 && shelf::want; i++) shelf::service();   // the shelf: a file a call on a device, all of them here
   if (is("mangacheck")) manga::check(true);
   if (is("articlescheck") || is("articlesrecheck")) { if (!articles::loaded) articles::load(); if (is("articlesrecheck")) for (auto &so : articles::all) so.checked = 0; articles::check(true); }
