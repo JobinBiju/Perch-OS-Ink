@@ -564,6 +564,7 @@ static void command() {
       if (sub == "get" && n > 0) for (auto &se : manga::all) for (int k = 0; k < n && k < (int)se.chapters.size(); k++) if (se.chapters[k].ready < se.chapters[k].pages) manga::ask(se, se.chapters[k]);
       if (sub == "check" || sub == "get") manga::check(true);
       Serial.printf("manga: %d series, want %d, last error \"%s\"\n", (int)manga::all.size(), (int)manga::want, manga::err.c_str());
+      if (!manga::prepStat.empty()) Serial.printf("manga: last prepared %s\n", manga::prepStat.c_str());
       for (auto &se : manga::all) {
         Serial.printf("  %s (%d chapters)\n", se.title.c_str(), (int)se.chapters.size());
         for (auto &c : se.chapters) Serial.printf("    ch %s flags %d pages %d/%d/%d%s\n", c.num.c_str(), c.flags, c.got, c.ready, c.pages, manga::place(c.id).done ? " read" : "");

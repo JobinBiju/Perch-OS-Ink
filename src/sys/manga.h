@@ -359,45 +359,78 @@ inline void service() {
 }
 
 // ---- preparing pages, between touches ----
-inline void packRow(FILE *f, const uint8_t *row, int n) {   // PackBits, as tools/picpack.py writes it
+inline void packRow(std::vector<uint8_t> &o, const uint8_t *row, int n) {   // PackBits, as tools/picpack.py writes it
   int i = 0;
   while (i < n) {
     int j = i + 1; while (j < n && row[j] == row[i] && j - i < 128) j++;
-    if (j - i >= 3) { fputc(257 - (j - i), f); fputc(row[i], f); i = j; continue; }
+    if (j - i >= 3) { o.push_back(257 - (j - i)); o.push_back(row[i]); i = j; continue; }
     int k = i; while (k < n && k - i < 128 && !(k + 2 < n && row[k] == row[k + 1] && row[k] == row[k + 2])) k++;
-    fputc(k - i - 1, f); fwrite(row + i, 1, k - i, f); i = k;
+    o.push_back(k - i - 1); o.insert(o.end(), row + i, row + k); i = k;
   }
 }
-// the source rows [y0, y1) fitted into bw x bh, dithered to four greys, written to path
-inline bool writePacked(const std::string &path, const std::vector<uint8_t> &lum, int w, int y0, int y1, int bw, int bh) {
-  int sh = y1 - y0; if (w < 1 || sh < 1) return false;
-  int ow = bw, oh = (int)((long long)sh * bw / w); if (oh > bh) { oh = bh; ow = std::max(1, (int)((long long)w * bh / sh)); }
+// the size a w x h picture takes fitted into bw x bh: the full width, or the full height when that is less
+inline void fitSize(int w, int h, int bw, int bh, int &ow, int &oh) {
+  ow = bw; oh = (int)((long long)h * bw / w); if (oh > bh) { oh = bh; ow = std::max(1, (int)((long long)w * bh / h)); }
+}
+// scans: near-white to paper, near-black to ink, and the greys between pressed darker (gamma 1.8), so small lettering
+// dithers to solid ink rather than a broken grey
+inline const uint8_t *pageLut() {
   static uint8_t lut[256]; static bool made = false;
-  // scans: near-white to paper, near-black to ink, and the greys between pressed darker (gamma 1.8), so small lettering
-  // dithers to solid ink rather than a broken grey
   if (!made) { for (int v = 0; v < 256; v++) { float t = std::max(0.f, std::min(1.f, (v - 16) / 216.f)); lut[v] = (uint8_t)(255.f * powf(t, 1.8f) + 0.5f); } made = true; }
+  return lut;
+}
+inline bool writeAll(const std::string &path, const std::vector<uint8_t> &data) {   // whole, or not at all
   std::string part = path + ".part"; FILE *f = fopen(part.c_str(), "wb"); if (!f) return false;
-  static char buf[8192]; setvbuf(f, buf, _IOFBF, sizeof buf);
-  uint8_t hd[6] = {'M', 'P', (uint8_t)ow, (uint8_t)(ow >> 8), (uint8_t)oh, (uint8_t)(oh >> 8)}; fwrite(hd, 1, 6, f);
-  int stride = (ow + 3) / 4; std::vector<uint8_t> row(stride);
-  fitDither(lum.data() + (size_t)y0 * w, w, w, sh, ow, oh, 4, [&](int x, int, int k) {
-    if (!x) std::fill(row.begin(), row.end(), 0xFF);
-    row[x >> 2] = (row[x >> 2] & ~(3 << ((3 - (x & 3)) * 2))) | (k << ((3 - (x & 3)) * 2));
-    if (x == ow - 1) packRow(f, row.data(), stride);
-  }, lut);
-  bool ok = !ferror(f); ok = !fclose(f) && ok;
+  bool ok = fwrite(data.data(), 1, data.size(), f) == data.size(); ok = !fclose(f) && ok;
   if (ok) { remove(path.c_str()); ok = !rename(part.c_str(), path.c_str()); }
   if (!ok) remove(part.c_str());
   return ok;
 }
-// one page made ready: decoded, then the page sideways and the page upright; the download is then removed
-inline bool preparePage(const Series &s, Chapter &c, int i) {
-  std::string src = pagePath(s, c, i, "pg"); std::vector<uint8_t> lum; int w = 0, h = 0;
-  bool ok = loadPicture(src, lum, w, h);
-  if (ok) ok = writePacked(pagePath(s, c, i, "pl"), lum, w, 0, h, LW, MAX_TALL);   // sideways: the full width, read in stops
-  if (ok) ok = writePacked(pagePath(s, c, i, "pp"), lum, w, 0, h, PW, PH);   // last: its presence says the page is ready
-  if (!ok) { remove(src.c_str()); c.got--; fails[c.id]++; if (fails[c.id] >= FAILS) c.flags |= FAILED; return false; }   // a page that cannot be decoded is fetched again, a few times
-  remove(src.c_str()); c.ready++; return true;
+// One page being made ready, a little at a time, so a touch never waits long: the download decoded in one turn, then
+// the page sideways (.pl) and upright (.pp), each dithered a few rows per turn into memory and written whole when done
+// (no file stays open between turns, as the card is let go around every screen refresh). The .pp is written last: its
+// presence says the page is ready. Then the download is removed.
+static constexpr uint32_t SLICE_MS = 40;
+struct Prep {
+  bool on = false; std::string sid, cid; int page = 0, stage = 0, ow = 0, oh = 0, w = 0, h = 0, turns = 0;
+  std::vector<uint8_t> lum, out, row; FitDitherer d; uint32_t ms[4] = {0, 0, 0, 0};   // decode, sideways, upright, writing
+} prep;
+std::string prepStat;   // how the last page went, for the serial log
+inline void prepStage(int stage) {   // 1 sideways, 2 upright
+  prep.stage = stage; int bw = stage == 1 ? LW : PW, bh = stage == 1 ? MAX_TALL : PH; fitSize(prep.w, prep.h, bw, bh, prep.ow, prep.oh);
+  uint8_t hd[6] = {'M', 'P', (uint8_t)prep.ow, (uint8_t)(prep.ow >> 8), (uint8_t)prep.oh, (uint8_t)(prep.oh >> 8)};
+  prep.out.assign(hd, hd + 6); prep.row.assign((prep.ow + 3) / 4, 0xFF);
+  prep.d.begin(prep.lum.data(), prep.w, prep.w, prep.h, prep.ow, prep.oh, 4, pageLut());
+}
+inline void prepFailed(Series &s, Chapter &c, int i) {   // a page that cannot be decoded is fetched again, a few times
+  remove(pagePath(s, c, i, "pg").c_str()); c.got--; fails[c.id]++; if (fails[c.id] >= FAILS) c.flags |= FAILED; changed = true;
+}
+inline void prepStart(Series &s, Chapter &c, int i) {
+  prep = Prep(); uint32_t t = hal::ms();
+  if (!loadPicture(pagePath(s, c, i, "pg"), prep.lum, prep.w, prep.h)) { prep = Prep(); prepFailed(s, c, i); return; }
+  prep.on = true; prep.sid = s.id; prep.cid = c.id; prep.page = i; prep.ms[0] = hal::ms() - t; prepStage(1);
+}
+inline void prepStep() {
+  Series *s = find(prep.sid); Chapter *c = nullptr;
+  if (s) for (auto &ch : s->chapters) if (ch.id == prep.cid) c = &ch;
+  if (!c) { prep = Prep(); return; }   // unfollowed or gone meanwhile
+  uint32_t t = hal::ms(); prep.turns++;
+  while (!prep.d.done() && hal::ms() - t < SLICE_MS)
+    prep.d.next([](int x, int, int k) {
+      uint8_t &b = prep.row[x >> 2]; int sh = (3 - (x & 3)) * 2; b = (b & ~(3 << sh)) | (k << sh);
+      if (x == prep.ow - 1) { packRow(prep.out, prep.row.data(), (int)prep.row.size()); std::fill(prep.row.begin(), prep.row.end(), 0xFF); }
+    });
+  prep.ms[prep.stage] += hal::ms() - t;
+  if (!prep.d.done()) return;
+  t = hal::ms(); std::string src = pagePath(*s, *c, prep.page, "pg");
+  bool ok = writeAll(pagePath(*s, *c, prep.page, prep.stage == 1 ? "pl" : "pp"), prep.out); prep.ms[3] += hal::ms() - t;
+  if (!ok) { if (sizeOf(src) > 0) prepFailed(*s, *c, prep.page); prep = Prep(); return; }   // no download left: the chapter went meanwhile
+  if (prep.stage == 1) { prepStage(2); return; }
+  remove(src.c_str()); c->ready++; changed = true;
+  if (c->ready == c->pages && (c->flags & ASKED)) { c->flags &= ~ASKED; save(*s); }
+  char b[160]; snprintf(b, sizeof b, "page %d: decode %lu ms, sideways %lu ms, upright %lu ms, writing %lu ms, in %d turns", prep.page,
+                        (unsigned long)prep.ms[0], (unsigned long)prep.ms[1], (unsigned long)prep.ms[2], (unsigned long)prep.ms[3], prep.turns);
+  prepStat = b; prep = Prep();
 }
 // how many screens a page takes sideways, and where the n-th starts: evenly spread so neighbours overlap a little
 inline int stops(int tall) { return tall <= LH ? 1 : (tall - LH + (LH - OVERLAP) - 1) / (LH - OVERLAP) + 1; }
@@ -419,20 +452,20 @@ inline bool prepareCover(Series &s) {
   remove(src.c_str()); s.coverWaiting = false; return true;
 }
 inline bool busy() {   // pages downloaded and not prepared yet
+  if (prep.on) return true;
   for (auto &s : all) { if (s.coverWaiting) return true; for (auto &c : s.chapters) if (c.got > c.ready) return true; }
   return false;
 }
 // one piece of preparing, the asked-for chapters first; true when something was done
 inline bool prepareOne() {
   if (!loaded || !card()) return false;
+  if (prep.on) { prepStep(); return true; }
   for (auto &s : all) if (s.coverWaiting) { prepareCover(s); changed = true; return true; }
   for (int pass = 0; pass < 2; pass++)
     for (auto &s : all) for (auto &c : s.chapters) {
       if (c.got <= c.ready || (pass == 0 && !(c.flags & ASKED))) continue;
       for (int i = 1; i <= c.pages; i++) if (sizeOf(pagePath(s, c, i, "pg")) > 0 && sizeOf(pagePath(s, c, i, "pp")) < 0) {
-        preparePage(s, c, i);
-        if (c.ready == c.pages && (c.flags & ASKED)) { c.flags &= ~ASKED; save(s); }
-        changed = true; return true;
+        prepStart(s, c, i); return true;
       }
       count(s, c);   // the counts were off: what is really there
     }
