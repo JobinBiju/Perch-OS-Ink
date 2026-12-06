@@ -684,6 +684,7 @@ static void uiStep() {
   ui::flush();
 }
 
+static bool reading() { return ui::top() == &reader::pageScreen || ui::top() == &mangaui::viewer; }
 void loop() {
   uint32_t now = millis();
   bool busy = now - lastActive < 6000 || shelf::want || manga::want || articles::want;
@@ -711,7 +712,9 @@ void loop() {
   // a screen's slow work (preparing photos), a piece at a time and only while nobody is touching
   if (ui::top() && !ui::overlay && !finger.down && millis() - lastUser > 400 && ui::top()->busy()) { files(); ui::top()->work(); lastActive = millis(); }
   // manga pages downloaded and not yet prepared, a page at a time, only once nobody has touched for a moment
-  else if (sticky.card && !ui::overlay && !finger.down && millis() - lastUser > 1500 && manga::busy()) { files(); if (manga::prepareOne()) { lastActive = millis(); if (manga::changed) { manga::changed = false; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); } } }
+  // Preparing a page takes seconds and cannot be stopped half way, and a press waits for it. While something is being
+  // read (a book's or post's page, a manga page) the next press comes any moment: there it waits for a long pause.
+  else if (sticky.card && !ui::overlay && !finger.down && millis() - lastUser > (reading() ? 45000u : 1500u) && manga::busy()) { files(); uint32_t t = millis(); bool did = manga::prepareOne(); if (millis() - t > 250) Serial.printf("slow: preparing a manga page took %lu ms\n", (unsigned long)(millis() - t)); if (did) { lastActive = millis(); if (manga::changed) { manga::changed = false; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); } } }
   if (Serial.available()) files();
   command();
   if (ui::invalid) files();   // a screen about to be drawn may read covers or pictures

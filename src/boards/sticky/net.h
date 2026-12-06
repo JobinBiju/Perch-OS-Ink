@@ -142,7 +142,8 @@ inline int fetch(const std::string &url, const std::string &key, const std::stri
   int code = run("fetch");
   if (code == 200) {
     if (filesReady) filesReady();   // the screen may have been redrawn meanwhile, which takes the card off the bus
-    FILE *f = fopen(path.c_str(), "wb"); if (!f || fwrite(job.data, 1, job.len, f) != job.len) code = -2; if (f) fclose(f);
+    uint32_t t = millis(); FILE *f = fopen(path.c_str(), "wb"); if (!f || fwrite(job.data, 1, job.len, f) != job.len) code = -2; if (f) fclose(f);
+    if (millis() - t > 250) Serial.printf("slow: writing %u bytes took %lu ms\n", (unsigned)job.len, (unsigned long)(millis() - t));
   }
   free(job.data); job.data = nullptr; return code;
 }
