@@ -448,6 +448,7 @@ static void run(const char *c, const char *prev) {
   else if (is("open") && !strcmp(v, "articles")) ui::push(&articlesui::sourcesScreen);
   else if (is("open") && !strcmp(v, "games")) ui::push(&games::menuScreen);
   else if (is("open") && [&] { for (auto &g : games::list()) if (!strcmp(v, g.id)) { ui::push(g.screen); return true; } return false; }()) {}
+  else if (is("date")) { unsigned d = strtoul(v, nullptr, 10); st.year = d / 10000; st.month = d / 100 % 100; st.day = d % 100; }   // the day the games and the clock see
   else if (is("seed")) games::fixedSeed = strtoul(v, nullptr, 10);   // the games' "random" deals, the same every run
   else if (is("sounds")) { cfg.buzzer = atoi(v) > 0; if (atoi(v) > 0) cfg.sound = atoi(v); }   // 0 off, 1 to 3 how loud
   else if (is("open") && !strcmp(v, "connect")) ui::push(&info::connectScreen);

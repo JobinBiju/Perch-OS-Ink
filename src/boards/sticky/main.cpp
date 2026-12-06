@@ -73,6 +73,7 @@ struct StickyPanel : hal::Panel {
   // of the old picture left on the glass). disturbed() is called at each switch: the next update sends everything again.
   void disturbed() { awake = false; ramValid = false; }
   int oldY0 = 0, oldY1 = Canvas::PH;   // rows whose "shown" copy in the controller is out of date: those of the update before
+  bool primed = false;   // a factory partial update has run since the controller was last set up
   uint32_t lastMs = 0, lastAt = 0; bool awake = false;   // awake: set up for partial updates with its drive voltages left on
   void (*idle)() = nullptr;   // called while the glass is busy, so the board can keep listening for touches
   void (*bus)() = nullptr;    // called before anything is sent: the microSD card must be off the shared wires first
@@ -130,7 +131,13 @@ struct StickyPanel : hal::Panel {
         for (int k = 0; k < N / 4; k++) lit |= ~g[k] & q[k];
         custom = !lit;
       }
-      if (!awake || !optAwake) { init(0x80, false); awake = true; ramValid = false; }
+      if (!awake || !optAwake) { init(0x80, false); awake = true; ramValid = false; primed = false; }
+      // Our short waveform straight after the controller was set up again (a full or grey update came before) drew
+      // nothing at all, and went on drawing nothing: seen in Word, whose every key is such an update and which opens
+      // on a full one. So the first update after a set-up is always the factory's own, which leaves the voltages as
+      // ours needs them.
+      if (!primed) custom = false;
+      primed = true;
       if (!optRows || !ramValid) { area.y = 0; area.h = Canvas::PH; oldY0 = 0; oldY1 = Canvas::PH; }   // everything, after a reset
       else {   // a margin of unchanged rows round the change: lines lying on the first and last rows sent were left on the glass
         int y0 = area.y - 16, y1 = area.y + area.h + 16; if (y0 < 0) y0 = 0; if (y1 > Canvas::PH) y1 = Canvas::PH; area.y = y0; area.h = y1 - y0;
