@@ -28,6 +28,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <math.h>
 #include <algorithm>
 #include "../hal/hal.h"
 #include "../gfx/dither.h"
@@ -357,7 +358,9 @@ inline bool writePacked(const std::string &path, const std::vector<uint8_t> &lum
   int sh = y1 - y0; if (w < 1 || sh < 1) return false;
   int ow = bw, oh = (int)((long long)sh * bw / w); if (oh > bh) { oh = bh; ow = std::max(1, (int)((long long)w * bh / sh)); }
   static uint8_t lut[256]; static bool made = false;
-  if (!made) { for (int v = 0; v < 256; v++) lut[v] = (uint8_t)std::max(0, std::min(255, (v - 16) * 255 / 216)); made = true; }   // scans: near-white to paper, near-black to ink
+  // scans: near-white to paper, near-black to ink, and the greys between pressed darker (gamma 1.8), so small lettering
+  // dithers to solid ink rather than a broken grey
+  if (!made) { for (int v = 0; v < 256; v++) { float t = std::max(0.f, std::min(1.f, (v - 16) / 216.f)); lut[v] = (uint8_t)(255.f * powf(t, 1.8f) + 0.5f); } made = true; }
   std::string part = path + ".part"; FILE *f = fopen(part.c_str(), "wb"); if (!f) return false;
   static char buf[8192]; setvbuf(f, buf, _IOFBF, sizeof buf);
   uint8_t hd[6] = {'M', 'P', (uint8_t)ow, (uint8_t)(ow >> 8), (uint8_t)oh, (uint8_t)(oh >> 8)}; fwrite(hd, 1, 6, f);
