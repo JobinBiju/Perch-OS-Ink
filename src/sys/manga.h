@@ -379,20 +379,15 @@ inline const uint8_t *pageLut() {
   if (!made) { for (int v = 0; v < 256; v++) { float t = std::max(0.f, std::min(1.f, (v - 16) / 216.f)); lut[v] = (uint8_t)(255.f * powf(t, 1.8f) + 0.5f); } made = true; }
   return lut;
 }
-inline bool writeAll(const std::string &path, const std::vector<uint8_t> &data) {   // whole, or not at all
-  std::string part = path + ".part"; FILE *f = fopen(part.c_str(), "wb"); if (!f) return false;
-  bool ok = fwrite(data.data(), 1, data.size(), f) == data.size(); ok = !fclose(f) && ok;
-  if (ok) { remove(path.c_str()); ok = !rename(part.c_str(), path.c_str()); }
-  if (!ok) remove(part.c_str());
-  return ok;
-}
 // One page being made ready, a little at a time, so a touch never waits long: the download decoded in one turn, then
 // the page sideways (.pl) and upright (.pp), each dithered a few rows per turn into memory and written whole when done
 // (no file stays open between turns, as the card is let go around every screen refresh). The .pp is written last: its
 // presence says the page is ready. Then the download is removed.
 static constexpr uint32_t SLICE_MS = 40;
-struct Prep {   // stage: -2 inflating, -1 unpacking rows, 1 sideways, 2 upright
-  bool on = false; std::string sid, cid; int page = 0, stage = 0, ow = 0, oh = 0, w = 0, h = 0, bits = 0, ey = 0, turns = 0;
+static constexpr size_t CHUNK = 32768;   // the card read or written in pieces this size, one a turn
+struct Prep {   // stage: -3 reading, -2 inflating, -1 unpacking rows, 1 sideways, 2 upright
+  bool on = false, packed = false; std::string sid, cid; int page = 0, stage = 0, ow = 0, oh = 0, w = 0, h = 0, bits = 0, ey = 0, turns = 0;
+  size_t rpos = 0; long wpos = -1;   // wpos: how much of out is written; -1 not yet begun
   std::vector<uint8_t> raw, lum, out, row; FitDitherer d; uint32_t ms[6] = {0, 0, 0, 0, 0, 0};   // read, inflate, unpack, sideways, upright, writing
 } prep;
 std::string prepStat;   // how the last page went, for the serial log
@@ -411,21 +406,30 @@ inline void prepStart(Series &s, Chapter &c, int i) {
   prep = Prep(); uint32_t t = hal::ms(); std::string src = pagePath(s, c, i, "pg"); bool ok = true;
   if (isJpeg(src)) { ok = loadPicture(src, prep.lum, prep.w, prep.h); prep.stage = 1; }
   else {
-    FILE *f = fopen(src.c_str(), "rb"); bool packed = false; ok = f && pgHeader(f, prep.bits, prep.w, prep.h, &packed);
-    long n = ok ? (packed ? sizeOf(src) - 8 : (long)((prep.w * prep.bits + 7) / 8) * prep.h) : 0;
-    if (ok) { prep.raw.resize(n > 0 ? n : 0); ok = n > 0 && fread(prep.raw.data(), 1, n, f) == (size_t)n; }
+    FILE *f = fopen(src.c_str(), "rb"); ok = f && pgHeader(f, prep.bits, prep.w, prep.h, &prep.packed);
+    long n = ok ? (prep.packed ? sizeOf(src) - 8 : (long)((prep.w * prep.bits + 7) / 8) * prep.h) : 0;
     if (f) fclose(f);
-    prep.stage = packed ? -2 : -1;
+    ok = ok && n > 0; if (ok) prep.raw.resize(n);
+    prep.stage = -3;   // the rest read a piece a turn
   }
   if (!ok) { prep = Prep(); prepFailed(s, c, i); return; }
   prep.on = true; prep.sid = s.id; prep.cid = c.id; prep.page = i; prep.ms[0] = hal::ms() - t;
-  if (prep.stage == 1) prepStage(1); else if (prep.stage == -1) prep.lum.resize((size_t)prep.w * prep.h);
+  if (prep.stage == 1) prepStage(1);
 }
 inline void prepStep() {
   Series *s = find(prep.sid); Chapter *c = nullptr;
   if (s) for (auto &ch : s->chapters) if (ch.id == prep.cid) c = &ch;
   if (!c) { prep = Prep(); return; }   // unfollowed or gone meanwhile
   uint32_t t = hal::ms(); prep.turns++;
+  if (prep.stage == -3) {
+    std::string src = pagePath(*s, *c, prep.page, "pg"); FILE *f = fopen(src.c_str(), "rb"); size_t n = std::min(CHUNK, prep.raw.size() - prep.rpos);
+    bool ok = f && !fseek(f, 8 + (long)prep.rpos, SEEK_SET) && fread(prep.raw.data() + prep.rpos, 1, n, f) == n; if (f) fclose(f);
+    prep.ms[0] += hal::ms() - t;
+    if (!ok) { int i = prep.page; prep = Prep(); if (sizeOf(src) > 0) prepFailed(*s, *c, i); return; }
+    prep.rpos += n;
+    if (prep.rpos >= prep.raw.size()) { prep.stage = prep.packed ? -2 : -1; if (prep.stage == -1) prep.lum.resize((size_t)prep.w * prep.h); }
+    return;
+  }
   if (prep.stage == -2) {   // inflated at once: a page is a few hundred KB, in PSRAM
     std::vector<uint8_t> rows((size_t)((prep.w * prep.bits + 7) / 8) * prep.h);
     bool ok = inflate(prep.raw.data(), prep.raw.size(), rows.data(), rows.size()); prep.ms[1] = hal::ms() - t;
@@ -452,9 +456,17 @@ inline void prepStep() {
     });
   prep.ms[prep.stage + 2] += hal::ms() - t;
   if (!prep.d.done()) return;
-  t = hal::ms(); std::string src = pagePath(*s, *c, prep.page, "pg");
-  bool ok = writeAll(pagePath(*s, *c, prep.page, prep.stage == 1 ? "pl" : "pp"), prep.out); prep.ms[5] += hal::ms() - t;
-  if (!ok) { if (sizeOf(src) > 0) prepFailed(*s, *c, prep.page); prep = Prep(); return; }   // no download left: the chapter went meanwhile
+  // written a piece a turn to .part, then renamed: whole, or not at all
+  t = hal::ms(); std::string src = pagePath(*s, *c, prep.page, "pg"), dst = pagePath(*s, *c, prep.page, prep.stage == 1 ? "pl" : "pp"), part = dst + ".part";
+  long at = std::max(0L, prep.wpos); size_t n = std::min(CHUNK, prep.out.size() - (size_t)at);
+  FILE *f = fopen(part.c_str(), prep.wpos < 0 ? "wb" : "ab"); bool ok = f && fwrite(prep.out.data() + at, 1, n, f) == n; ok = f && !fclose(f) && ok;
+  if (ok) prep.wpos = at + (long)n;
+  bool whole = ok && (size_t)prep.wpos >= prep.out.size();
+  if (whole) { remove(dst.c_str()); ok = !rename(part.c_str(), dst.c_str()); }
+  prep.ms[5] += hal::ms() - t;
+  if (!ok) { remove(part.c_str()); if (sizeOf(src) > 0) prepFailed(*s, *c, prep.page); prep = Prep(); return; }   // no download left: the chapter went meanwhile
+  if (!whole) return;
+  prep.wpos = -1;
   if (prep.stage == 1) { prepStage(2); return; }
   remove(src.c_str()); c->ready++; changed = true;
   if (c->ready == c->pages && (c->flags & ASKED)) { c->flags &= ~ASKED; save(*s); }
