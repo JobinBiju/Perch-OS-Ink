@@ -367,6 +367,11 @@ static void run(const char *c, const char *prev) {
     else printf("closed lib=%d\n", (int)book::lib.size());
     return;
   }
+  if (is("bookopen")) {   // bookopen:<path>: open a book or post file as the reader does, then say its first words
+    if (book::open(cv, v)) ui::push(&reader::pageScreen);
+    const book::Line *L = nullptr; for (int i = 0; i < (int)book::bk.lines.size() && !L; i++) if (book::bk.lines[i].pic < 0 && book::bk.lines[i].kind != 4) L = &book::bk.lines[i];
+    printf("first=%s\n", L ? book::plainWords(L->s, L->e).c_str() : ""); return;
+  }
   if (is("lib")) {   // the library in its order: "folder/title" for a book in a folder, then each folder with its count
     std::string o; for (auto &e : book::lib) o += (o.empty() ? "" : "|") + (e.folder.empty() ? "" : e.folder + "/") + e.title;
     std::string f; for (auto &d : book::folders()) f += (f.empty() ? "" : "|") + d.first + ":" + std::to_string(d.second);

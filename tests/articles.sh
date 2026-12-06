@@ -114,6 +114,20 @@ rm -rf "$T/card"; M2="$SIM -root $T/root -keep -cloud $T/cloud"
 $M2 articlescheck articlesask:f00000000b1 >/dev/null; [ -s "$T/root/articles/$B/art-f00000000b1.txt" ] || { echo "articles test: with no card, a post is kept in the flash storage"; exit 1; }
 # a post whose end card is on a page of its own is read at its last words, the page before
 is "$($M2 rot:3 open:articles tap:240,300 tap:240,180 swipe:left book | cut -d' ' -f1,2,6)" "ch=1 page=1/2 pct=100" "the last words are the end, whatever page the card is on"
+# a post that opens with its subtitle in italics, which the head already shows: the head says it once. Soft hyphens
+# and a subtitle cut short by the service still match; a different opening line is kept.
+S="$T/sb"; mkdir -p "$S/root" "$S/cloud/articles/$A"; MS="$SIM -root $S/root -keep -cloud $S/cloud"
+printf '{"items":[{"id":"%s","kind":"substack","title":"The Paper","url":"https://paper.example","fav":0,"t":1795300000}]}' $A > "$S/cloud/articles/index.json"
+sp() { post "$1" "$2" 1795390001 900 0 0 | sed "s/\"by\"/\"sub\":\"$3\",\"by\"/"; }
+printf '{"items":[%s,%s,%s]}' "$(sp 201 'Same' 'Why the role grows so fast in tech')" "$(sp 202 'Cut' 'Why the role grows so fast in tech today, and what the people in it do all day long…')" "$(sp 203 'Other' 'Something else entirely')" > "$S/cloud/articles/$A.json"
+st() { printf '\002%s\nA Writer \302\267 The Paper\n\001%s\n\003%b\003\nThe body begins here.\n' "$1" "$1" "$2"; }
+st Same 'Why the role grows so fast in te\302\255ch' > "$S/cloud/articles/$A/201.txt"
+st Cut 'Why the role grows so fast in tech today, and what the people in it do all day long, every day of the week.' > "$S/cloud/articles/$A/202.txt"
+st Other 'Why the role grows so fast in tech' > "$S/cloud/articles/$A/203.txt"
+$MS articlescheck articlesask:201 articlesask:202 articlesask:203 >/dev/null
+is "$($MS bookopen:$S/root/articles/$A/art-201.txt)" "first=The body begins here." "an opening line that only says the subtitle again is left out"
+is "$($MS bookopen:$S/root/articles/$A/art-202.txt)" "first=The body begins here." "and when the service cut the subtitle short"
+is "$($MS bookopen:$S/root/articles/$A/art-203.txt | cut -c1-30)" "first=Why the role grows so fa" "an opening line that is not the subtitle stays"
 # "check now", the button at the end of the title: the lists are asked for again whatever their age, and the line
 # under the title says how it went. net:0 holds the stand-in service; SHOTS=<dir> keeps the pictures.
 R="$T/rf"; mkdir -p "$R/root" "$R/card" "$R/cloud/articles/$A"

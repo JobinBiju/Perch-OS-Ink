@@ -149,6 +149,7 @@ struct Article {
   std::string pub, author, sub, when;            // the head; when: "DEC 04, 2026 \xC2\xB7 9 MIN"
   std::string face;                              // a file holding the writer's picture ("PG", 8 bits a pixel), when there is one
   std::string nextPath, nextTitle, nextMeta; int nextPct = -1;   // the next unread post of the publication; no path: there is none
+  const char *skip = nullptr;                    // past an opening paragraph that only says the head's subtitle again
 };
 Article art;
 void (*articleInfo)(const std::string &path, Article &a) = nullptr;   // fills the rest in, as the book opens
@@ -321,7 +322,7 @@ inline void paginate(const Canvas &cv, int size, int spacing, const char *at = n
       for (int i = 0; i < span; i++) { Line L{p, p, false, true, false, 0}; L.pic = (int16_t)pic; if (!i) { L.span = span; L.pw = w; L.ph = h; } bk.lines.push_back(L); }
     }
   };
-  for (const char *p = c.text; p < c.end;) {
+  for (const char *p = head && art.skip && art.skip > c.text && art.skip <= c.end ? art.skip : c.text; p < c.end;) {
     const char *nl = (const char *)memchr(p, '\n', c.end - p), *pe = nl ? nl : c.end;
     pictures(p);
     if (pe > p) {   // an article's quotes and list items are set in from the body, with no first-line indent
@@ -385,6 +386,26 @@ inline void loadPics() {
 }
 inline void loadMarks(); inline void loadNotes(); inline void loadTombs(); inline void notesSync(); inline bool oneMarkAPlace(); inline void saveMarks(); inline void saveTombs();
 bool marksGivenIds = false;   // loadMarks() had to give a mark its id
+// the words of a paragraph or a subtitle as said: no italic or bold marks, no soft hyphens, spaces trimmed
+inline std::string plainWords(const char *p, const char *e) {
+  std::string o; for (; p < e; p++) { if (*p == 3 || *p == 4) continue; if ((uint8_t)*p == 0xC2 && p + 1 < e && (uint8_t)p[1] == 0xAD) { p++; continue; } o += *p; }
+  size_t a = o.find_first_not_of(' '), b = o.find_last_not_of(' '); return a == std::string::npos ? std::string() : o.substr(a, b - a + 1);
+}
+// a post's text opens with its subtitle in italics, which the head already shows under the title: where the text
+// starts without it. The service's subtitle may be cut short ("\xE2\x80\xA6" or not), the text's line never is.
+inline const char *pastSubtitle() {
+  if (!art.on || art.sub.empty() || bk.chapters.empty()) return nullptr;
+  const Chapter &c = bk.chapters[0]; const char *p = c.text; if (p >= c.end || *p != 3) return nullptr;
+  const char *nl = (const char *)memchr(p, '\n', c.end - p), *pe = nl ? nl : c.end;
+  std::string para = plainWords(p, pe), sub = plainWords(art.sub.data(), art.sub.data() + art.sub.size());
+  bool cut = false;
+  if (sub.size() >= 3 && !sub.compare(sub.size() - 3, 3, "\xE2\x80\xA6")) { sub.resize(sub.size() - 3); cut = true; }
+  else if (sub.size() >= 3 && !sub.compare(sub.size() - 3, 3, "...")) { sub.resize(sub.size() - 3); cut = true; }
+  while (!sub.empty() && sub.back() == ' ') sub.pop_back();
+  if (sub.empty()) return nullptr;
+  bool same = para == sub || ((cut || sub.size() >= 150) && sub.size() >= 24 && para.size() > sub.size() && !para.compare(0, sub.size(), sub));
+  return same ? (nl ? nl + 1 : c.end) : nullptr;
+}
 inline bool open(const Canvas &cv, const std::string &path) {
   FILE *f = fopen(path.c_str(), "rb"); if (!f) return false;
   fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
@@ -407,6 +428,7 @@ inline bool open(const Canvas &cv, const std::string &path) {
     art.on = true; size_t d = bk.author.rfind(" \xC2\xB7 ");
     if (d == std::string::npos) art.author = bk.author; else { art.author = bk.author.substr(0, d); art.pub = bk.author.substr(d + 4); }
     if (articleInfo) articleInfo(path, art);
+    art.skip = pastSubtitle();
   }
   Place pl; bool had = loadPlace(path, pl); bk.posT = had ? pl.t : 0;
   bk.stamp = store::getInt("bookseq", 0) + 1; store::setInt("bookseq", bk.stamp);
