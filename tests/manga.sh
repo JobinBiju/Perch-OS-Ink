@@ -140,5 +140,9 @@ sed -i.x 's/^mangalook .*/mangalook 1/' "$L/root/perch.cfg"
 is "$($SIM -root $L/root -card $L/card -keep manga)" "series=Sample Series|cover 3:1:0/0/3:0 2:1:2/2/2:read" "an unread chapter is dropped to be fetched again, a finished one kept"
 is "$($ML mangacheck manga)" "series=Sample Series|cover 3:1:3/3/3:0 2:1:2/2/2:read" "and it comes back"
 grep -q '^mangalook 2$' "$L/root/perch.cfg" || { echo "manga test: the new look is remembered, so it happens once"; exit 1; }
+# a list that gets no answer does not hold up the pages already wanted
+sed -i.x 's/^mangalook .*/mangalook 1/' "$L/root/perch.cfg"; touch "$L/cloud/manga/list-down"
+is "$($ML mangacheck manga)" "series=Sample Series|cover 3:1:3/3/3:0 2:1:2/2/2:read" "pages come while the list gets no answer"
+rm "$L/cloud/manga/list-down"
 [ -z "$SHOTS" ] || cp "$R"/m-*.png "$SHOTS/"
 echo "manga tests passed"

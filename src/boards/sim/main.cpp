@@ -256,6 +256,7 @@ static int simHttp(const char *method, const std::string &url, const std::string
   if (url.find("/v1/manga") != std::string::npos) {   // the series followed: <dir>/manga/index.json; a series' chapters: <dir>/manga/<id>.json
     size_t c = url.find("/chapters"); std::string f = cloudDir + "/manga/index.json";
     if (c != std::string::npos) { std::string id = url.substr(0, c); f = cloudDir + "/manga/" + id.substr(id.find_last_of('/') + 1) + ".json"; }
+    else if (FILE *d = fopen((cloudDir + "/manga/list-down").c_str(), "r")) { fclose(d); out.clear(); return -1; }   // "list-down": the list gets no answer
     FILE *in = fopen(f.c_str(), "r"); out = "{\"items\":[]}"; if (!in) return 200;
     out.clear(); char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) out.append(b, n); fclose(in); return 200;
   }

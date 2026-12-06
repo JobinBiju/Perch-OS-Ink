@@ -40,7 +40,7 @@
 namespace manga {
 
 static constexpr int KEEP_READ = 3, MAX_PAGES = 200, FAILS = 3;
-static constexpr uint32_t LIST_EVERY_MS = 15 * 60000, CHAPTERS_EVERY_S = 6 * 3600, OPENED_EVERY_S = 10 * 60;
+static constexpr uint32_t LIST_EVERY_MS = 15 * 60000, LIST_RETRY_MS = 60000, CHAPTERS_EVERY_S = 6 * 3600, OPENED_EVERY_S = 10 * 60;
 static constexpr int LOOK = 2;   // the way pages are prepared: 2, darker greys (gamma 1.8)
 static constexpr int PW = 480, PH = 800, LW = 800, LH = 480;   // the page upright; the screen sideways
 static constexpr int MAX_TALL = 4000, OVERLAP = 40;   // a page sideways, at the full width: as tall as it comes, read a screen at a time
@@ -53,7 +53,7 @@ struct Chapter {
 struct Series { std::string id, title; uint32_t since = 0, checked = 0, cv = 0; std::vector<Chapter> chapters; bool hasCover = false, hasBig = false, coverWaiting = false, retried = false; };   // chapters newest first; hasBig: the screen-sized cover too; coverWaiting: downloaded, not prepared
 std::vector<Series> all;
 bool want = false, changed = false, loaded = false, fresh = false;   // changed: the screens should look again; fresh: chapter lists are wanted now
-uint32_t lastList = 0; bool listed = false; std::string err;   // listed: the list of series was read, at lastList
+uint32_t lastList = 0; bool listed = false; int listFails = 0; std::string err;   // listed: the list of series was read, at lastList
 std::map<std::string, int> fails;   // downloads that went wrong, by chapter, since start
 
 inline uint32_t epoch() { uint32_t e = 0; hal::Clock *c = hal::board().clock; return c && c->now(e) ? e : 0; }
@@ -320,8 +320,12 @@ inline bool pass() {
   std::string out;
   if (!listed || hal::ms() - lastList >= LIST_EVERY_MS) {
     lastList = hal::ms(); listed = true; int code = cloud::http("GET", cloud::url + "/v1/manga", cloud::key, "", out);
-    if (code != 200) { err = "manga list " + std::to_string(code); return false; }
-    if (!card()) return false; applyList(out); err.clear(); return true;
+    if (code != 200) {   // asked again in a minute, a few times, and meanwhile the pages already wanted keep coming
+      err = "manga list " + std::to_string(code);
+      if (++listFails < 3) lastList = hal::ms() - (LIST_EVERY_MS - LIST_RETRY_MS); else listFails = 0;
+      return true;
+    }
+    listFails = 0; if (!card()) return false; applyList(out); err.clear(); return true;
   }
   if (sendSession()) return true;
   for (auto &s : all) if (chaptersDue(s)) {
@@ -334,11 +338,11 @@ inline bool pass() {
   }
   fresh = false;
   if (!shelf::fetch) return false;
-  for (auto &s : all) if ((!s.hasCover || !s.hasBig) && !s.coverWaiting && !fails.count(s.id)) {   // a card from before the screen-sized cover fetches it once
+  for (auto &s : all) if ((!s.hasCover || !s.hasBig) && !s.coverWaiting && fails[s.id] < 2) {   // a card from before the screen-sized cover fetches it once
     std::string dst = seriesDir(s) + "/cover.pg", part = dst + ".part"; mkdir(seriesDir(s).c_str(), 0755);
     int code = shelf::fetch(cloud::url + "/v1/manga/cover/" + s.id + (inflate ? "?bits=4&z=1" : "?bits=4"), cloud::key, part); card();
     if (code == 200 && isPicture(part) && !rename(part.c_str(), dst.c_str())) { s.coverWaiting = true; return true; }
-    remove(part.c_str()); fails[s.id] = 1; return true;   // no cover: the title's letters stand in for it
+    remove(part.c_str()); if (code > 0 || ++fails[s.id] >= 2) fails[s.id] = FAILS; return true;   // no cover: the title's letters stand in for it; no answer: asked once more
   }
   Next n = nextPage(); if (!n.c) return false;
   mkdir(chapterDir(*n.s, *n.c).c_str(), 0755);
@@ -411,7 +415,7 @@ inline bool prepareCover(Series &s) {
     int k = std::max({1, std::min(w, h) / PH, (w + 2047) / 2048, (h + 2047) / 2048});
     shrink(lum, w, h, k, out, dw, dh); s.hasBig = photos::save(seriesDir(s) + "/cover.pv", out, dw, dh);
   }
-  if (!s.hasCover || !s.hasBig) fails[s.id] = 1;   // not fetched again this time awake
+  if (!s.hasCover || !s.hasBig) fails[s.id] = FAILS;   // not fetched again this time awake
   remove(src.c_str()); s.coverWaiting = false; return true;
 }
 inline bool busy() {   // pages downloaded and not prepared yet
