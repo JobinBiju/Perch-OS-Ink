@@ -40,7 +40,8 @@ static constexpr uint32_t LIST_EVERY_MS = 15 * 60000, POSTS_EVERY_S = 3 * 3600, 
 enum : int { WANT = 1, FAILED = 2, KEEP = 4, NOPICS = 8, GONE = 16, NOFACE = 32 };   // NOFACE: the service has no picture of its writer;   // NOPICS: the service has no pack for it, whatever its count said; GONE: removed here by the reader, so it is not fetched again unasked
 
 struct Post { std::string id, title, by, sub; uint32_t date = 0; int words = 0, pics = 0, gate = 0, flags = 0; bool here = false; };   // here: its text is on the device
-struct Source { std::string id, kind, title; bool fav = false; uint32_t checked = 0; std::vector<Post> posts; };   // posts newest first
+struct Source { std::string id, kind, title; bool fav = false; uint32_t checked = 0, tried = 0; bool retried = false, asked = false; std::vector<Post> posts; };   // posts newest first; checked: its list last came, tried: last asked for in vain, asked: by the button
+// (the last three not kept)
 std::vector<Source> all; bool loaded = false, changed = false, want = false, listed = false, fresh = false;
 uint32_t lastList = 0, listedAt = 0; std::string err; std::map<std::string, int> fails;   // listedAt: when the list of sources last came, epoch seconds, kept in the store ("artlisted")
 
@@ -53,6 +54,7 @@ inline std::string textPath(const Source &s, const Post &p) { return dirOf(s) + 
 inline std::string picsPath(const Source &s, const Post &p) { return dirOf(s) + "/art-" + p.id + ".img"; }
 inline std::string facePath(const Source &s, const Post &p) { return dirOf(s) + "/art-" + p.id + ".av"; }   // its writer's picture: "PG", 8 bits a pixel, 48 x 48
 inline long sizeOf(const std::string &p) { struct stat st; return stat(p.c_str(), &st) ? -1 : (long)st.st_size; }
+inline bool listRetried = false;   // the list of publications got no answer once, and is being asked again
 inline bool safeId(const std::string &s) {
   if (s.empty() || s.size() > 40) return false;
   for (char c : s) if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) return false;
@@ -141,7 +143,7 @@ inline void check(bool opened = false) {
 inline void refresh(Source *only = nullptr) {
   if (!cloud::on() || !vol()) return;
   err.clear(); fresh = true; want = true;
-  if (only) only->checked = 0; else { listed = false; for (auto &s : all) s.checked = 0; }
+  if (only) { only->asked = true; only->retried = false; } else { listed = false; for (auto &s : all) { s.asked = true; s.retried = false; } }
 }
 inline bool listsDone() { return !want || !fresh; }
 inline bool listsFailed() { return fresh || !err.compare(0, 13, "articles list") || !err.compare(0, 5, "posts"); }
@@ -196,8 +198,8 @@ inline void applyPosts(Source &s, const std::string &out) {
 }
 
 inline bool postsDue(const Source &s) {
-  uint32_t now = epoch(); if (!s.checked) return true; if (!now) return false;
-  return now - s.checked >= (fresh ? OPENED_EVERY_S : POSTS_EVERY_S);
+  uint32_t now = epoch(), last = s.checked > s.tried ? s.checked : s.tried; if (s.asked || !last) return true; if (!now) return false;
+  return now - last >= (fresh ? OPENED_EVERY_S : POSTS_EVERY_S);
 }
 inline bool needPics(const Source &s, const Post &p) { return p.pics && !(p.flags & NOPICS) && sizeOf(picsPath(s, p)) < 0; }
 inline bool needFace(const Source &s, const Post &p) { return !(p.flags & NOFACE) && sizeOf(facePath(s, p)) < 0; }
@@ -215,6 +217,8 @@ inline bool pass() {
   std::string out;
   if (!listed || hal::ms() - lastList >= LIST_EVERY_MS) {
     lastList = hal::ms(); listed = true; int code = cloud::http("GET", cloud::url + "/v1/articles", cloud::key, "", out);
+    if (code <= 0 && !listRetried) { listRetried = true; listed = false; return true; }   // no answer at all: once more, at once
+    listRetried = false;
     if (code != 200) { err = "articles list " + std::to_string(code); return false; }
     if (!vol()) return false; applyList(out); err.clear();
     if (uint32_t e = epoch()) { bool stale = e - listedAt >= 60; listedAt = e; if (stale) { store::set("artlisted", std::to_string(e)); store::save(); } }   // the store is written a minute apart at most
@@ -223,7 +227,12 @@ inline bool pass() {
   for (auto &s : all) if (postsDue(s)) {
     int code = cloud::http("GET", cloud::url + "/v1/articles/" + s.id + "/posts", cloud::key, "", out);
     if (!vol()) return false;
-    if (code != 200) { err = "posts " + std::to_string(code); s.checked = epoch() ? epoch() : 1; return true; }   // tried: not again until it is due
+    // a request that never got an answer (no connection, or the service slow to read a feed) is asked again once at
+    // once; any other failure, or a second, waits until the list is due. Either way the list has not come, so the
+    // time it last came stays what it was
+    if (code <= 0 && !s.retried) { s.retried = true; return true; }
+    s.retried = false; s.asked = false;
+    if (code != 200) { err = "posts " + std::to_string(code); s.tried = epoch() ? epoch() : 1; return true; }
     applyPosts(s, out); return true;
   }
   fresh = false;

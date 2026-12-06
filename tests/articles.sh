@@ -119,6 +119,15 @@ O=$($N net:0 open:articles keylong:prev shot:$R/a-focus.png key:select said | tr
 touch "$R/cloud/down"
 is "$($N net:0 open:articles tap:428,80 net:1 work:1 said)" "said=Couldn't check" "a check the service refuses says so"
 rm "$R/cloud/down"
+# a request with no answer at all is asked again once: one lost answer goes unnoticed; two say so, and the list keeps
+# the time it last came, not the time it was asked for
+printf '{"items":[%s,%s,%s,%s,%s]}' "$(post 105 'Post five' 1795390005 900 0 0)" "$(post 104 'Post four' 1795390004 900 0 0)" "$(post 103 'Post three' 1795390003 900 0 0)" "$(post 102 'Post two' 1795390002 900 0 0)" "$(post 101 'Post one' 1795390001 900 0 0)" > "$R/cloud/articles/$A.json"
+echo 1 > "$R/cloud/drop"
+is "$($N net:0 open:articles tap:240,300 tap:428,80 net:1 work:1 said)" "said=1 new post*" "one request without an answer is asked again"
+printf '{"items":[%s]}' "$(post 106 'Post six' 1795390006 900 0 0)" > "$R/cloud/articles/$A.json"; echo 2 > "$R/cloud/drop"
+O=$($N net:0 open:articles tap:240,300 ms:1200000 tap:428,80 net:1 work:1 said articlesage | tr '\n' ' ')
+is "$O" "said=Couldn't check The Paper|Updated 20 min ago " "two without an answer say so, and the list's age stays"
+rm "$R/cloud/drop"
 $SIM -root $R/root -card $R/card -keep -cloud $R/cloud net:0 open:articles tap:748,80 shot:$R/a-land-checking.png >/dev/null
 echo "wifion 0" >> "$R/root/perch.cfg"; is "$($N open:articles tap:428,80 said)" "said=No Wi-Fi" "with the radio off there is nothing to wait for"
 [ -z "$SHOTS" ] || cp "$R"/a-*.png "$SHOTS/"

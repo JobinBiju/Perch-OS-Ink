@@ -48,7 +48,7 @@ struct Chapter {
   std::string id, num, title; uint32_t t = 0; int pages = 0; uint8_t flags = 0;
   int got = 0, ready = 0;   // pages downloaded (or already prepared), pages prepared; counted from the card
 };
-struct Series { std::string id, title; uint32_t since = 0, checked = 0, cv = 0; std::vector<Chapter> chapters; bool hasCover = false, hasBig = false, coverWaiting = false; };   // chapters newest first; hasBig: the screen-sized cover too; coverWaiting: downloaded, not prepared
+struct Series { std::string id, title; uint32_t since = 0, checked = 0, cv = 0; std::vector<Chapter> chapters; bool hasCover = false, hasBig = false, coverWaiting = false, retried = false; };   // chapters newest first; hasBig: the screen-sized cover too; coverWaiting: downloaded, not prepared
 std::vector<Series> all;
 bool want = false, changed = false, loaded = false, fresh = false;   // changed: the screens should look again; fresh: chapter lists are wanted now
 uint32_t lastList = 0; bool listed = false; std::string err;   // listed: the list of series was read, at lastList
@@ -315,6 +315,8 @@ inline bool pass() {
   for (auto &s : all) if (chaptersDue(s)) {
     int code = cloud::http("GET", cloud::url + "/v1/manga/" + s.id + "/chapters", cloud::key, "", out);
     if (!card()) return false;
+    if (code <= 0 && !s.retried) { s.retried = true; return true; }   // no answer at all: asked again once, at once
+    s.retried = false;
     if (code != 200) { err = "chapters " + std::to_string(code); s.checked = epoch() ? epoch() : 1; return true; }   // tried: not again until it is due
     applyChapters(s, out); return true;
   }

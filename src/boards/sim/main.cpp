@@ -24,7 +24,7 @@
 //   sleep                    show the sleep screen, as the power code does before deep sleep; any touch or key wakes
 //   word:x,y                 print the word under a point of the page
 //   define:word              print the dictionary headword a word is found under
-//   articles                 print every source and its posts; articleshub, articleslatest, articlesscreen, article and
+//   articles                 print every source and its posts; articlesage, articleshub, articleslatest, articlesscreen, article and
 //                            last print the hub's words, the Latest list, the screen on top, the open post, Home's card
 //   articlescheck|articlesrecheck   a pass over the followed sources now; articlesask:<post> articleskeep:<post>
 //   book                     print the open book's place: chapter, page, text size, typeface, offset, percent, and the library size
@@ -235,6 +235,10 @@ static int simFetch(const std::string &url, const std::string &, const std::stri
 }
 static int simHttp(const char *method, const std::string &url, const std::string &, const std::string &body, std::string &out) {
   if (FILE *d = fopen((cloudDir + "/down").c_str(), "r")) { fclose(d); out.clear(); return 503; }   // a file named "down": the service refuses everything
+  if (FILE *d = fopen((cloudDir + "/drop").c_str(), "r")) {   // a file named "drop" holding n: the next n requests get no answer at all
+    int n = 0; if (fscanf(d, "%d", &n) != 1) n = 0; fclose(d);
+    if (n > 0) { if (FILE *w = fopen((cloudDir + "/drop").c_str(), "w")) { fprintf(w, "%d\n", n - 1); fclose(w); } out.clear(); return -11; }
+  }
   if (url.find("/v1/shelf") != std::string::npos) {   // the shelf's list as a test wrote it: <dir>/shelf/index.json
     FILE *in = fopen((cloudDir + "/shelf/index.json").c_str(), "r"); out = "{\"items\":[]}"; if (!in) return 200;
     out.clear(); char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) out.append(b, n); fclose(in); return 200;
@@ -395,6 +399,10 @@ static void run(const char *c, const char *prev) {
   if (is("articleshub")) {   // the hub's words, from what the hub draws: its status line and the two cards
     if (!articles::loaded) articles::load();
     printf("status=%s%s|latest=%s|kept=%s\n", articlesui::hubStatus().icn ? "(offline) " : "", articlesui::hubStatus().words.c_str(), articlesui::latestLabel().c_str(), articlesui::keptLabel().c_str()); return;
+  }
+  if (is("articlesage")) {   // each publication's "Updated ..." words, as its list of posts says them
+    if (!articles::loaded) articles::load();
+    for (auto &s : articles::all) printf("%s|%s\n", s.title.c_str(), articlesui::updated(s.checked, true).c_str()); return;
   }
   if (is("articleslatest")) {   // Latest, as listed: "post:publication ..."
     if (!articles::loaded) articles::load(); bool sp = false;

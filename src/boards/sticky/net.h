@@ -84,7 +84,7 @@ struct Job { const char *method = "GET"; std::string url, key, body, out, ctype 
 Job job; TaskHandle_t worker = nullptr; void (*pump)() = nullptr; void (*filesReady)() = nullptr;
 static constexpr size_t MAX_DOWNLOAD = 6u << 20;
 inline void transfer() {   // on the worker
-  WiFiClientSecure c; c.useBuiltinCACertBundle(); HTTPClient h; h.setTimeout(job.toMemory ? 15000 : 8000); h.setConnectTimeout(8000);
+  WiFiClientSecure c; c.useBuiltinCACertBundle(); HTTPClient h; h.setTimeout(15000); h.setConnectTimeout(8000);
   if (!h.begin(c, job.url.c_str())) { job.code = -1; return; }
   if (!job.key.empty()) h.addHeader("Authorization", ("Bearer " + job.key).c_str());
   if (!job.body.empty()) h.addHeader("Content-Type", job.ctype.c_str());
