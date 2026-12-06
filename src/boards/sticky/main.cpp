@@ -589,7 +589,7 @@ static bool romInflate(const uint8_t *in, size_t inLen, uint8_t *out, size_t out
   tinfl_status st = tinfl_decompress(d, in, &il, out, out, &ol, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
   free(d); return st == TINFL_STATUS_DONE && ol == outLen;
 }
-static uint32_t lastUser = 0; static bool slow = false; static void uiStep();
+static uint32_t lastUser = 0; static bool slow = false; static void uiStep(); static void netPump();
 
 // Woken by the timer, not by a person: new manga chapters are fetched and prepared with the screen left as it is,
 // and the device goes back to sleep. Only when chapters arrived is the sleep screen drawn again, with their count.
@@ -657,7 +657,7 @@ void setup() {
   if (!woke) { delay(900); ui::refresher.forceFull = true; ui::invalidate(); ui::flush(); }   // long enough to be seen, then Home on a clean screen
   if (woke) { uint32_t t0 = millis(); while (keys.held() && millis() - t0 < 3000) delay(10); delay(30); xSemaphoreTake(touchLock, portMAX_DELAY); nKeyWaiting = 0; xSemaphoreGive(touchLock); Serial.println("woke from sleep"); }   // the press that woke it is not also a command
   Serial.printf("up %lu ms after reset (setup began at %lu, first screen sent at %lu)\n", (unsigned long)millis(), (unsigned long)began, (unsigned long)drawAt);
-  lastActive = lastUser = millis(); net::pump = uiStep; net::filesReady = files;
+  lastActive = lastUser = millis(); net::pump = netPump; net::filesReady = files;
   net::fullSpeed = [] { if (slow) { slow = false; setCpuFrequencyMhz(240); } };   // a request's handshake at 80 MHz takes three times as long
   Serial.println("ready. serial lines: r (turn), f (full refresh), t (touch log), sleep, stay, wifi <name> <password>, sync <address> <key>, sync address <address>, sync off, tz <minutes east>, shelf, manga [check | get <n>]");
 }
@@ -686,6 +686,14 @@ static void uiStep() {
 }
 
 static bool reading() { return ui::top() == &reader::pageScreen || ui::top() == &mangaui::viewer; }
+// one short turn (about 40 ms) of preparing manga pages, once nobody has touched for a moment; the loop runs it, and so
+// does the wait for a request (netPump), so pages are prepared while the next one downloads
+static void mangaPrep() {
+  if (!sticky.card || ui::overlay || finger.down || millis() - lastUser <= (reading() ? 45000u : 1500u) || !manga::busy()) return;
+  files(); uint32_t t = millis(); bool did = manga::prepareOne(); if (millis() - t > 250) Serial.printf("slow: preparing a manga page took %lu ms\n", (unsigned long)(millis() - t));
+  if (did) { lastActive = millis(); if (manga::changed) { manga::changed = false; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); } }
+}
+static void netPump() { uiStep(); static uint32_t at = 0; if (millis() - at >= 100) { at = millis(); mangaPrep(); } }   // a turn in every 100 ms, so the download keeps its pace
 void loop() {
   uint32_t now = millis();
   bool busy = now - lastActive < 6000 || shelf::want || manga::want || articles::want;
@@ -715,7 +723,7 @@ void loop() {
   // manga pages downloaded and not yet prepared, a page at a time, only once nobody has touched for a moment
   // Preparing a page takes seconds and cannot be stopped half way, and a press waits for it. While something is being
   // read (a book's or post's page, a manga page) the next press comes any moment: there it waits for a long pause.
-  else if (sticky.card && !ui::overlay && !finger.down && millis() - lastUser > (reading() ? 45000u : 1500u) && manga::busy()) { files(); uint32_t t = millis(); bool did = manga::prepareOne(); if (millis() - t > 250) Serial.printf("slow: preparing a manga page took %lu ms\n", (unsigned long)(millis() - t)); if (did) { lastActive = millis(); if (manga::changed) { manga::changed = false; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); } } }
+  else mangaPrep();
   if (Serial.available()) files();
   command();
   if (ui::invalid) files();   // a screen about to be drawn may read covers or pictures

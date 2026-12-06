@@ -391,9 +391,9 @@ inline bool writeAll(const std::string &path, const std::vector<uint8_t> &data) 
 // (no file stays open between turns, as the card is let go around every screen refresh). The .pp is written last: its
 // presence says the page is ready. Then the download is removed.
 static constexpr uint32_t SLICE_MS = 40;
-struct Prep {
-  bool on = false; std::string sid, cid; int page = 0, stage = 0, ow = 0, oh = 0, w = 0, h = 0, turns = 0;
-  std::vector<uint8_t> lum, out, row; FitDitherer d; uint32_t ms[4] = {0, 0, 0, 0};   // decode, sideways, upright, writing
+struct Prep {   // stage: -2 inflating, -1 unpacking rows, 1 sideways, 2 upright
+  bool on = false; std::string sid, cid; int page = 0, stage = 0, ow = 0, oh = 0, w = 0, h = 0, bits = 0, ey = 0, turns = 0;
+  std::vector<uint8_t> raw, lum, out, row; FitDitherer d; uint32_t ms[6] = {0, 0, 0, 0, 0, 0};   // read, inflate, unpack, sideways, upright, writing
 } prep;
 std::string prepStat;   // how the last page went, for the serial log
 inline void prepStage(int stage) {   // 1 sideways, 2 upright
@@ -405,31 +405,61 @@ inline void prepStage(int stage) {   // 1 sideways, 2 upright
 inline void prepFailed(Series &s, Chapter &c, int i) {   // a page that cannot be decoded is fetched again, a few times
   remove(pagePath(s, c, i, "pg").c_str()); c.got--; fails[c.id]++; if (fails[c.id] >= FAILS) c.flags |= FAILED; changed = true;
 }
+// the download read in one turn; a "PG" page is then inflated in the next and unpacked to 8-bit grey a few rows a turn,
+// while an imported JPEG is decoded whole in this one
 inline void prepStart(Series &s, Chapter &c, int i) {
-  prep = Prep(); uint32_t t = hal::ms();
-  if (!loadPicture(pagePath(s, c, i, "pg"), prep.lum, prep.w, prep.h)) { prep = Prep(); prepFailed(s, c, i); return; }
-  prep.on = true; prep.sid = s.id; prep.cid = c.id; prep.page = i; prep.ms[0] = hal::ms() - t; prepStage(1);
+  prep = Prep(); uint32_t t = hal::ms(); std::string src = pagePath(s, c, i, "pg"); bool ok = true;
+  if (isJpeg(src)) { ok = loadPicture(src, prep.lum, prep.w, prep.h); prep.stage = 1; }
+  else {
+    FILE *f = fopen(src.c_str(), "rb"); bool packed = false; ok = f && pgHeader(f, prep.bits, prep.w, prep.h, &packed);
+    long n = ok ? (packed ? sizeOf(src) - 8 : (long)((prep.w * prep.bits + 7) / 8) * prep.h) : 0;
+    if (ok) { prep.raw.resize(n > 0 ? n : 0); ok = n > 0 && fread(prep.raw.data(), 1, n, f) == (size_t)n; }
+    if (f) fclose(f);
+    prep.stage = packed ? -2 : -1;
+  }
+  if (!ok) { prep = Prep(); prepFailed(s, c, i); return; }
+  prep.on = true; prep.sid = s.id; prep.cid = c.id; prep.page = i; prep.ms[0] = hal::ms() - t;
+  if (prep.stage == 1) prepStage(1); else if (prep.stage == -1) prep.lum.resize((size_t)prep.w * prep.h);
 }
 inline void prepStep() {
   Series *s = find(prep.sid); Chapter *c = nullptr;
   if (s) for (auto &ch : s->chapters) if (ch.id == prep.cid) c = &ch;
   if (!c) { prep = Prep(); return; }   // unfollowed or gone meanwhile
   uint32_t t = hal::ms(); prep.turns++;
+  if (prep.stage == -2) {   // inflated at once: a page is a few hundred KB, in PSRAM
+    std::vector<uint8_t> rows((size_t)((prep.w * prep.bits + 7) / 8) * prep.h);
+    bool ok = inflate(prep.raw.data(), prep.raw.size(), rows.data(), rows.size()); prep.ms[1] = hal::ms() - t;
+    if (!ok) { int i = prep.page; prep = Prep(); prepFailed(*s, *c, i); return; }
+    prep.raw.swap(rows); prep.stage = -1; prep.lum.resize((size_t)prep.w * prep.h); return;
+  }
+  if (prep.stage == -1) {
+    int stride = (prep.w * prep.bits + 7) / 8, per = 8 / prep.bits, mask = (1 << prep.bits) - 1, scale = 255 / mask;
+    while (prep.ey < prep.h && hal::ms() - t < SLICE_MS) {
+      for (int k = 0; k < 16 && prep.ey < prep.h; k++, prep.ey++) {
+        const uint8_t *r = prep.raw.data() + (size_t)prep.ey * stride; uint8_t *o = prep.lum.data() + (size_t)prep.ey * prep.w;
+        if (prep.bits == 4) { int x = 0; for (; x + 1 < prep.w; x += 2) { uint8_t b = r[x >> 1]; o[x] = (b >> 4) * 17; o[x + 1] = (b & 15) * 17; } if (x < prep.w) o[x] = (r[x >> 1] >> 4) * 17; }
+        else for (int x = 0; x < prep.w; x++) o[x] = ((r[x / per] >> ((per - 1 - x % per) * prep.bits)) & mask) * scale;
+      }
+    }
+    prep.ms[2] += hal::ms() - t;
+    if (prep.ey >= prep.h) { std::vector<uint8_t>().swap(prep.raw); prepStage(1); }
+    return;
+  }
   while (!prep.d.done() && hal::ms() - t < SLICE_MS)
     prep.d.next([](int x, int, int k) {
       uint8_t &b = prep.row[x >> 2]; int sh = (3 - (x & 3)) * 2; b = (b & ~(3 << sh)) | (k << sh);
       if (x == prep.ow - 1) { packRow(prep.out, prep.row.data(), (int)prep.row.size()); std::fill(prep.row.begin(), prep.row.end(), 0xFF); }
     });
-  prep.ms[prep.stage] += hal::ms() - t;
+  prep.ms[prep.stage + 2] += hal::ms() - t;
   if (!prep.d.done()) return;
   t = hal::ms(); std::string src = pagePath(*s, *c, prep.page, "pg");
-  bool ok = writeAll(pagePath(*s, *c, prep.page, prep.stage == 1 ? "pl" : "pp"), prep.out); prep.ms[3] += hal::ms() - t;
+  bool ok = writeAll(pagePath(*s, *c, prep.page, prep.stage == 1 ? "pl" : "pp"), prep.out); prep.ms[5] += hal::ms() - t;
   if (!ok) { if (sizeOf(src) > 0) prepFailed(*s, *c, prep.page); prep = Prep(); return; }   // no download left: the chapter went meanwhile
   if (prep.stage == 1) { prepStage(2); return; }
   remove(src.c_str()); c->ready++; changed = true;
   if (c->ready == c->pages && (c->flags & ASKED)) { c->flags &= ~ASKED; save(*s); }
-  char b[160]; snprintf(b, sizeof b, "page %d: decode %lu ms, sideways %lu ms, upright %lu ms, writing %lu ms, in %d turns", prep.page,
-                        (unsigned long)prep.ms[0], (unsigned long)prep.ms[1], (unsigned long)prep.ms[2], (unsigned long)prep.ms[3], prep.turns);
+  char b[200]; snprintf(b, sizeof b, "page %d: read %lu ms, inflate %lu ms, unpack %lu ms, sideways %lu ms, upright %lu ms, writing %lu ms, in %d turns", prep.page,
+                        (unsigned long)prep.ms[0], (unsigned long)prep.ms[1], (unsigned long)prep.ms[2], (unsigned long)prep.ms[3], (unsigned long)prep.ms[4], (unsigned long)prep.ms[5], prep.turns);
   prepStat = b; prep = Prep();
 }
 // how many screens a page takes sideways, and where the n-th starts: evenly spread so neighbours overlap a little
