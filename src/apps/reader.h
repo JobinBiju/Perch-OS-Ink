@@ -5,6 +5,7 @@
 // menu over the page, and "Continue reading" closes it; the chapter name at the top or Select go back to the Library.
 #include "../ui/ui.h"
 #include "../ui/checknow.h"
+#include "../ui/chooser.h"
 #include <set>
 #include "../ui/keyboard.h"
 #include "book.h"
@@ -579,45 +580,10 @@ Screen *menu() { return &menuScreen; }
 // ---- library: folders first, then the books outside them; 148 px rows in portrait, a 2 x 2 shelf of cards in
 // landscape. The same screen shows one folder's books and a search's results. Search and the order are at the right
 // end of the header: the order's name with its glyph, then the magnifier. ----
-struct Sorts : Screen {   // the order: a sheet over the library, the one in use inked, as the design has it
-  static constexpr int SROW = 72, HEAD = 84;
-  int focus = -1;
-  void open(bool keys = false) { focus = keys ? cfg.librarySort : -1; overlay = this; invalidate(); }
-  void close() { overlay = nullptr; invalidate(); }
-  int x0() const { return (W() - 480) / 2; }
-  int top() const { return H() - HEAD - SROW * book::NSORTS; }
-  Rect row(int i) const { return {x0(), top() + HEAD + i * SROW, 480, SROW}; }
-  Rect closeBtn() const { return {x0() + 408, top() + 8, 64, 64}; }
-  void draw() override {
-    int x = x0(), y = top();
-    fillRound(x, y, 480, H() - y + 24, 20, WHITE); outline(x, y, 480, H() - y + 24, 20);
-    text(F28S, x + 24, y + 40, "Sort by"); icon(IC28, x + 442, y + 40, IC_X);
-    for (int i = 0; i < book::NSORTS; i++) {
-      Rect r = row(i); int cy = r.y + SROW / 2; bool cur = i == cfg.librarySort;
-      if (cur) { fill(r.x + 1, r.y, r.w - 2, r.h); icon(IC28, r.x + 442, cy, IC_CHECK, WHITE); }
-      text(cur ? F28B : F28, r.x + 24, cy, book::SORT_NAMES[i], LEFT, cur ? WHITE : BLACK);
-      if (!cur && i < book::NSORTS - 1 && i + 1 != cfg.librarySort) rule(r.x + 24, r.y + SROW - 1, r.w - 48);
-    }
-    if (focus >= book::NSORTS) { Rect c = closeBtn(); outline(c.x + 8, c.y + 8, 48, 48, 16, 4); }
-    else if (focus >= 0) { Rect r = row(focus); outline(r.x + 8, r.y + 4, 464, 64, 16, 4, focus == cfg.librarySort ? WHITE : BLACK); }
-  }
-  void choose(int i) { cfg.librarySort = i; store::saveSettings(); book::sortLib(); close(); }
-  bool onEvent(const Event &e) override {   // every event comes here while the sheet is up
-    int n = book::NSORTS;
-    if (e.type == Ev::Tap) {
-      if (inside(closeBtn(), e.x, e.y) || e.y < top() || e.x < x0() || e.x >= x0() + 480) { close(); return true; }
-      for (int i = 0; i < n; i++) if (inside(row(i), e.x, e.y)) { choose(i); return true; }
-      return true;
-    }
-    if (e.type == Ev::Swipe) { close(); return true; }
-    if (e.type == Ev::Key && e.arg == hal::ACT_SELECT) { if (focus >= 0 && focus < n) choose(focus); else close(); return true; }
-    if (e.type == Ev::Key || e.type == Ev::KeyLong) {   // Up and Down: the orders, then the close button
-      if (e.arg == hal::ACT_NEXT) focus = focus < n ? focus + 1 : n; else if (e.arg == hal::ACT_PREV) focus = focus > 0 ? focus - 1 : 0;
-      invalidate();
-    }
-    return true;
-  }
-} sortsScreen;
+inline void chooseSort(bool keys = false) {   // the order: a sheet over the library, the one in use inked
+  chooser.open("Sort by", std::vector<std::string>(book::SORT_NAMES, book::SORT_NAMES + book::NSORTS), cfg.librarySort,
+               [](int i) { cfg.librarySort = i; store::saveSettings(); book::sortLib(); }, keys);
+}
 
 struct Library : Paged {
   enum Mode { TOP, FOLDER, SEARCH } mode; std::string folder, query;
@@ -660,7 +626,7 @@ struct Library : Paged {
   bool wordsForSort() { return canCheck() && chk.showing() && portrait(); }   // upright, the words take the order's place while they show
   Rect searchRect() { return canCheck() ? Rect{W() - 152, SB_H + 8, 64, 48} : Rect{W() - M - 48, SB_H + 8, 48 + M, 48}; }
   int searchX() { Rect s = searchRect(); return canCheck() ? s.x + 32 : s.x + 24; }
-  Rect sortRect() { int w = 16 + 24 + 8 + width(F22S, book::SORT_NAMES[cfg.librarySort]) + 16; return {(canCheck() ? W() - 160 : W() - M - 48 - 12) - w, SB_H + 12, w, 40}; }
+  Rect sortRect() { return choicePill(canCheck() ? W() - 160 : W() - M - 48 - 12, book::SORT_NAMES[cfg.librarySort]); }
   void checkNow() {   // the shelf asked now; what it brought is counted by file, so a book that only moved is not "new"
     auto before = std::make_shared<std::set<std::string>>(); for (auto &b : book::lib) before->insert(book::keyFor(b.path));
     chk.start([] { shelf::err.clear(); shelf::check(); }, [] { return !shelf::want; }, [before](CheckNow &c) {
@@ -691,7 +657,7 @@ struct Library : Paged {
     if (stop.keys(*this, e, canCheck(), [this] { checkNow(); })) return true;
     if (canCheck() && chk.hit(e)) { checkNow(); return true; }
     if (e.type == Ev::Tap && inside(searchRect(), e.x, e.y)) { ask(); return true; }
-    if (e.type == Ev::Tap && !wordsForSort() && inside(sortRect(), e.x, e.y)) { sortsScreen.open(); return true; }
+    if (e.type == Ev::Tap && !wordsForSort() && inside(sortRect(), e.x, e.y)) { chooseSort(); return true; }
     if (e.type == Ev::Tap && mode == SEARCH && inside(chipRect(), e.x, e.y)) { pop(); return true; }   // the chip's cross: the search is done
     return Paged::onEvent(e);
   }
@@ -701,7 +667,7 @@ struct Library : Paged {
     icon(IC28, searchX(), cy, IC_SEARCH); int left = o.x;   // where the controls begin: the title has what is before it
     if (canCheck()) chk.drawButton(stop.on);
     if (wordsForSort()) { chk.drawWords(o.x + o.w, cy); left = o.x + o.w - chk.wordsWidth(); }
-    else { outline(o.x, o.y, o.w, o.h, o.h / 2); icon(IC24, o.x + 16 + 12, cy, IC_ARROW_UP_DOWN); text(F22S, o.x + 16 + 24 + 8, cy, book::SORT_NAMES[cfg.librarySort]); }
+    else drawChoicePill(o, book::SORT_NAMES[cfg.librarySort]);
     if (canCheck() && chk.showing() && !portrait()) { chk.drawWords(o.x - 16, cy); left = o.x - 16 - chk.wordsWidth(); }
     if (mode == FOLDER) { icon(IC32, 32, cy, IC_CHEVRON_LEFT); text(F32B, 56, cy, fit(F32B, title(), left - 8 - 56)); }   // a folder has the way back before its name
     else navHeader(title(), W() - left + 8 - M);

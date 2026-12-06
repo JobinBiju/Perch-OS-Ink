@@ -387,6 +387,11 @@ static void run(const char *c, const char *prev) {
     }
     return;
   }
+  if (is("articlesorder")) {   // the hub's publications as it lists them, and the order's name
+    if (!articles::loaded) articles::load(); articlesui::sourcesScreen.arrange(); std::string o;
+    for (int i : articlesui::sourcesScreen.order) o += (o.empty() ? "" : "|") + articles::all[i].title;
+    printf("order=%s:%s\n", articlesui::Hub::sortName(cfg.articlesSort), o.c_str()); return;
+  }
   if (is("articleshub")) {   // the hub's words, from what the hub draws: its status line and the two cards
     if (!articles::loaded) articles::load();
     printf("status=%s%s|latest=%s|kept=%s\n", articlesui::hubStatus().icn ? "(offline) " : "", articlesui::hubStatus().words.c_str(), articlesui::latestLabel().c_str(), articlesui::keptLabel().c_str()); return;

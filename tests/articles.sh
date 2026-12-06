@@ -122,4 +122,19 @@ rm "$R/cloud/down"
 $SIM -root $R/root -card $R/card -keep -cloud $R/cloud net:0 open:articles tap:748,80 shot:$R/a-land-checking.png >/dev/null
 echo "wifion 0" >> "$R/root/perch.cfg"; is "$($N open:articles tap:428,80 said)" "said=No Wi-Fi" "with the radio off there is nothing to wait for"
 [ -z "$SHOTS" ] || cp "$R"/a-*.png "$SHOTS/"
+# the hub's order: favourites first in every one; by newest post, or by title; chosen from a sheet and kept
+R="$T/so"; C=aabbccddee; mkdir -p "$R/root" "$R/card" "$R/cloud/articles"
+N="$SIM -root $R/root -card $R/card -keep -cloud $R/cloud rot:3"
+printf '{"items":[{"id":"%s","kind":"feed","title":"Beta","fav":0,"t":1},{"id":"%s","kind":"feed","title":"Alpha","fav":0,"t":2},{"id":"%s","kind":"feed","title":"Gamma","fav":1,"t":3}]}' $A $B $C > "$R/cloud/articles/index.json"
+printf '{"items":[%s]}' "$(post 301 'Newest' 1795390300 900 0 1)" > "$R/cloud/articles/$A.json"
+printf '{"items":[%s]}' "$(post 101 'Older' 1795390100 900 0 1)" > "$R/cloud/articles/$B.json"
+printf '{"items":[%s]}' "$(post 51 'Oldest' 1795390050 900 0 1)" > "$R/cloud/articles/$C.json"
+is "$($N articlescheck articlesorder)" "order=Recent:Gamma|Beta|Alpha" "by newest post, the favourite first"
+O=$($N open:articles shot:$R/a-sort-home.png tap:330,80 shot:$R/a-sort-sheet.png tap:240,764 shot:$R/a-sort-title.png articlesorder)
+is "$O" "order=Title:Gamma|Alpha|Beta" "Title, chosen from the sheet"
+is "$($N articlesorder)" "order=Title:Gamma|Alpha|Beta" "the order is kept"
+is "$($N open:articles tap:330,80 tap:240,200 articlesorder)" "order=Title:Gamma|Alpha|Beta" "a tap outside the sheet changes nothing"
+is "$($N open:articles keylong:prev key:prev key:select key:prev key:prev key:select articlesorder)" "order=Recent:Gamma|Beta|Alpha" "by the buttons: the pill is the stop before the button, and OK takes the row under the outline"
+$SIM -root $R/root -card $R/card -keep -cloud $R/cloud rot:0 open:articles shot:$R/a-sort-land.png tap:640,80 shot:$R/a-sort-land-sheet.png >/dev/null
+[ -z "$SHOTS" ] || cp "$R"/a-sort-*.png "$SHOTS/"
 echo "articles: ok"

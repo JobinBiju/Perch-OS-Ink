@@ -20,6 +20,7 @@ struct Settings {
   int bookFace = 0;                    // reader typeface, an index into book::FACES
   int librarySort = 0;                 // the library's order, a book::Sort
   int mangaCheck = 0;                  // new manga chapters looked for while asleep: 0 every 6 hours, 1 nightly, 2 never
+  int articlesSort = 0;                // the publications' order on the Articles hub: 0 recent post, 1 most unread, 2 title
   int articlesNewest = 0;              // how many of a favourite's newest posts come by themselves: 0 three, 1 five, 2 ten, 3 none
   int articlesCheck = 2;               // new posts looked for while asleep: 0 every 6 hours, 1 nightly, 2 never
   char city[24] = "";

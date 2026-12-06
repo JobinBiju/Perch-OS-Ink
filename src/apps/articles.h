@@ -8,6 +8,7 @@
 #include <time.h>
 #include "../ui/ui.h"
 #include "../ui/checknow.h"
+#include "../ui/chooser.h"
 #include <set>
 #include "../sys/articles.h"
 #include "settings.h"
@@ -60,8 +61,9 @@ static constexpr Rect BACK = {0, 48, 56, 64};   // the chevron's touch area
 // status bar, the title (after a back chevron on every screen but the hub), and the status line: under the title
 // upright, beside it sideways
 // `chk`: the screen has the "check now" button, at the end of the title row, and everything else ends before it
-inline void chrome(const std::string &title, bool back, const Status &s = Status{nullptr, ""}, const CheckNow *chk = nullptr, bool chkFocus = false) {
-  cv.clear(); statusBar(); bool p = portrait(); int cy = SB_H + NAV_H / 2, x = back ? 56 : M, end = W() - M - (chk ? CheckNow::ROOM : 0), room = end - x;
+// `before`: room kept for one more control before the button (the hub's order)
+inline void chrome(const std::string &title, bool back, const Status &s = Status{nullptr, ""}, const CheckNow *chk = nullptr, bool chkFocus = false, int before = 0) {
+  cv.clear(); statusBar(); bool p = portrait(); int cy = SB_H + NAV_H / 2, x = back ? 56 : M, end = W() - M - (chk ? CheckNow::ROOM : 0) - before, room = end - x;
   const Font &sf = s.bold ? F22S : F22;
   if (chk) chk->drawButton(chkFocus);
   if (!p && !s.words.empty()) {
@@ -100,7 +102,7 @@ struct Lister : Screen {
   virtual void act(int id) = 0;
   virtual bool back() { return true; }   // has the chevron
   // "check now": a screen that can says so and says what to ask; the button is then the last stop of every page
-  static constexpr int CHECK = -100;
+  static constexpr int CHECK = -100, SORT = -101;   // SORT: a control a screen draws itself, as the button is
   CheckNow chk;
   virtual bool canCheck() { return false; }
   virtual void checkNow() {}
@@ -129,7 +131,7 @@ struct Lister : Screen {
   void paging() {
     int n = pageCount(), cy = dotsY(), x = W() / 2 - (n * 14 + (n - 1) * 10) / 2;
     if (n > 1) for (int i = 0; i < n; i++, x += 24) { if (i == page) cv.fillCircle(x + 7, cy, 7, BLACK); else outline(x, cy - 7, 14, 14, 7); }
-    if (focus >= 0 && focus < (int)stops.size() && !checkFocus()) ring(stops[focus].ring);   // the button draws its own
+    if (focus >= 0 && focus < (int)stops.size() && !checkFocus() && stops[focus].id != SORT) ring(stops[focus].ring);   // the button draws its own
   }
   bool onEvent(const Event &e) override {
     if (e.type == Ev::Tick && articles::changed) { articles::changed = false; invalidate(); }
@@ -362,11 +364,33 @@ struct Hub : Lister {
   }
   int from() { return page ? first() + (page - 1) * 6 : 0; }
   int shown() { int n = (int)articles::all.size() - from(), per = page ? 6 : first(); return n < 0 ? 0 : n < per ? n : per; }
+  // the publications in the order chosen; favourites first in every one
+  static constexpr int NSORTS = 3;
+  static const char *sortName(int i) { static const char *const N[NSORTS] = {"Recent", "Unread", "Title"}; return N[i % NSORTS]; }
+  std::vector<int> order;
+  void arrange() {
+    int n = (int)articles::all.size(), how = cfg.articlesSort % NSORTS; order.resize(n); for (int i = 0; i < n; i++) order[i] = i;
+    std::vector<uint32_t> newest(n); std::vector<int> unread(n);
+    for (int i = 0; i < n; i++) { const articles::Source &s = articles::all[i]; for (auto &p : s.posts) if (p.date > newest[i]) newest[i] = p.date; unread[i] = how == 1 ? articles::unread(s) : 0; }
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+      const articles::Source &x = articles::all[a], &y = articles::all[b];
+      if (x.fav != y.fav) return x.fav;
+      if (how == 1 && unread[a] != unread[b]) return unread[a] > unread[b];
+      if (how != 2 && newest[a] != newest[b]) return newest[a] > newest[b];
+      return false;   // the list is kept by title
+    });
+  }
+  const articles::Source &at(int i) { return articles::all[order[i]]; }
+  bool canSort() { return !unconnected() && !articles::all.empty(); }
+  Rect sortPill() { return choicePill(W() - M - CheckNow::ROOM, sortName(cfg.articlesSort)); }
+  bool sortFocus() { return focus >= 0 && focus < (int)stops.size() && stops[focus].id == SORT; }
   void layout() override {
+    arrange();
     if (unconnected()) { stops.push_back({messageButton(), messageButton(), -1}); return; }
     if (articles::all.empty()) return;
     if (!page) for (int i = 0; i < 2; i++) stops.push_back({cardRect(i), cardRect(i), i});
     for (int k = 0; k < shown(); k++) { Rect r = slot(k); stops.push_back({portrait() ? Rect{8, r.y + 4, 464, r.h - 8} : r, r, 2 + from() + k}); }
+    Rect o = sortPill(); stops.push_back({o, {o.x, SB_H, o.w, NAV_H}, SORT});   // after the rows: the order, then (added by the list) the button
   }
   bool canCheck() override { return cloud::on(); }
   void checkNow() override {   // the publications followed, and every one's posts
@@ -397,18 +421,20 @@ struct Hub : Lister {
   }
   void draw() override {
     settle(); bool none = articles::all.empty();
-    chrome("Articles", false, said(none ? Status{nullptr, ""} : hubStatus()), canCheck() ? &chk : nullptr, checkFocus());
+    chrome("Articles", false, said(none ? Status{nullptr, ""} : hubStatus()), canCheck() ? &chk : nullptr, checkFocus(), canSort() ? sortPill().w + 16 : 0);
+    if (canSort()) drawChoicePill(sortPill(), sortName(cfg.articlesSort), sortFocus());
     if (unconnected()) { message(IC40, IC_GLOBE, "Connect to the Portal", "Publications you follow in the Portal\ncome here", "Portal settings"); paging(); return; }
     if (none) { message(IC56, IC_NEWSPAPER, "Nothing followed yet", "Follow publications in the Portal, under Articles"); return; }
     if (!page) { shortcut(cardRect(0), IC_CLOCK, "Latest", latestLabel()); shortcut(cardRect(1), IC_BOOKMARK, "Kept", keptLabel()); }
-    for (int k = 0, n = shown(); k < n; k++) { Rect r = slot(k); publication(r, articles::all[from() + k]); if (portrait() && k < n - 1) rule(24, r.y + 87, 432); }
+    for (int k = 0, n = shown(); k < n; k++) { Rect r = slot(k); publication(r, at(from() + k)); if (portrait() && k < n - 1) rule(24, r.y + 87, 432); }
     paging();
   }
   void act(int id) override {
     if (id == -1) { if (settings::sub[settings::R_PORTAL]) push(settings::sub[settings::R_PORTAL]); }
+    else if (id == SORT) chooser.open("Sort by", {sortName(0), sortName(1), sortName(2)}, cfg.articlesSort % NSORTS, [](int i) { cfg.articlesSort = i; store::saveSettings(); }, focus >= 0);
     else if (id == 0) push(&latestScreen);
     else if (id == 1) push(&keptScreen);
-    else if (id - 2 < (int)articles::all.size()) { postsScreen.sid = articles::all[id - 2].id; push(&postsScreen); }
+    else if (id >= 2 && id - 2 < (int)order.size()) { postsScreen.sid = at(id - 2).id; push(&postsScreen); }
   }
 } sourcesScreen;
 
