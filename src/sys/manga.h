@@ -132,7 +132,7 @@ inline bool readSeries(const std::string &id, Series &s) {
   }
   fclose(f);
   for (auto &c : s.chapters) count(s, c);
-  s.hasCover = sizeOf(seriesDir(s) + "/cover.pl") > 0; s.hasBig = sizeOf(seriesDir(s) + "/cover.pv") > 0; s.coverWaiting = !s.hasCover && sizeOf(seriesDir(s) + "/cover.pg") > 0;
+  s.hasCover = sizeOf(seriesDir(s) + "/cover.pl") > 0; s.hasBig = sizeOf(seriesDir(s) + "/cover.pv") > 0; s.coverWaiting = (!s.hasCover || !s.hasBig) && sizeOf(seriesDir(s) + "/cover.pg") > 0;   // a download left by a restart is prepared, not fetched again
   return true;
 }
 // every series on the card, by title
@@ -341,14 +341,14 @@ inline bool pass() {
   for (auto &s : all) if ((!s.hasCover || !s.hasBig) && !s.coverWaiting && fails[s.id] < 2) {   // a card from before the screen-sized cover fetches it once
     std::string dst = seriesDir(s) + "/cover.pg", part = dst + ".part"; mkdir(seriesDir(s).c_str(), 0755);
     int code = shelf::fetch(cloud::url + "/v1/manga/cover/" + s.id + (inflate ? "?bits=4&z=1" : "?bits=4"), cloud::key, part); card();
-    if (code == 200 && isPicture(part) && !rename(part.c_str(), dst.c_str())) { s.coverWaiting = true; return true; }
+    if (code == 200 && isPicture(part)) { remove(dst.c_str()); if (!rename(part.c_str(), dst.c_str())) { s.coverWaiting = true; return true; } }   // the card will not rename onto a file that is there
     remove(part.c_str()); if (code > 0 || ++fails[s.id] >= 2) fails[s.id] = FAILS; return true;   // no cover: the title's letters stand in for it; no answer: asked once more
   }
   Next n = nextPage(); if (!n.c) return false;
   mkdir(chapterDir(*n.s, *n.c).c_str(), 0755);
   std::string dst = pagePath(*n.s, *n.c, n.page, "pg"), part = dst + ".part";
   int code = shelf::fetch(cloud::url + "/v1/manga/page/" + n.c->id + "/" + std::to_string(n.page) + (inflate ? "?bits=4&z=1" : "?bits=4"), cloud::key, part); card();
-  if (code == 200 && isPicture(part) && !rename(part.c_str(), dst.c_str())) { n.c->got++; changed = true; return true; }
+  if (code == 200 && isPicture(part)) { remove(dst.c_str()); if (!rename(part.c_str(), dst.c_str())) { n.c->got++; changed = true; return true; } }
   remove(part.c_str()); err = "page " + std::to_string(code);
   if (++fails[n.c->id] >= FAILS) { n.c->flags |= FAILED; save(*n.s); changed = true; }
   return true;

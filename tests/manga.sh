@@ -31,6 +31,9 @@ $M mangacheck >/dev/null; is "$(cksum < "$CV")" "$K1" "the same cv again leaves 
 grep -q '^cover 1795310000$' "$T/card/manga/$A/series" || { echo "manga test: cv is kept in the series file"; exit 1; }
 rm "$T/card/manga/$A/cover.pv"; $M mangacheck >/dev/null   # a card from before the sleep screen's cover
 [ -s "$T/card/manga/$A/cover.pv" ] || { echo "manga test: a card without the screen-sized cover fetches it once"; exit 1; }
+rm "$T/card/manga/$A/cover.pv"; cp sim-data/manga/cover.pg "$T/card/manga/$A/cover.pg"; touch "$T/cloud/down"   # a download a restart left unprepared
+$M mangacheck >/dev/null; rm "$T/cloud/down"
+[ -s "$T/card/manga/$A/cover.pv" ] && [ ! -e "$T/card/manga/$A/cover.pg" ] || { echo "manga test: a cover download left by a restart is prepared, with no fetch"; exit 1; }
 # a chapter that comes out after the follow is fetched by itself; an older one waits to be asked for
 printf '{"items":[%s,%s,%s,%s]}' "$(ch $C4 4 1 1795395000)" "$(ch $C3 3 3 1795390000)" "$(ch $C2 2 2 1795200000)" "$(ch $C1 1 2 1795100000)" > "$T/cloud/manga/$A.json"
 sed -i.x 's/^checked .*/checked 2/' "$T/card/manga/$A/series"
