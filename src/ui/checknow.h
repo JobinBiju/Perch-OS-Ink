@@ -24,7 +24,8 @@ struct CheckNow {
   std::function<bool()> done;                 // the answer is in (or will not come)
   std::function<void(CheckNow &)> finish;     // reads it and calls result()
 
-  static Rect button() { return {W() - M - 56, SB_H + 4, 56, 56}; }
+  int drop = 0;   // set lower by this much on a screen whose title row is
+  Rect button() const { return {W() - M - 56, SB_H + 4 + drop, 56, 56}; }
   static constexpr int ROOM = 56 + 16;   // what a title row gives up to it
   static bool radiosOff() { return !cfg.wifiOn || cfg.airplane; }
 

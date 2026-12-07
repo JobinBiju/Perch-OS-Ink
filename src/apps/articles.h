@@ -74,13 +74,14 @@ inline bool logo(const Rect &r, const std::string &path) {
 }
 
 // ---- the parts every screen here shares ----
-static constexpr Rect BACK = {0, 48, 56, 64};   // the chevron's touch area
+static constexpr int DROP = 8;                  // the title row sits this much lower than other apps', for room under the status bar
+static constexpr Rect BACK = {0, 56, 56, 64};   // the chevron's touch area
 // status bar, the title (after a back chevron on every screen but the hub), and the status line: under the title
 // upright, beside it sideways
 // `chk`: the screen has the "check now" button, at the end of the title row, and everything else ends before it
-// `before`: room kept for one more control before the button (the hub's order)
-inline void chrome(const std::string &title, bool back, const Status &s = Status{nullptr, ""}, const CheckNow *chk = nullptr, bool chkFocus = false, int before = 0) {
-  cv.clear(); statusBar(); bool p = portrait(); int cy = SB_H + NAV_H / 2, x = back ? 56 : M, end = W() - M - (chk ? CheckNow::ROOM : 0) - before, room = end - x;
+// `before`: room kept for one more control before the button (the hub's order); `drop`: the lists' roomier title row
+inline void chrome(const std::string &title, bool back, const Status &s = Status{nullptr, ""}, const CheckNow *chk = nullptr, bool chkFocus = false, int before = 0, int drop = 0) {
+  cv.clear(); statusBar(); bool p = portrait(); int cy = SB_H + NAV_H / 2 + drop, sy = drop ? 152 : 128, x = back ? 56 : M, end = W() - M - (chk ? CheckNow::ROOM : 0) - before, room = end - x;
   const Font &sf = s.bold ? F22S : F22;
   if (chk) chk->drawButton(chkFocus);
   if (!p && !s.words.empty()) {
@@ -89,7 +90,7 @@ inline void chrome(const std::string &title, bool back, const Status &s = Status
   }
   if (back) icon(IC28, 32, cy, IC_CHEVRON_LEFT);
   text(F32B, x, cy, fit(F32B, title, room));
-  if (p && !s.words.empty()) { int tx = M; if (s.icn) { icon(IC24, M + 12, 128, s.icn); tx = 56; } text(sf, tx, 128, fit(sf, s.words, W() - M - tx)); }
+  if (p && !s.words.empty()) { int tx = M; if (s.icn) { icon(IC24, M + 12, sy, s.icn); tx = 56; } text(sf, tx, sy, fit(sf, s.words, W() - M - tx)); }
 }
 // nothing to list: a glyph, a headline and a line or two, in the middle of the screen; a button under them when there
 // is something to do about it
@@ -121,6 +122,7 @@ struct Lister : Screen {
   // "check now": a screen that can says so and says what to ask; the button is then the last stop of every page
   static constexpr int CHECK = -100, SORT = -101;   // SORT: a control a screen draws itself, as the button is
   CheckNow chk;
+  Lister() { chk.drop = DROP; }
   virtual bool canCheck() { return false; }
   virtual void checkNow() {}
   bool checkFocus() { return focus >= 0 && focus < (int)stops.size() && stops[focus].id == CHECK; }
@@ -131,7 +133,7 @@ struct Lister : Screen {
   int dotsY() { return portrait() ? 755 : 447; }
   void settle() {
     int n = pageCount(); if (page >= n) page = n - 1; if (page < 0) page = 0;
-    stops.clear(); layout(); if (canCheck()) stops.push_back({CheckNow::button(), CheckNow::button(), CHECK});
+    stops.clear(); layout(); if (canCheck()) stops.push_back({chk.button(), chk.button(), CHECK});
     if (focus >= (int)stops.size()) focus = (int)stops.size() - 1;
   }
   void turn(int d) { int p = page + d; if (p >= 0 && p < pageCount()) { page = p; invalidate(); } }
@@ -274,11 +276,11 @@ struct PostList : Lister {
   virtual bool withSource() { return false; }   // the publication's name in place of the reading time: lists across publications
   virtual bool bookmarks() { return true; }
   virtual bool newPills() { return true; }     // an unread post on the device is marked "New"
-  virtual int listTop() { return 160; }   // upright: where the first card starts
-  int per() { return portrait() ? 5 : 4; }
+  static constexpr int TOP = 188;   // upright: where the first card starts
+  int per() { return 4; }
   int pageCount() override { collect(); int n = (int)items.size(); return n ? (n + per() - 1) / per() : 1; }
-  Rect slot(int k) { return portrait() ? Rect{24, listTop() + k * 112, 432, 104} : Rect{24 + (k % 2) * 384, 120 + (k / 2) * 160, 368, 144}; }
-  Rect more(const Rect &r) { return portrait() ? Rect{r.x + 368, r.y + 60, 48, 48} : Rect{r.x + 304, r.y + 89, 48, 48}; }
+  Rect slot(int k) { return portrait() ? Rect{24, TOP + k * 132, 432, 120} : Rect{24 + (k % 2) * 384, 132 + (k / 2) * 148, 368, 136}; }   // 12 apart
+  Rect more(const Rect &r) { return {r.x + r.w - 64, r.y + r.h - 52, 48, 48}; }
   void postStops() {
     for (int k = 0; k < per() && page * per() + k < (int)items.size(); k++) {
       Rect r = slot(k); int i = page * per() + k;
@@ -310,7 +312,7 @@ struct PostList : Lister {
       const articles::Kept &it = items[page * per() + k]; const articles::Source &s = *it.s; const articles::Post &po = *it.p; Rect r = slot(k), m = more(r);
       int x = r.x + (p ? 16 : 20), tw = r.w - (p ? 32 : 40), cy = m.y + 24, right = po.gate ? m.x + 48 : m.x - 8; card(r);
       const Font &f = articles::isRead(s, po) ? F24 : F24S; std::string l[2]; int nl = wrap(f, po.title, tw, 2, l);   // a read post's title is set lighter
-      for (int i = 0; i < nl; i++) text(f, x, r.y + (p ? 24 : 28) + i * 30, l[i]);
+      for (int i = 0; i < nl; i++) text(f, x, r.y + 27 + i * 30, l[i]);
       int w = state(s, po, right, cy, p && !withSource());
       if (!po.gate) dots(m.x + 24, cy);
       if (bookmarks() && (po.flags & articles::KEEP)) { icon(IC24, x + 12, cy, IC_BOOKMARK); x += 32; }
@@ -341,7 +343,7 @@ struct Posts : PostList {
   void draw() override {
     settle(); articles::Source *s = articles::find(sid);
     Status st2 = !s ? Status{nullptr, ""} : s->fav ? Status{IC_STAR, join("Favourite", updated(s->checked))} : Status{nullptr, updated(s->checked, true)};
-    chrome(s ? (s->title.empty() ? s->id : s->title) : "Articles", true, said(checkFocus() ? st2 : hint(st2)), canCheck() ? &chk : nullptr, checkFocus());
+    chrome(s ? (s->title.empty() ? s->id : s->title) : "Articles", true, said(checkFocus() ? st2 : hint(st2)), canCheck() ? &chk : nullptr, checkFocus(), 0, DROP);
     if (items.empty()) { message(IC56, IC_NEWSPAPER, "No posts yet", offline() ? "Its posts are listed here when the device is next online." : "Its posts are listed here once the service has read its feed."); return; }
     rows();
   }
@@ -356,7 +358,6 @@ struct Hub : PostList {
   static constexpr int TAB = -102, PUB = 100000;
   int tab = -1;
   bool back() override { return false; }
-  int listTop() override { return 168; }
   bool withSource() override { return true; }
   bool bookmarks() override { return false; }   // every post here is on the reading list
   bool newPills() override { return false; }
@@ -401,14 +402,14 @@ struct Hub : PostList {
     if (cur() == READ) return PostList::pageCount();
     arrange(); int n = (int)order.size(); return n ? (n + PER_PUB - 1) / PER_PUB : 1;
   }
-  Rect pubSlot(int k) { return portrait() ? Rect{24, 168 + k * 88, 432, 80} : Rect{24 + (k % 2) * 384, 120 + (k / 2) * 104, 368, 88}; }
+  Rect pubSlot(int k) { return portrait() ? Rect{24, TOP + k * 92, 432, 80} : Rect{24 + (k % 2) * 384, 132 + (k / 2) * 100, 368, 88}; }
   bool empty() { return cur() == READ ? items.empty() : order.empty(); }
   // the top: the tabs where a title would be, the button at the end of their row; the order and the status line under
   // them upright, beside them sideways
-  Rect tabs() { return portrait() ? Rect{24, 52, 360, 56} : Rect{24, 52, 304, 56}; }
+  Rect tabs() { return portrait() ? Rect{24, SB_H + 4 + DROP, 360, 56} : Rect{24, SB_H + 4 + DROP, 304, 56}; }
   Rect tabHalf(int i) { Rect t = tabs(); return {t.x + i * t.w / 2, t.y, t.w / 2, t.h}; }
   bool canSort() { return !unconnected() && !empty(); }
-  Rect sortPill() { if (!portrait()) return choicePill(W() - M - CheckNow::ROOM, sortNow()); Rect r = choicePill(W() - M, sortNow()); r.y = 116; return r; }
+  Rect sortPill() { Rect r = portrait() ? choicePill(W() - M, sortNow()) : choicePill(W() - M - CheckNow::ROOM, sortNow()); r.y = portrait() ? 132 : 68; return r; }
   bool stopIs(int id) { return focus >= 0 && focus < (int)stops.size() && stops[focus].id == id; }
   void layout() override {
     if (unconnected()) stops.push_back({messageButton(), messageButton(), -1});
@@ -457,8 +458,8 @@ struct Hub : PostList {
     Status s = line();
     if (!s.words.empty()) {
       const Font &sf = s.bold ? F22S : F22; int end = sorts ? o.x - 16 : W() - M - (canCheck() ? CheckNow::ROOM : 0);
-      if (p) { int tx = M; if (s.icn) { icon(IC24, M + 12, 136, s.icn); tx = 56; } text(sf, tx, 136, fit(sf, s.words, end - tx)); }
-      else { int x0 = tr.x + tr.w + 24 + (s.icn ? 36 : 0), w = text(sf, end, 80, fit(sf, s.words, end - x0), RIGHT); if (s.icn) icon(IC24, end - w - 24, 80, s.icn); }
+      if (p) { int tx = M; if (s.icn) { icon(IC24, M + 12, 152, s.icn); tx = 56; } text(sf, tx, 152, fit(sf, s.words, end - tx)); }
+      else { int x0 = tr.x + tr.w + 24 + (s.icn ? 36 : 0), w = text(sf, end, 88, fit(sf, s.words, end - x0), RIGHT); if (s.icn) icon(IC24, end - w - 24, 88, s.icn); }
     }
     if (unconnected()) { message(IC40, IC_GLOBE, "Connect to the Portal", t == READ ? "Posts you save from your phone\ncome here" : "Publications you follow in the Portal\ncome here", "Portal settings"); paging(); return; }
     if (empty()) {
