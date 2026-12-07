@@ -117,6 +117,11 @@ is "$($M articlescheck articles)" "Another Feed|f00000000b1:-" "an unfollowed so
 rm -rf "$T/card"; M2="$SIM -root $T/root -keep -cloud $T/cloud"
 $M2 articlescheck articlesask:f00000000b1 >/dev/null; [ -s "$T/root/articles/$B/art-f00000000b1.txt" ] || { echo "articles test: with no card, a post is kept in the flash storage"; exit 1; }
 # a post whose end card is on a page of its own is read at its last words, the page before
+# up and down turn an article's pages too, as left and right do (no -keep: each run starts on its first page)
+M3="$SIM -root $T/root -cloud $T/cloud rot:3 open:articles tap:240,208 tap:240,220"
+is "$($M3 swipe:up book | cut -d' ' -f1,2)" "$($M3 swipe:left book | cut -d' ' -f1,2)" "a swipe up turns an article's page"
+is "$($M3 swipe:up swipe:up swipe:down book | cut -d' ' -f1,2)" "$($M3 swipe:left swipe:left swipe:right book | cut -d' ' -f1,2)" "and a swipe down turns back"
+[ "$($M3 book | cut -d' ' -f1,2)" != "$($M3 swipe:up book | cut -d' ' -f1,2)" ] || { echo "articles test: a swipe up moves the page"; exit 1; }
 is "$($M2 rot:3 open:articles tap:240,208 tap:240,220 swipe:left book | cut -d' ' -f1,2,6)" "ch=1 page=1/2 pct=100" "the last words are the end, whatever page the card is on"
 # a post that opens with its subtitle in italics, which the head already shows: the head says it once. Soft hyphens
 # and a subtitle cut short by the service still match; a different opening line is kept.

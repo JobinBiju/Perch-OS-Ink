@@ -325,6 +325,7 @@ struct Page : Screen {
     if (e.type == Ev::Key && e.arg == hal::ACT_NEXT) { turn(1); return true; }
     if (e.type == Ev::Key && e.arg == hal::ACT_PREV) { turn(-1); return true; }
     if (e.type == Ev::Swipe && (e.arg == DIR_LEFT || e.arg == DIR_RIGHT)) { turn(e.arg == DIR_LEFT ? 1 : -1); return true; }
+    if (e.type == Ev::Swipe && book::art.on && (e.arg == DIR_UP || e.arg == DIR_DOWN)) { turn(e.arg == DIR_UP ? 1 : -1); return true; }   // an article also turns up and down, as a page on the web scrolls
     if (e.type == Ev::Tilt) { if (cfg.tiltTurn) turn(e.arg ? 1 : -1); return true; }
     if (e.type == Ev::Tap) {
       if (e.y < 56 && e.x < W() / 2) { book::savePlace(); push(menu()); }   // the chapter name: the Reading menu
