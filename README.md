@@ -1,106 +1,185 @@
-# Perch OS Ink
-
-Perch OS for e-paper devices, written for e-paper from the start: screens draw once and stay, lists turn pages, and the
-device sleeps between interactions. The first target is the Seeed Studio reTerminal Sticky (ESP32-S3, 3.97" 800 x 480
-four-grey panel). The M5Stack PaperMono uses the same panel and is planned next.
-
-The colour-LCD original is [Perch OS](https://github.com/JobinBiju/Perch-OS).
-
-<p>
-  <img src="docs/home-portrait.png" alt="Home" width="32%">
-  <img src="docs/library-portrait.png" alt="Library" width="32%">
-  <img src="docs/page-portrait.png" alt="A page" width="32%">
-</p>
-<p>
-  <img src="docs/reading-portrait.png" alt="Reading menu" width="32%">
-  <img src="docs/settings-portrait.png" alt="Settings" width="32%">
-  <img src="docs/control-portrait.png" alt="Control centre" width="32%">
-</p>
-<p>
-  <img src="docs/weather-portrait.png" alt="Weather" width="32%">
-  <img src="docs/spotify-portrait.png" alt="Spotify" width="32%">
-  <img src="docs/portal-portrait.png" alt="Portal" width="32%">
-</p>
-<p>
-  <img src="docs/battery-portrait.png" alt="Battery" width="32%">
-  <img src="docs/storage-portrait.png" alt="Storage" width="32%">
-  <img src="docs/sleep-portrait.png" alt="Sleep screen" width="32%">
-</p>
-<p>
-  <img src="docs/highlight-portrait.png" alt="Highlighting" width="32%">
-  <img src="docs/notes-portrait.png" alt="Notes" width="32%">
-  <img src="docs/goto-portrait.png" alt="Go to" width="32%">
+<p align="center">
+  <img src="docs/icon.svg" alt="Perch" width="96">
 </p>
 
-These pictures come from the desktop simulator.
+<h1 align="center">Perch OS Ink</h1>
 
-## Status
+<p align="center">
+  An operating system for e-paper, written for it from the start: screens are drawn once and stay,<br>
+  lists turn like pages, and the device sleeps between touches.
+</p>
 
-Perch OS boots on the reTerminal Sticky (`pio run -e sticky`): the panel, touch, buttons, battery gauge, clock, room
-sensor and books on the flash have drivers; Wi-Fi, sleep, the microSD card and auto-rotation do not yet. What exists:
+<p align="center">
+  <a href="#apps">Apps</a> ·
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#simulator">Simulator</a> ·
+  <a href="#input">Input</a> ·
+  <a href="#design-rules">Design rules</a> ·
+  <a href="#layout">Layout</a>
+</p>
 
-- the canvas, fonts and icons, all 1-bit and drawn at the sizes the design boards use
-- the hardware interfaces
-- events and the gesture recogniser (tap, long press, swipe, short and long button presses)
-- navigation and the refresh manager
-- a desktop simulator: clickable in a browser, and scriptable for tests
-- every screen on the design boards, in both orientations and responding to touch and buttons: Home, Settings,
-  Library, the Reading menu, the reader page, Chapters, Weather, Spotify, Wi-Fi, Location, the keyboard, Battery,
-  Storage, Portal, About and the control centre
-- justified, hyphenated book pages in three text sizes and three line spacings, with saved places
-- settings and reading places saved to a file on the internal volume
-- bookmarks (tap a page's top right corner) and highlights (hold a word, tap another to stretch the selection,
-  Highlight; highlights are shaded light grey); both are listed under Notes in the Reading menu, filtered All,
-  Highlights or Bookmarks, with a bin on each. Every highlight is also added to
-  `clippings.txt` on the internal volume, in the Kindle's "My Clippings" layout
-- dictionary lookup: hold a word, then Define. It reads StarDict dictionaries from a `dict` folder on the card or
-  the internal volume, and finds words in their base forms ("turning" under "turn", "books." under "book")
-- Go to a percentage (tap the progress line in the Reading menu): steppers of 1 and 10, or tap the chapter track to
-  jump to the start of a chapter
-- book covers from the portal's sidecar files (`name.cov`: `PC`, width, height, RGB565, 160x240), dithered to ink;
-  books without one show their initials. A larger `name.cvl` (`PL`, 16-bit width and height, 8-bit grey, 480x720)
-  is used for the sleep screen when it is there
-- pictures in books, from a pack beside the book (`name.img`, made by `tools/book_convert.py`; the layout is at the
-  top of that file): each already scaled for the page in four greys, placed before the paragraph it belongs to and
-  never split across pages. The text holds no trace of them, so it is the same bytes on every Perch. A page with a
-  picture is drawn in greys and refreshed in full; the sample book has one
-- tilt to turn pages (off by default): a quick dip of the right or left edge and back. It ignores slow leans, a held
-  tilt, putting the device down, small movements, walking about and anything during a touch (`src/sys/tilt.h`)
-- eight reading typefaces, chosen from the Reading menu (tap the name beside Text size): Literata, Source Serif 4, Lora,
-  Newsreader, Alegreya Sans, Atkinson Hyperlegible, Lexend and Roboto, each in three sizes with italic and bold. They
-  are 1-bit bitmaps made by `tools/fontgen.py` from `fonts/` (about 300 KB of flash each)
-- kerning, from the fonts' own kerning tables, in the interface and in book pages
-- a sleep screen: the cover of the book being read, edge to edge in four greys, or the time without one
-- cloud sync of reading positions with the LCD Perch, through [Perch Cloud](https://github.com/JobinBiju/Perch-Cloud)
-  (its README is the contract): the place is pushed when you leave a book after turning a page, and pulled when one
-  opens; the most recently read wins and the footer says "Synced from …" until the next page turn. Every device holds
-  the same home key; the portal's Cloud sync dialog will set it. Without the time, nothing is pushed or applied.
-  Bookmarks and highlights sync the same way: the book's whole set goes up when it opens and after each change, and
-  the merged set comes back; a removal travels as a tombstone
-- the cloud shelf: books added in the portal served by Perch Cloud wait on the Worker, and the device downloads them
-  (with covers and pictures) when the library is opened, removes the ones deleted there, and reports its battery,
-  free space and books for the portal to show. A book deleted on the device is not fetched again (`src/sys/shelf.h`)
-- pairing for the portal, the same scheme as Perch on the LCD board: Settings > Portal shows a 6-digit code that
-  changes every minute, a browser that sends it gets a token (kept 30 days on request), Unpair all revokes them
+Perch OS Ink runs on the **Seeed Studio reTerminal Sticky**: an ESP32-S3 with a 3.97" 800 × 480 four-grey e-paper
+panel, touch, three buttons, a battery, a clock, a room sensor and a microSD slot. The M5Stack PaperMono uses the same
+panel and is planned next. The colour-LCD original is [Perch OS](https://github.com/JobinBiju/Perch-OS); both sync
+through [Perch Cloud](https://github.com/JobinBiju/Perch-Cloud) and share one web Portal.
 
-The screens are ahead of the services behind them. In the simulator the weather, the Wi-Fi scan, the Spotify track
-and the battery figures are fixed sample values; connecting, forgetting a network and the Spotify controls change
-only what is shown. Album art is a placeholder on grey. Pairing and cloud sync work in code, but the web server and
-the HTTPS transport come with Wi-Fi; in the simulator `-cloud <dir>` stands in for the Worker, and
-`-sync <address> <key>` talks to a real one through curl (use a throwaway key for testing). The shelf's download needs the
-board's network service too: until Wi-Fi exists it runs only in the simulator.
+| Home | Apps | Library | Reading |
+| :---: | :---: | :---: | :---: |
+| ![Home](docs/home-portrait.png) | ![The second page of apps](docs/home-apps-portrait.png) | ![Library](docs/library-portrait.png) | ![The Reading menu](docs/reading-portrait.png) |
+| **A page** | **Reading list** | **Following** | **Manga** |
+| ![A book page](docs/page-portrait.png) | ![Articles: Reading list](docs/articles-reading-portrait.png) | ![Articles: Following](docs/articles-following-portrait.png) | ![Manga](docs/manga-portrait.png) |
+| **Games** | **Photos** | **Settings** | **Control centre** |
+| ![Games](docs/games-portrait.png) | ![Photos](docs/photos-portrait.png) | ![Settings](docs/settings-portrait.png) | ![Control centre](docs/control-portrait.png) |
 
-Still to come, in order: Sticky bring-up (panel driver, touch, buttons), power and auto-rotation from the IMU, then
-the services: Wi-Fi, time, weather, Spotify and the web portal for uploading books (the same API as the LCD
-Perch, so one portal page lists and fills both). The board's server must report `"type":"epaper"` in `/api/info`,
-since the portal page sends the large `name.cvl` cover only to such devices, accept `.cvl` uploads, and delete
-`name.cvl` with its book.
+<p align="center">
+  <img src="docs/home-landscape.png" alt="Home, sideways" width="49%">
+  <img src="docs/page-landscape.png" alt="A page, sideways" width="49%">
+</p>
 
-The Perch phone app joins a home by scanning a code: Settings > Portal > Connect the Perch app shows a QR code that
-says `perch://connect?u=<sync address>&k=<home key>`, both values percent-encoded (`src/gfx/qr.h` draws it). It holds
-the home key, so it is on that screen only, and gone when the screen is left.
+Every screen has an upright and a sideways layout, and the Sticky turns between them by itself. The pictures come from
+the desktop simulator, with the sample book and made-up articles and manga.
+
+## Apps
+
+- **Home**: the time, the weather with the room's temperature and humidity, a card to carry on with what you were
+  reading, and the apps on two pages.
+- **Books**: a library with covers, search, sort and folders, and a reader with justified, hyphenated pages, eight
+  typefaces in three sizes, three line spacings, pictures, bookmarks, highlights, a dictionary and Go to. Pages turn
+  by tapping, swiping, the buttons or a tilt. Highlights are also written to `clippings.txt` in the Kindle's "My
+  Clippings" layout.
+- **Articles**, in two tabs. **Reading list** holds the posts you save by their link (shared from your phone or
+  pasted in the Portal) and the ones you keep. **Following** holds the Substack publications and RSS or Atom feeds you
+  follow, with their logos. Posts are kept on the device as small books, so they read offline with everything the
+  reader does, and turn with a swipe up or down as well. Each tab keeps its own order.
+- **Manga**: series followed in the Portal. New chapters come by themselves and are prepared as four-grey pages, so a
+  page turn is a file read; turned sideways, a page shows as two larger halves. Your own CBZ files can be added in the
+  Portal too.
+- **Photos**: pictures sent from a browser or the phone app, dithered for the panel.
+- **Weather**: now and the coming days, from Open-Meteo, for a saved place.
+- **Spotify**: a Spotify Connect remote for whatever is playing.
+- **Games**: Word, Minesweeper, Sudoku and Solitaire.
+- **Settings and the control centre**: Wi-Fi, location, rotation, dark mode, clock, sleep, refresh, battery, storage,
+  the Portal and the phone app. Pull down from the status bar for the quick switches.
+- **Sleep screen**: the cover of what you are reading, in four greys, or the time.
+
+### Sync and the Portal
+
+With a home key set (Settings > Portal), the Sticky syncs through [Perch Cloud](https://github.com/JobinBiju/Perch-Cloud):
+reading places, bookmarks and highlights with the LCD Perch and the phone app; books added in the Portal, downloaded
+with their covers and pictures; the articles and manga you follow; and a report of its battery, free space and books
+for the Portal to show. Settings > Portal > Connect the Perch app shows a QR code
+(`perch://connect?u=<sync address>&k=<home key>`, both percent-encoded). It holds the home key, so it is shown on that
+screen only and gone when the screen is left.
+
+## Getting started
+
+You need [PlatformIO](https://platformio.org). Plug the Sticky in over USB, then build and flash. Always name the port:
+with two ESP32 boards connected, PlatformIO may pick the wrong one.
+
+```bash
+pio run -e sticky -t upload --upload-port /dev/cu.<sticky>
+```
+
+Uploading replaces the factory firmware, so read it out first (`esptool read_flash`) if you may want it back. If the
+upload cannot reach the chip, hold the AI button, press reset with a pin, and release. The serial log runs at 115200
+baud.
+
+## Simulator
+
+Needs a C++17 compiler, make and Python 3.
+
+```bash
+make sim
+```
+
+starts the clickable simulator at http://127.0.0.1:8765. Click to tap, hold to long-press, drag to swipe; the three
+buttons are above the screen, and Turn left / Turn right hold the device another way up. Under the screen it says
+which refresh each action caused, and a full refresh flashes as the glass would. The screen is drawn one panel pixel
+to one screen pixel, close to the panel's real size on a high-density display; Enlarge doubles it. Settings and reading places are
+kept between runs in `sim-data/flash/perch.cfg`; delete that file for a fresh device. After changing code, press
+Rebuild and restart.
+
+```bash
+make shots
+```
+
+renders every screen into `sim-out/`, and
+
+```bash
+make test
+```
+
+checks the refresh policy and input handling. The simulator starts on Home and runs its arguments as a script, through
+the same gesture recogniser and refresh manager as the device:
+
+```bash
+build/sim log tap:350,180 key:next tap:380,108 shot:dark.png
+```
+
+That opens Settings, turns to page 2, switches dark mode on and saves what the glass shows, printing each refresh.
+The commands are listed at the top of `src/boards/sim/main.cpp`.
+
+## Input
+
+| | Touch | Buttons |
+|---|---|---|
+| Open | tap | hold Prev or Next for a focus outline, move it with Prev / Next, Select |
+| Back | swipe right from the left edge (or from anywhere, where swipes aren't used) | Select (when no outline is showing) |
+| Next / previous page of a list | swipe up / down, or tap the dots | Next / Prev |
+| Reader: next / previous page | tap the right / left third, or swipe left / right (in an article, up / down too) | Next / Prev |
+| Reader: the Reading menu | tap the middle, or the chapter name | |
+| Reader: back to the Library | swipe right from the left edge | Select |
+| Reader: next / previous page by tilting | flick the right edge down and back, or the left edge (Settings > Tilt to turn pages) | |
+| Reader: bookmark the page, or remove its mark | tap the top right corner | |
+| Reader: look a word up | hold the word, then Define | |
+| Reader: highlight | hold a word, tap another word to extend, then Highlight (hold a highlight to Remove it) | Select cancels |
+| Reader: go to a percentage | Reading menu, tap the progress line | Prev / Next step by 1 |
+| Control centre | swipe down from the status bar; swipe up or tap below it to close | hold Select; Prev / Next move the outline |
+
+On the Sticky, Prev and Next are the Up and Down buttons and Select is the AI button. The focus outline goes away on
+any touch, or when moved off the top of the list.
+
+## Design rules
+
+The screens follow the e-paper boards of the Perch design file.
+
+- **Ink or paper.** Every glyph, line and control is black or white, so screens update with a fast partial refresh.
+  The two greys appear only in covers, album art and bar tracks; on a mono screen they are drawn as dither.
+- **Pixels on a 4 / 8 px grid.** 24 px margins, 2 px card outlines with 20 px corners, 1 px hairlines and large touch
+  targets.
+- **Pages, not scrolling.** Lists are pages of rows or cards, with dots.
+- **No sliders or drags, no animation.** Values step or cycle; a frame is drawn whole, shown, and left.
+- **Screens never touch the panel.** A screen redraws its frame; the refresh manager compares it with what the glass
+  shows and sends nothing, a small fast update, a large partial update or a full refresh. After a set number of
+  partial updates (Settings > Full refresh) the next one is full, to clear ghosting. Turning the device and switching
+  dark mode are always full. Dark mode is the same frame inverted.
+- **Books live on the internal flash**, with a microSD card as a second library; articles, manga and photos use the
+  card when there is one.
+
+## Layout
+
+```
+src/
+  gfx/      canvas (800 x 480, 2 bits per pixel, rotation built in), generated fonts and icons
+  hal/      what the OS needs from a board: Panel, Touch, Keys, Power, Clock, Motion, Storage, Buzzer, Env, Light
+  ui/       widgets, paged screens with button focus, events and gestures, navigation, the refresh manager
+  sys/      settings and status shared by the screens, the key-value store, sync, the cloud shelf, articles, manga
+  apps/     home, settings, reader (book.h is the format and layout engine), articles, manga, gallery, games, weather,
+            spotify, network, info
+  boards/   one folder per board; sim is the desktop simulator
+tools/      fontgen.py and svgicon.py (fonts and icons), book_convert.py (EPUB to the book format), simview.py
+icons/      the Lucide icons the screens use, as SVG
+sim-data/   the simulator's internal volume, with the sample book
+fonts/      Plus Jakarta Sans, Literata (OFL), Lucide icons (ISC)
+```
+
+Apps and UI code never name a pin or a driver. A board file wires drivers into the `hal` interfaces; a part the board
+lacks is a null pointer, and the UI leaves its controls out (Brightness appears only with a frontlight).
 
 ## The Sticky's own web server
+
+<details>
+<summary>Routes, and how a request is signed with the home key</summary>
 
 The Sticky answers on port 80 whenever it is awake and on Wi-Fi, as `perch-ink.local`, and advertises a `_perch._tcp`
 service (TXT `type=epaper`) for an app to find. It is plain HTTP on the local network. A sleeping Sticky answers
@@ -164,95 +243,7 @@ The code is `src/sys/reqauth.h` (the rules, with a plain SHA-256 and HMAC the si
 `src/boards/sticky/net.h` (the routes; the board signs with mbedtls). `tests/screens.sh` checks the rules against
 Python's `hmac`, and the serial line `auth-test` checks the board's own hashing against published values.
 
-## Layout
-
-```
-src/
-  gfx/      canvas (800 x 480, 2 bits per pixel, rotation built in), generated fonts and icons
-  hal/      what the OS needs from a board: Panel, Touch, Keys, Power, Clock, Motion, Storage, Buzzer, Env, Light
-  ui/       widgets, paged screens with button focus, events and gestures, navigation, the refresh manager
-  sys/      settings and status shared by the screens, the key-value store
-  apps/     home, settings, reader (book.h is the format and layout engine), weather, spotify, network, info
-  boards/   one folder per board; sim is the desktop simulator
-tools/      fontgen.py and svgicon.py (fonts and icons), book_convert.py (EPUB to the book format), simview.py
-icons/      the Lucide icons the screens use, as SVG
-sim-data/   the simulator's internal volume, with the sample book
-fonts/      Plus Jakarta Sans, Literata (OFL), Lucide icons (ISC)
-```
-
-Apps and UI code never name a pin or a driver. A board file wires drivers into the `hal` interfaces; a part the board
-lacks is a null pointer, and the UI leaves its controls out (Brightness appears only with a frontlight).
-
-## Design rules
-
-The screens follow the e-paper boards of the Perch design file.
-
-- **Ink or paper.** Every glyph, line and control is black or white, so screens update with a fast partial refresh.
-  The two greys appear only in covers, album art and bar tracks; on a mono screen they are drawn as dither.
-- **Pixels on an 8 px grid.** 24 px margins, 2 px card outlines with 20 px corners, 1 px hairlines, touch targets of
-  at least 64 px, and no text under 20 px.
-- **Pages, not scrolling.** Lists are pages of 80 px rows, four in landscape and eight in portrait, with dots.
-- **No sliders or drags, no animation.** Values step or cycle; a frame is drawn whole, shown, and left.
-- **Screens never touch the panel.** A screen redraws its frame; the refresh manager compares it with what the glass
-  shows and sends nothing, a small fast update, a large partial update or a full refresh. After a set number of
-  partial updates (Settings > Full refresh) the next one is full, to clear ghosting. Turning the device and switching
-  dark mode are always full. Dark mode is the same frame inverted.
-- **Books live on the internal flash**, with a microSD card as a second, optional library.
-
-## Input
-
-| | Touch | Buttons |
-|---|---|---|
-| Open | tap | hold Prev or Next for a focus outline, move it with Prev / Next, Select |
-| Back | swipe right from the left edge (or from anywhere, where swipes aren't used) | Select (when no outline is showing) |
-| Next / previous page of a list | swipe up / down, or tap the dots | Next / Prev |
-| Reader: next / previous page | tap the right / left third, or swipe left / right | Next / Prev |
-| Reader: the Reading menu | tap the middle, or the chapter name | |
-| Reader: back to the Library | swipe right from the left edge | Select |
-| Reader: next / previous page by tilting | flick the right edge down and back, or the left edge (Settings > Tilt to turn pages) | |
-| Reader: bookmark the page, or remove its mark | tap the top right corner | |
-| Reader: look a word up | hold the word, then Define | |
-| Reader: highlight | hold a word, tap another word to extend, then Highlight (hold a highlight to Remove it) | Select cancels |
-| Reader: go to a percentage | Reading menu, tap the progress line | Prev / Next step by 1 |
-| Control centre | swipe down from the status bar; swipe up or tap below it to close | hold Select; Prev / Next move the outline |
-
-On the Sticky, Prev and Next are the Up and Down buttons and Select is the AI button. The focus outline goes away on
-any touch, or when moved off the top of the list.
-
-## Simulator
-
-Needs a C++17 compiler, make and Python 3.
-
-```bash
-make sim
-```
-
-starts the clickable simulator at http://127.0.0.1:8765. Click to tap, hold to long-press, drag to swipe; the three
-buttons are above the screen, and Turn left / Turn right hold the device another way up. Under the screen it says
-which refresh each action caused, and a full refresh flashes as the glass would. The screen is drawn one panel pixel
-to one screen pixel, close to the panel's real size on a high-density display; Enlarge doubles it. Settings and reading places are
-kept between runs in `sim-data/flash/perch.cfg`; delete that file for a fresh device. After changing code, press
-Rebuild and restart.
-
-```bash
-make shots
-```
-
-renders every screen into `sim-out/`, and
-
-```bash
-make test
-```
-
-checks the refresh policy and input handling. The simulator starts on Home and runs its arguments as a script, through
-the same gesture recogniser and refresh manager as the device:
-
-```bash
-build/sim log tap:350,180 key:next tap:380,108 shot:dark.png
-```
-
-That opens Settings, turns to page 2, switches dark mode on and saves what the glass shows, printing each refresh.
-The commands are listed at the top of `src/boards/sim/main.cpp`.
+</details>
 
 ## Sticky bring-up
 
