@@ -62,6 +62,7 @@ inline std::string dirOf(const Source &s) { return root() + "/" + s.id; }
 inline std::string textPath(const Source &s, const Post &p) { return dirOf(s) + "/art-" + p.id + ".txt"; }
 inline std::string picsPath(const Source &s, const Post &p) { return dirOf(s) + "/art-" + p.id + ".img"; }
 inline std::string facePath(const Source &s, const Post &p) { return dirOf(s) + "/art-" + p.id + ".av"; }   // its writer's picture: "PG", 8 bits a pixel, 48 x 48
+inline std::string logoPath(const Source &s) { return dirOf(s) + "/logo.av"; }   // its picture, as a writer's is; "logo.no" beside it when the service has none
 inline long sizeOf(const std::string &p) { struct stat st; return stat(p.c_str(), &st) ? -1 : (long)st.st_size; }
 inline bool listRetried = false;   // the list of publications got no answer once, and is being asked again
 inline bool safeId(const std::string &s) {
@@ -321,7 +322,19 @@ inline bool pass() {
   }
   fresh = false;
   if (!shelf::fetch) return false;
-  Next n = nextPost(); if (!n.p) return false;
+  Next n = nextPost();
+  if (!n.p) {   // last: each publication's picture, once (GET /v1/articles/<id>/logo)
+    for (auto &s : all) if (!isReading(s) && sizeOf(logoPath(s)) < 0 && sizeOf(dirOf(s) + "/logo.no") < 0) {
+      mkdir(root().c_str(), 0755); mkdir(dirOf(s).c_str(), 0755);
+      std::string dst = logoPath(s), part = dst + ".part"; int code = shelf::fetch(cloud::url + "/v1/articles/" + s.id + "/logo", cloud::key, part); vol();
+      if (code == 200 && isFace(part) && (remove(dst.c_str()), !rename(part.c_str(), dst.c_str()))) { changed = true; return true; }
+      remove(part.c_str());
+      if (code <= 0 || code >= 500) return false;   // asked again on a later pass
+      if (FILE *f = fopen((dirOf(s) + "/logo.no").c_str(), "wb")) fclose(f);   // none: not asked again
+      return true;
+    }
+    return false;
+  }
   std::string base = isReading(*n.s) ? cloud::url + "/v1/reading/" + n.p->id : cloud::url + "/v1/articles/" + n.s->id + "/post/" + n.p->id; mkdir(root().c_str(), 0755); mkdir(dirOf(*n.s).c_str(), 0755);
   if (!n.p->here || (n.p->flags & REDO)) {   // the words; again, the reader's place is kept under the file's name
     std::string dst = textPath(*n.s, *n.p), part = dst + ".part"; int code = shelf::fetch(base + "/text", cloud::key, part); vol();

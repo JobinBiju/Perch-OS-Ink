@@ -54,6 +54,25 @@ inline Status hubStatus() {
   return {nullptr, updated(articles::listedAt, true)};
 }
 
+// a publication's picture in its tile, when the service had one ("PG", 8 bits a pixel): the greys as a fine pattern of
+// ink, as a writer's picture is in the reader, corners rounded as the tile's
+inline bool logo(const Rect &r, const std::string &path) {
+  FILE *f = fopen(path.c_str(), "rb"); if (!f) return false;
+  uint8_t h[8]; std::vector<uint8_t> px; int pw = 0, ph = 0; bool ok = false;
+  if (fread(h, 1, 8, f) == 8 && h[0] == 'P' && h[1] == 'G' && h[2] == 8 && h[3] == 0) { pw = h[4] | h[5] << 8; ph = h[6] | h[7] << 8; if (pw > 0 && ph > 0 && pw <= 256 && ph <= 256) { px.resize((size_t)pw * ph); ok = fread(px.data(), 1, px.size(), f) == px.size(); } }
+  fclose(f); if (!ok) return false;
+  static const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+  const int R = 6;
+  for (int y = 0; y < r.h; y++) for (int x = 0; x < r.w; x++) {
+    int cx = x < R ? R - x : x >= r.w - R ? x - (r.w - R - 1) : 0, cy = y < R ? R - y : y >= r.h - R ? y - (r.h - R - 1) : 0;
+    if (cx * cx + cy * cy > R * R) continue;   // outside the rounded corner
+    int v = px[(size_t)(y * ph / r.h) * pw + x * pw / r.w]; bool ink = v < BAYER[(r.y + y) & 3][(r.x + x) & 3] * 16 + 8;
+    cv.set(r.x + x, r.y + y, ink ? BLACK : WHITE);
+  }
+  outline(r.x, r.y, r.w, r.h, R);
+  return true;
+}
+
 // ---- the parts every screen here shares ----
 static constexpr Rect BACK = {0, 48, 56, 64};   // the chevron's touch area
 // status bar, the title (after a back chevron on every screen but the hub), and the status line: under the title
@@ -412,7 +431,7 @@ struct Hub : PostList {
   }
   void publication(const Rect &r, const articles::Source &s) {
     bool p = portrait(); int pad = p ? 12 : 16, tx = r.x + pad + 72, right = r.x + r.w - pad, cy1 = r.y + (p ? 24 : 28), cy2 = r.y + (p ? 57 : 60), w = 0, nx = tx; card(r);
-    const std::string &name = s.title.empty() ? s.id : s.title; tile({r.x + pad, r.y + (r.h - 56) / 2, 56, 56}, name, F24B);
+    const std::string &name = s.title.empty() ? s.id : s.title; Rect tr{r.x + pad, r.y + (r.h - 56) / 2, 56, 56}; if (!logo(tr, articles::logoPath(s))) tile(tr, name, F24B);
     int done, total, u = articles::unread(s);
     if (articles::progress(s, done, total)) {   // posts on their way: how many have come
       char b[16]; snprintf(b, sizeof b, "%d/%d", done, total); w = text(F22, right, cy2, b, RIGHT); icon(IC24, right - w - 26, cy2, IC_ARROW_DOWN_TO_LINE); w += 38;

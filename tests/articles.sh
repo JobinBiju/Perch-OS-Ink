@@ -24,11 +24,13 @@ for p in 101 102 103 105; do text "Post $p" > "$T/cloud/articles/$A/$p.txt"; don
 # this one's last page of words is nearly full, so its end card has a page to itself
 LONG="One sentence of the last part, written out at some length so that it fills a line and runs on to the next."; printf '%s %s %s\n' "$LONG" "$LONG" "$LONG" >> "$T/cloud/articles/$B/f00000000b1.txt"
 printf 'PI\001\002\000\000\000\000' > "$T/cloud/articles/$A/103.img"
+{ printf 'PG\010\000\060\000\060\000'; head -c 2304 /dev/zero | tr '\000' '\200'; } > "$T/cloud/articles/$A/logo.av"   # The Paper has a picture; Another Feed has none
 # a favourite brings its three newest open posts by themselves; the gated one is listed and not fetched; another source brings none
 is "$($M articlescheck articles)" "The Paper*|105:here:new 104:gate 103:here:new 102:here:new 101:-
 Another Feed|f00000000b1:-" "a favourite's newest posts come by themselves"
 D="$T/card/articles/$A"; echo "arttab 1" >> "$T/root/perch.cfg"
 [ -s "$D/art-105.txt" ] && [ -s "$D/art-103.img" ] && [ ! -e "$D/art-105.img" ] && [ ! -e "$D/art-104.txt" ] && [ ! -e "$D/art-101.txt" ] || { echo "articles test: the posts and the one pack are on the card, and nothing else"; exit 1; }
+[ -s "$D/logo.av" ] && [ -e "$T/card/articles/$B/logo.no" ] || { echo "articles test: a publication's picture comes once, and one without is not asked again"; exit 1; }
 grep -q "/post/104/" "$T/cloud/articles/fetched.log" && { echo "articles test: a gated post is never asked for"; exit 1; }
 # a subtitle is kept on a line of its own, so the first firmware still reads a post's line to its title
 is "$(grep -c '^po ' "$D/source") $(grep '^ps ' "$D/source") $(grep '^po 105 ' "$D/source" | cut -f3)" "5 ps 105	What the fifth post is about Post five" "a subtitle is stored beside the posts"
