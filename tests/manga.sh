@@ -34,6 +34,12 @@ rm "$T/card/manga/$A/cover.pv"; $M mangacheck >/dev/null   # a card from before 
 rm "$T/card/manga/$A/cover.pv"; cp sim-data/manga/cover.pg "$T/card/manga/$A/cover.pg"; touch "$T/cloud/down"   # a download a restart left unprepared
 $M mangacheck >/dev/null; rm "$T/cloud/down"
 [ -s "$T/card/manga/$A/cover.pv" ] && [ ! -e "$T/card/manga/$A/cover.pg" ] || { echo "manga test: a cover download left by a restart is prepared, with no fetch"; exit 1; }
+# an imported series' cover is a JPEG, decoded aside: both sizes made, the download gone
+cp sim-data/manga/imported.jpg "$T/cloud/manga/cover.pg"; K2=$(cksum < "$CV")
+printf '{"items":[{"id":"%s","title":"Sample Series","t":1795300000,"cv":1795320000}]}' $A > "$T/cloud/manga/index.json"
+$M mangacheck >/dev/null
+[ -s "$T/card/manga/$A/cover.pv" ] && [ ! -e "$T/card/manga/$A/cover.pg" ] && [ "$(cksum < "$CV")" != "$K2" ] || { echo "manga test: a JPEG cover is prepared, for the shelf and the sleep screen"; exit 1; }
+cp sim-data/manga/cover.pg "$T/cloud/manga/cover.pg"
 # a chapter that comes out after the follow is fetched by itself; an older one waits to be asked for
 printf '{"items":[%s,%s,%s,%s]}' "$(ch $C4 4 1 1795395000)" "$(ch $C3 3 3 1795390000)" "$(ch $C2 2 2 1795200000)" "$(ch $C1 1 2 1795100000)" > "$T/cloud/manga/$A.json"
 sed -i.x 's/^checked .*/checked 2/' "$T/card/manga/$A/series"

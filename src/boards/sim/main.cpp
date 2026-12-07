@@ -299,6 +299,20 @@ static int simHttp(const char *method, const std::string &url, const std::string
   if (cur.empty() || tn > tc) { FILE *o = fopen(f.c_str(), "w"); if (!o) return 500; fputs(body.c_str(), o); fclose(o); }
   out = "{}"; return 200;
 }
+// the board's decoder that runs aside, done here at once: the first question after the start hears "still running"
+static struct { int state = 0, wait = 0, w = 0, h = 0; std::vector<uint8_t> lum; } simAside;
+static bool simAsideStart(std::vector<uint8_t> &bytes, int need) {
+  if (simAside.state == 1) return false;
+  system("mkdir -p build"); FILE *f = fopen("build/sim-aside.jpg", "wb"); bool ok = f && fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size(); if (f) fclose(f);
+  std::vector<uint8_t>().swap(bytes); ok = ok && simJpeg("build/sim-aside.jpg", need, simAside.lum, simAside.w, simAside.h);
+  simAside.state = 1; simAside.wait = 1; if (!ok) simAside.lum.clear(); return true;
+}
+static int simAsidePoll(std::vector<uint8_t> &lum, int &w, int &h) {
+  if (simAside.state != 1) return -1;
+  if (simAside.wait > 0) { simAside.wait--; return 0; }
+  simAside.state = 0; if (simAside.lum.empty()) return -1;
+  lum.swap(simAside.lum); w = simAside.w; h = simAside.h; simAside.lum.clear(); return 1;
+}
 static bool simInflate(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen) {   // raw deflate, as a board's ROM does it
   z_stream z{}; if (inflateInit2(&z, -15) != Z_OK) return false;
   z.next_in = (Bytef *)in; z.avail_in = (uInt)inLen; z.next_out = out; z.avail_out = (uInt)outLen;
@@ -527,7 +541,7 @@ int main(int argc, char **argv) {
   if (keep) { store::begin(flash.dir); store::loadSettings(); pairing::load(); cloud::load(); book::loadLast(); cv.setRotation(cfg.rot); panel.held = cfg.rot; }
   ui::statusSheet = &ui::control; ui::control.settings = &settingsScreen; ui::control.portal = &info::portalScreen;
   radiosChanged = [] { st.wifi = cfg.wifiOn; if (st.wifi) strcpy(st.ssid, "Home"); };
-  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; home::target[5] = &mangaui::libraryScreen; home::target[6] = &articlesui::sourcesScreen; home::target[7] = &games::menuScreen; photos::decode = simJpeg; manga::inflate = simInflate;
+  home::target[0] = &reader::libraryScreen; home::target[1] = home::weatherTarget = &weather::weatherScreen; home::target[2] = &spotify::spotifyScreen; home::target[3] = &settingsScreen; home::target[4] = &gallery::grid; home::target[5] = &mangaui::libraryScreen; home::target[6] = &articlesui::sourcesScreen; home::target[7] = &games::menuScreen; photos::decode = simJpeg; manga::inflate = simInflate; manga::jpegStart = simAsideStart; manga::jpegPoll = simAsidePoll; manga::jpegCancel = [] { simAside.state = 0; };
   spotify::command = [](int c) {
     if (c == spotify::TOGGLE) now.playing = !now.playing; else if (c == spotify::VOL_UP) now.volume = now.volume > 90 ? 100 : now.volume + 10; else if (c == spotify::VOL_DOWN) now.volume = now.volume < 10 ? 0 : now.volume - 10;
     else now.posSec = 0;
