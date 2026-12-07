@@ -31,6 +31,9 @@ Another Feed|f00000000b1:-" "a favourite's newest posts come by themselves"
 D="$T/card/articles/$A"; echo "arttab 1" >> "$T/root/perch.cfg"
 [ -s "$D/art-105.txt" ] && [ -s "$D/art-103.img" ] && [ ! -e "$D/art-105.img" ] && [ ! -e "$D/art-104.txt" ] && [ ! -e "$D/art-101.txt" ] || { echo "articles test: the posts and the one pack are on the card, and nothing else"; exit 1; }
 [ -s "$D/logo.av" ] && [ -e "$T/card/articles/$B/logo.no" ] || { echo "articles test: a publication's picture comes once, and one without is not asked again"; exit 1; }
+sed -i.bak 's/"title":"Another Feed",/"title":"Another Feed","lv":2,/' "$T/cloud/articles/index.json"; { printf 'PG\010\000\060\000\060\000'; head -c 2304 /dev/zero; } > "$T/cloud/articles/$B/logo.av"
+$M articlesrecheck >/dev/null; [ -s "$T/card/articles/$B/logo.av" ] && [ ! -e "$T/card/articles/$B/logo.no" ] || { echo "articles test: a changed picture (lv) is fetched again"; exit 1; }
+mv "$T/cloud/articles/index.json.bak" "$T/cloud/articles/index.json"; rm "$T/cloud/articles/$B/logo.av"
 grep -q "/post/104/" "$T/cloud/articles/fetched.log" && { echo "articles test: a gated post is never asked for"; exit 1; }
 # a subtitle is kept on a line of its own, so the first firmware still reads a post's line to its title
 is "$(grep -c '^po ' "$D/source") $(grep '^ps ' "$D/source") $(grep '^po 105 ' "$D/source" | cut -f3)" "5 ps 105	What the fifth post is about Post five" "a subtitle is stored beside the posts"

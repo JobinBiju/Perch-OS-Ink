@@ -46,7 +46,7 @@ static constexpr uint32_t LIST_EVERY_MS = 15 * 60000, POSTS_EVERY_S = 3 * 3600, 
 enum : int { WANT = 1, FAILED = 2, KEEP = 4, NOPICS = 8, GONE = 16, NOFACE = 32, REDO = 64, DROP = 128, SAVE = 256 };   // DROP: taken off the reading list here, and the service not yet told; SAVE: a followed post kept here, which the service is still to put on the reading list   // REDO: the service has converted it again since the copy here was made, so it is fetched again;   // NOFACE: the service has no picture of its writer;   // NOPICS: the service has no pack for it, whatever its count said; GONE: removed here by the reader, so it is not fetched again unasked
 
 struct Post { std::string id, title, by, sub, pub; uint32_t date = 0, added = 0; int words = 0, pics = 0, gate = 0, flags = 0, v = 0, got = 0; bool here = false; };   // v: the service's conversion of it, got: the one here   // here: its text is on the device
-struct Source { std::string id, kind, title; bool fav = false; uint32_t checked = 0, tried = 0; bool retried = false, asked = false; std::vector<Post> posts; };   // posts newest first; checked: its list last came, tried: last asked for in vain, asked: by the button
+struct Source { std::string id, kind, title; bool fav = false; int lv = 0; uint32_t checked = 0, tried = 0; bool retried = false, asked = false; std::vector<Post> posts; };   // posts newest first; checked: its list last came, tried: last asked for in vain, asked: by the button
 // (the last three not kept)
 std::vector<Source> all; bool loaded = false, changed = false, want = false, listed = false, fresh = false;
 static const char *const READING = "_reading";   // the reading list's source
@@ -63,6 +63,7 @@ inline std::string textPath(const Source &s, const Post &p) { return dirOf(s) + 
 inline std::string picsPath(const Source &s, const Post &p) { return dirOf(s) + "/art-" + p.id + ".img"; }
 inline std::string facePath(const Source &s, const Post &p) { return dirOf(s) + "/art-" + p.id + ".av"; }   // its writer's picture: "PG", 8 bits a pixel, 48 x 48
 inline std::string logoPath(const Source &s) { return dirOf(s) + "/logo.av"; }   // its picture, as a writer's is; "logo.no" beside it when the service has none
+inline void dropLogo(const Source &s) { remove((dirOf(s) + "/logo.av").c_str()); remove((dirOf(s) + "/logo.no").c_str()); }   // asked for again on a later pass
 inline long sizeOf(const std::string &p) { struct stat st; return stat(p.c_str(), &st) ? -1 : (long)st.st_size; }
 inline bool listRetried = false;   // the list of publications got no answer once, and is being asked again
 inline bool safeId(const std::string &s) {
@@ -91,6 +92,7 @@ inline void save(const Source &s) {
   std::string d = dirOf(s), p = d + "/source", tmp = p + ".tmp"; mkdir(root().c_str(), 0755); mkdir(d.c_str(), 0755);
   FILE *f = fopen(tmp.c_str(), "wb"); if (!f) return;
   fprintf(f, "title %s\nkind %s\nfav %d\nchecked %lu\n", s.title.c_str(), s.kind.c_str(), (int)s.fav, (unsigned long)s.checked);
+  if (s.lv) fprintf(f, "lv %d\n", s.lv);
   for (auto &p2 : s.posts) fprintf(f, "po %s %lu %d %d %d %d\t%s\t%s\n", p2.id.c_str(), (unsigned long)p2.date, p2.words, p2.pics, p2.gate, p2.flags, p2.by.c_str(), p2.title.c_str());
   for (auto &p2 : s.posts) if (!p2.sub.empty()) fprintf(f, "ps %s\t%s\n", p2.id.c_str(), p2.sub.c_str());
   for (auto &p2 : s.posts) if (p2.v || p2.got) fprintf(f, "pv %s %d %d\n", p2.id.c_str(), p2.v, p2.got);
@@ -106,6 +108,7 @@ inline bool readSource(const std::string &id, Source &s) {
     else if (!strncmp(line, "kind ", 5)) s.kind = line + 5;
     else if (!strncmp(line, "fav ", 4)) s.fav = atoi(line + 4);
     else if (!strncmp(line, "checked ", 8)) s.checked = strtoul(line + 8, nullptr, 10);
+    else if (!strncmp(line, "lv ", 3)) s.lv = atoi(line + 3);
     else if (!strncmp(line, "po ", 3)) {
       Post p; char pid[48] = ""; unsigned long date = 0; char *t1 = strchr(line, '\t'); if (!t1) continue; *t1 = 0;
       if (sscanf(line + 3, "%47s %lu %d %d %d %d", pid, &date, &p.words, &p.pics, &p.gate, &p.flags) < 6 || !safeId(pid)) continue;
@@ -128,6 +131,7 @@ inline bool readSource(const std::string &id, Source &s) {
   fclose(f); return true;
 }
 inline void sortAll() { std::stable_sort(all.begin(), all.end(), [](const Source &a, const Source &b) { return a.kind == "reading" || b.kind == "reading" ? b.kind == "reading" && a.kind != "reading" : a.fav != b.fav ? a.fav : a.title < b.title; }); }   // favourites first, the reading list last
+static constexpr int LOGOS = 1;   // raised when every stored picture should be fetched again (1: a publication without its own now has its writer's)
 inline void load() {
   all.clear(); loaded = true; listedAt = strtoul(store::get("artlisted").c_str(), nullptr, 10);
   if (DIR *d = opendir(root().c_str())) {
@@ -135,6 +139,7 @@ inline void load() {
     closedir(d);
     for (auto &id : ids) { Source s; if (readSource(id, s)) all.push_back(s); }
   }
+  if (store::getInt("artlogos", 0) < LOGOS) { for (auto &s : all) dropLogo(s); store::setInt("artlogos", LOGOS); store::save(); }
   sortAll();
 }
 inline Source *find(const std::string &id) { for (auto &s : all) if (s.id == id) return &s; return nullptr; }
@@ -192,10 +197,11 @@ inline void applyList(const std::string &out) {
   size_t at = out.find("\"items\""); if (at == std::string::npos) return;
   std::map<std::string, bool> keepIds; std::string it;
   while (cloud::nextItem(out, at, it)) {
-    std::string id = cloud::str(it, "id"); long del = 0, fav = 0; cloud::num(it, "del", del); cloud::num(it, "fav", fav);
+    std::string id = cloud::str(it, "id"); long del = 0, fav = 0, lv = 0; cloud::num(it, "del", del); cloud::num(it, "fav", fav); cloud::num(it, "lv", lv);
     if (!safeId(id) || del) continue;
     keepIds[id] = true; Source *s = find(id); std::string title = clean(cloud::str(it, "title"), 80), kind = clean(cloud::str(it, "kind"), 16);
-    if (!s) { Source n; n.id = id; all.push_back(n); s = &all.back(); changed = true; s->title = title; s->kind = kind; s->fav = fav; save(*s); continue; }
+    if (!s) { Source n; n.id = id; all.push_back(n); s = &all.back(); changed = true; s->title = title; s->kind = kind; s->fav = fav; s->lv = (int)lv; save(*s); continue; }
+    if (s->lv != (int)lv) { s->lv = (int)lv; dropLogo(*s); save(*s); changed = true; }   // its picture changed on the service
     if (s->title != title || s->kind != kind || s->fav != (bool)fav) {
       if (fav && !s->fav) s->checked = 0;   // a new favourite: its newest posts now
       s->title = title; s->kind = kind; s->fav = fav; save(*s); changed = true;
