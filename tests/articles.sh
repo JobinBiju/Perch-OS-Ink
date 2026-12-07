@@ -1,8 +1,9 @@
 #!/bin/sh
 # Articles, checked in the simulator against the stand-in Worker (-cloud: <dir>/articles holds index.json, the
 # sources followed, <id>.json a source's posts, and <id>/<post>.txt and .img, a post's text and pictures).
-# The screens are driven upright (rot:3). Hub: Latest card 128,200; first publication 240,300. A list of posts: rows
-# 112 px from y 152, a row's "more" button at 432, row + 88. The sheet over a list (three rows): 240,604 / 676 / 748.
+# The screens are driven upright (rot:3). Hub: tabs Reading list 120,80 and Following 300,80; first publication card
+# 240,208; the order 400,136. A list of posts: cards 112 px apart from y 160, a card's "more" button at 416, card + 84.
+# The sheet over a list (three rows): 240,604 / 676 / 748. The hub is kept on Following unless a test says otherwise.
 # Usage: sh tests/articles.sh build/sim
 SIM=${1:-build/sim}
 set -e
@@ -26,34 +27,34 @@ printf 'PI\001\002\000\000\000\000' > "$T/cloud/articles/$A/103.img"
 # a favourite brings its three newest open posts by themselves; the gated one is listed and not fetched; another source brings none
 is "$($M articlescheck articles)" "The Paper*|105:here:new 104:gate 103:here:new 102:here:new 101:-
 Another Feed|f00000000b1:-" "a favourite's newest posts come by themselves"
-D="$T/card/articles/$A"
+D="$T/card/articles/$A"; echo "arttab 1" >> "$T/root/perch.cfg"
 [ -s "$D/art-105.txt" ] && [ -s "$D/art-103.img" ] && [ ! -e "$D/art-105.img" ] && [ ! -e "$D/art-104.txt" ] && [ ! -e "$D/art-101.txt" ] || { echo "articles test: the posts and the one pack are on the card, and nothing else"; exit 1; }
 grep -q "/post/104/" "$T/cloud/articles/fetched.log" && { echo "articles test: a gated post is never asked for"; exit 1; }
 # a subtitle is kept on a line of its own, so the first firmware still reads a post's line to its title
 is "$(grep -c '^po ' "$D/source") $(grep '^ps ' "$D/source") $(grep '^po 105 ' "$D/source" | cut -f3)" "5 ps 105	What the fifth post is about Post five" "a subtitle is stored beside the posts"
-# the hub: how fresh the list is, and its two cards; offline it says so, with the age
-is "$($M articleshub)" "status=2 publications · updated just now|latest=3 new|kept=None yet" "the hub's line and cards"
+# the hub: how fresh the list is; offline it says so, with the age
+is "$($M articleshub)" "tab=following|status=Updated just now|sort=Recent" "the hub's tab, line and order"
 sed -i.bak -e 's/^artlisted .*/artlisted 1795392800/' "$T/root/perch.cfg"; echo "wifion 0" >> "$T/root/perch.cfg"
-is "$($M articleshub | cut -d'|' -f1)" "status=(offline) Offline · updated 2 h ago" "offline, the hub says how old the list is"
+is "$($M articleshub | cut -d'|' -f2)" "status=(offline) Offline · updated 2 h ago" "offline, the hub says how old the list is"
 mv "$T/root/perch.cfg.bak" "$T/root/perch.cfg"
-# Latest: the favourites' posts, newest first, without the one that wants a subscription
-is "$($M articleslatest)" "105:The Paper 103:The Paper 102:The Paper 101:The Paper" "Latest lists the favourites' open posts"
-is "$($M rot:3 open:articles tap:128,200 articlesscreen)" "screen=latest page=1/1 focus=-1" "the Latest card opens Latest"
-# the sheet, by touch: keep, stop keeping, remove the download (it does not come back by itself), download
-P="rot:3 open:articles tap:240,300"; MORE="$P tap:432,240"
-is "$($M $MORE articlesscreen)" "screen=posts sheet=105 focus=-1 rows=Open;Keep on device;Remove download:size; page=1/1 focus=-1" "a post's button opens its sheet"
-is "$($M $MORE tap:240,676 articlesscreen | rows)" "rows=Open;Stop keeping;Remove download:size;" "Keep on device, and the sheet stays to say so"
+# the reading list is empty; its tab says what fills it
+is "$($M rot:3 open:articles tap:120,80 articleshub)" "tab=reading|status=|sort=-" "an empty reading list"
+echo "arttab 1" >> "$T/root/perch.cfg"
+# the sheet, by touch: add to the reading list, take it off, remove the download (it does not come back by itself), download
+P="rot:3 open:articles tap:240,208"; MORE="$P tap:416,236"
+is "$($M $MORE articlesscreen)" "screen=posts sheet=105 focus=-1 rows=Open;Add to Reading list;Remove download:size; page=1/1 focus=-1" "a post's button opens its sheet"
+is "$($M $MORE tap:240,676 articlesscreen | rows)" "rows=Open;Remove from Reading list;Remove download:size;" "Add to Reading list, and the sheet stays to say so"
 is "$($M articles | first)" "The Paper*|105:here:kept:new" "the sheet keeps a post"
-is "$($M articleshub | cut -d'|' -f3)" "kept=1 post" "the Kept card counts it"
+is "$($M readinglist)" "105:The Paper" "a kept post is on the reading list"
 is "$($M $MORE tap:240,676 articles | first)" "The Paper*|105:here:new" "the sheet stops keeping it"
 is "$($M $MORE tap:240,748 articlesscreen articles | head -2 | sed 's/ focus=.*//; s/ 104:.*//' | tr '\n' ' ')" "screen=posts page=1/1 The Paper*|105:- " "Remove download takes it off the device and closes the sheet"
 [ ! -e "$D/art-105.txt" ] || { echo "articles test: a removed download leaves the card"; exit 1; }
 is "$($M articlesrecheck articles | first)" "The Paper*|105:-" "a removed download does not come back by itself"
-is "$($M $MORE articlesscreen | rows)" "rows=Download;Keep on device;" "a post that is not here offers Download"
+is "$($M $MORE articlesscreen | rows)" "rows=Download;Add to Reading list;" "a post that is not here offers Download"
 is "$($M $MORE tap:240,676 articles | first)" "The Paper*|105:here:new" "Download fetches it"
 # the same with the buttons alone: hold Down for the outline, Down to the publication, OK; Down to the post, Down to its button, OK
-K="rot:3 open:articles keylong:next key:next key:next key:select keylong:next key:next key:select"
-is "$($M $K articlesscreen)" "screen=posts sheet=105 focus=0 rows=Open;Keep on device;Remove download:size; page=1/1 focus=1" "the buttons reach the sheet"
+K="rot:3 open:articles keylong:next key:select keylong:next key:next key:select"
+is "$($M $K articlesscreen)" "screen=posts sheet=105 focus=0 rows=Open;Add to Reading list;Remove download:size; page=1/1 focus=1" "the buttons reach the sheet"
 is "$($M $K key:next key:select articles | first)" "The Paper*|105:here:kept:new" "Down and OK in the sheet keep the post"
 is "$($M $K key:next key:select key:next key:next key:select articlesscreen articles | head -2 | sed 's/ focus=.*//; s/ 104:.*//' | tr '\n' ' ')" "screen=posts page=1/1 The Paper*|105:here:new " "OK again stops keeping, and the close button is the last stop"
 # a post for subscribers opens the explanation, and Select goes back to the list
@@ -77,9 +78,9 @@ printf '{"items":[%s,%s]}' "$(post 106 'Post six' 1795390006 800 0 0)" "$(post 1
 is "$($M articlesrecheck articles | head -1)" "The Paper*|106:here:new 105:here:new 102:here:kept:new" "a kept post outlives the feed; the others leave the device"
 [ ! -e "$D/art-103.txt" ] && [ ! -e "$D/art-103.img" ] && [ -s "$D/art-102.txt" ] || { echo "articles test: dropped posts leave the card, the kept one stays"; exit 1; }
 # a post opens in the reader, and its place makes it read
-$M rot:3 open:articles tap:240,300 tap:240,180 >/dev/null
+$M rot:3 open:articles tap:240,208 tap:240,180 >/dev/null
 is "$($M articles | head -1)" "The Paper*|106:here:18 105:here:new 102:here:kept:new" "an opened post has a place"
-$M rot:3 open:articles tap:240,300 tap:240,180 tap:400,400 >/dev/null
+$M rot:3 open:articles tap:240,208 tap:240,180 tap:400,400 >/dev/null
 is "$($M articles | head -1)" "The Paper*|106:here:100 105:here:new 102:here:kept:new" "a post turned to its last page is read"
 # the reader sets a post's head from the list: the publication, the subtitle, who and when; Home's card knows it is a post
 is "$($M $P tap:240,320 article last | tr '\n' ' ')" "pub=The Paper|sub=What the fifth post is about|by=A Writer|when=NOV 22, 2026 · 4 MIN|next=Post two|kept=0 last=2|Post 105|The Paper|18 " "a post's head, and the continue card's kind"
@@ -113,7 +114,7 @@ is "$($M articlescheck articles)" "Another Feed|f00000000b1:-" "an unfollowed so
 rm -rf "$T/card"; M2="$SIM -root $T/root -keep -cloud $T/cloud"
 $M2 articlescheck articlesask:f00000000b1 >/dev/null; [ -s "$T/root/articles/$B/art-f00000000b1.txt" ] || { echo "articles test: with no card, a post is kept in the flash storage"; exit 1; }
 # a post whose end card is on a page of its own is read at its last words, the page before
-is "$($M2 rot:3 open:articles tap:240,300 tap:240,180 swipe:left book | cut -d' ' -f1,2,6)" "ch=1 page=1/2 pct=100" "the last words are the end, whatever page the card is on"
+is "$($M2 rot:3 open:articles tap:240,208 tap:240,180 swipe:left book | cut -d' ' -f1,2,6)" "ch=1 page=1/2 pct=100" "the last words are the end, whatever page the card is on"
 # a post that opens with its subtitle in italics, which the head already shows: the head says it once. Soft hyphens
 # and a subtitle cut short by the service still match; a different opening line is kept.
 S="$T/sb"; mkdir -p "$S/root" "$S/cloud/articles/$A"; MS="$SIM -root $S/root -keep -cloud $S/cloud"
@@ -139,7 +140,7 @@ printf '{"items":[%s,%s,%s]}' "$(post 103 'Post three' 1795390003 900 0 0)" "$(p
 O=$($N net:0 open:articles shot:$R/a-rest.png tap:428,80 said shot:$R/a-checking.png net:1 work:1 said shot:$R/a-new.png tap:428,80 work:1 said ms:4100 work:1 said | tr '\n' ' ')
 is "$O" "said=Checking… said=2 new posts* said=Up to date said=- " "the hub's check: checking, what is new, nothing new, then at rest"
 printf '{"items":[%s,%s,%s,%s]}' "$(post 104 'Post four' 1795390004 900 0 0)" "$(post 103 'Post three' 1795390003 900 0 0)" "$(post 102 'Post two' 1795390002 900 0 0)" "$(post 101 'Post one' 1795390001 900 0 0)" > "$R/cloud/articles/$A.json"
-O=$($N net:0 open:articles tap:240,300 tap:428,80 said shot:$R/a-posts-checking.png net:1 work:1 said shot:$R/a-posts-new.png | tr '\n' ' ')
+O=$($N net:0 open:articles tap:240,208 tap:428,80 said shot:$R/a-posts-checking.png net:1 work:1 said shot:$R/a-posts-new.png | tr '\n' ' ')
 is "$O" "said=Checking… said=1 new post* " "a publication's own check lists its new post"
 O=$($N net:0 open:articles keylong:prev shot:$R/a-focus.png key:select said | tr '\n' ' '); is "$O" "said=Checking… " "the button is the last stop of the page, and OK presses it"
 touch "$R/cloud/down"
@@ -149,9 +150,9 @@ rm "$R/cloud/down"
 # the time it last came, not the time it was asked for
 printf '{"items":[%s,%s,%s,%s,%s]}' "$(post 105 'Post five' 1795390005 900 0 0)" "$(post 104 'Post four' 1795390004 900 0 0)" "$(post 103 'Post three' 1795390003 900 0 0)" "$(post 102 'Post two' 1795390002 900 0 0)" "$(post 101 'Post one' 1795390001 900 0 0)" > "$R/cloud/articles/$A.json"
 echo 1 > "$R/cloud/drop"
-is "$($N net:0 open:articles tap:240,300 tap:428,80 net:1 work:1 said)" "said=1 new post*" "one request without an answer is asked again"
+is "$($N net:0 open:articles tap:240,208 tap:428,80 net:1 work:1 said)" "said=1 new post*" "one request without an answer is asked again"
 printf '{"items":[%s]}' "$(post 106 'Post six' 1795390006 900 0 0)" > "$R/cloud/articles/$A.json"; echo 2 > "$R/cloud/drop"
-O=$($N net:0 open:articles tap:240,300 ms:1200000 tap:428,80 net:1 work:1 said articlesage | tr '\n' ' ')
+O=$($N net:0 open:articles tap:240,208 ms:1200000 tap:428,80 net:1 work:1 said articlesage | tr '\n' ' ')
 is "$O" "said=Couldn't check The Paper|Updated 20 min ago " "two without an answer say so, and the list's age stays"
 rm "$R/cloud/drop"
 $SIM -root $R/root -card $R/card -keep -cloud $R/cloud net:0 open:articles tap:748,80 shot:$R/a-land-checking.png >/dev/null
@@ -165,11 +166,34 @@ printf '{"items":[%s]}' "$(post 301 'Newest' 1795390300 900 0 1)" > "$R/cloud/ar
 printf '{"items":[%s]}' "$(post 101 'Older' 1795390100 900 0 1)" > "$R/cloud/articles/$B.json"
 printf '{"items":[%s]}' "$(post 51 'Oldest' 1795390050 900 0 1)" > "$R/cloud/articles/$C.json"
 is "$($N articlescheck articlesorder)" "order=Recent:Gamma|Beta|Alpha" "by newest post, the favourite first"
-O=$($N open:articles shot:$R/a-sort-home.png tap:330,80 shot:$R/a-sort-sheet.png tap:240,764 shot:$R/a-sort-title.png articlesorder)
+O=$($N open:articles shot:$R/a-sort-home.png tap:400,136 shot:$R/a-sort-sheet.png tap:240,764 shot:$R/a-sort-title.png articlesorder)
 is "$O" "order=Title:Gamma|Alpha|Beta" "Title, chosen from the sheet"
 is "$($N articlesorder)" "order=Title:Gamma|Alpha|Beta" "the order is kept"
-is "$($N open:articles tap:330,80 tap:240,200 articlesorder)" "order=Title:Gamma|Alpha|Beta" "a tap outside the sheet changes nothing"
+is "$($N open:articles tap:400,136 tap:240,200 articlesorder)" "order=Title:Gamma|Alpha|Beta" "a tap outside the sheet changes nothing"
 is "$($N open:articles keylong:prev key:prev key:select key:prev key:prev key:select articlesorder)" "order=Recent:Gamma|Beta|Alpha" "by the buttons: the pill is the stop before the button, and OK takes the row under the outline"
 $SIM -root $R/root -card $R/card -keep -cloud $R/cloud rot:0 open:articles shot:$R/a-sort-land.png tap:640,80 shot:$R/a-sort-land-sheet.png >/dev/null
 [ -z "$SHOTS" ] || cp "$R"/a-sort-*.png "$SHOTS/"
+# the reading list: the posts saved by their links come from /v1/reading, every one to the device; one the service
+# cannot give is marked; taken off here, it leaves the device and the service is told
+R="$T/rl"; mkdir -p "$R/root" "$R/card" "$R/cloud/articles" "$R/cloud/reading"
+N="$SIM -root $R/root -card $R/card -keep -cloud $R/cloud rot:3"
+ri() { printf '{"id":"%s","title":"%s","by":"W","pub":"%s","date":%s,"added":%s,"words":800,"pics":0,"gate":0}' "$1" "$2" "$3" "$4" "$5"; }
+printf '{"items":[%s,%s,%s,{"id":"204","del":1}]}' "$(ri 201 'Boring software' 'Ridgeline' 1795300000 1795400003)" "$(ri 202 'A tide table' 'The Margin' 1795200000 1795400002)" "$(ri 203 'Absent maps' 'Saltmarsh' 1795100000 1795400001)" > "$R/cloud/reading/index.json"
+for p in 201 202; do text "Saved $p" > "$R/cloud/reading/$p.txt"; done
+is "$($N articlescheck articles)" "Reading list|201:here:new 202:here:new 203:-" "every saved post comes; one the service cannot give does not"
+grep -q "^/v1/reading/201/text$" "$R/cloud/reading/fetched.log" || { echo "articles test: a saved post comes from /v1/reading"; exit 1; }
+is "$($N open:articles articleshub)" "tab=reading|status=3 posts · 3 unread|sort=Newest" "the first time, the hub opens on a reading list that has posts"
+is "$($N readinglist)" "201:Ridgeline 202:The Margin 203:Saltmarsh" "newest added first"
+echo "rlsort 1" >> "$R/root/perch.cfg"; is "$($N readinglist)" "203:Saltmarsh 202:The Margin 201:Ridgeline" "Oldest"
+echo "rlsort 3" >> "$R/root/perch.cfg"; is "$($N readinglist)" "202:The Margin 203:Saltmarsh 201:Ridgeline" "Title"
+is "$($N articlesorder)" "order=Recent:" "the reading list is not a publication"
+echo "rlsort 0" >> "$R/root/perch.cfg"
+is "$($N open:articles tap:416,236 articlesscreen | rows)" "rows=Open;Remove from Reading list;Remove download:size;" "a saved post's sheet"
+is "$($N open:articles tap:416,236 tap:240,676 readinglist)" "202:The Margin 203:Saltmarsh" "Remove from Reading list"
+[ ! -e "$R/card/articles/_reading/art-201.txt" ] && grep -qx 201 "$R/cloud/reading/deleted.log" || { echo "articles test: a post taken off the reading list leaves the card, and the service is told"; exit 1; }
+printf '{"items":[%s]}' "$(ri 203 'Absent maps' 'Saltmarsh' 1795100000 1795400001)" > "$R/cloud/reading/index.json"
+is "$($N articlesrecheck readinglist)" "203:Saltmarsh" "taken off elsewhere, a post leaves the device too"
+[ ! -e "$R/card/articles/_reading/art-202.txt" ] || { echo "articles test: a post taken off elsewhere leaves the card"; exit 1; }
+$N open:articles shot:$R/a-reading.png tap:400,136 shot:$R/a-reading-sort.png >/dev/null
+[ -z "$SHOTS" ] || cp "$R"/a-reading*.png "$SHOTS/"
 echo "articles: ok"

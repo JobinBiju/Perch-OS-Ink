@@ -46,7 +46,7 @@ inline void loadSettings() {
   cfg.bright = getInt("bright", cfg.bright); cfg.fahrenheit = getInt("fahrenheit", cfg.fahrenheit);
   cfg.wifiOn = getInt("wifion", cfg.wifiOn); cfg.bluetooth = getInt("bt", cfg.bluetooth); cfg.airplane = getInt("airplane", cfg.airplane); cfg.tiltTurn = getInt("tilt", cfg.tiltTurn);
   cfg.bookFont = getInt("bookfont", cfg.bookFont); cfg.bookSpacing = getInt("booksp", cfg.bookSpacing); cfg.bookFace = getInt("bookface", cfg.bookFace); cfg.librarySort = getInt("libsort", cfg.librarySort) & 3; cfg.mangaCheck = getInt("mangachk", cfg.mangaCheck) % 3;
-  cfg.articlesNewest = getInt("artnew", cfg.articlesNewest) & 3; cfg.articlesSort = getInt("artsort", cfg.articlesSort) % 3; cfg.articlesCheck = getInt("artchk", cfg.articlesCheck) % 3;
+  cfg.articlesNewest = getInt("artnew", cfg.articlesNewest) & 3; cfg.articlesSort = getInt("artsort", cfg.articlesSort) % 3; cfg.readingSort = getInt("rlsort", cfg.readingSort) % 4; cfg.articlesCheck = getInt("artchk", cfg.articlesCheck) % 3;
   std::string c = get("city", cfg.city); snprintf(cfg.city, sizeof cfg.city, "%s", c.c_str());
   cfg.autoLocation = getInt("autoloc", cfg.autoLocation); places.clear();
   placeAt.clear();
@@ -65,7 +65,7 @@ inline void saveSettings() {
   setInt("touchwake", cfg.touchWake); setInt("buzzer", cfg.buzzer); setInt("sound", cfg.sound); setInt("rot", cfg.rot); setInt("sleep", cfg.sleepMin);
   setInt("full", cfg.fullEvery); setInt("bright", cfg.bright); setInt("fahrenheit", cfg.fahrenheit);
   setInt("wifion", cfg.wifiOn); setInt("bt", cfg.bluetooth); setInt("airplane", cfg.airplane); setInt("tilt", cfg.tiltTurn);
-  setInt("bookfont", cfg.bookFont); setInt("booksp", cfg.bookSpacing); setInt("bookface", cfg.bookFace); setInt("libsort", cfg.librarySort); setInt("artsort", cfg.articlesSort); setInt("mangachk", cfg.mangaCheck); setInt("artnew", cfg.articlesNewest); setInt("artchk", cfg.articlesCheck); set("city", cfg.city);
+  setInt("bookfont", cfg.bookFont); setInt("booksp", cfg.bookSpacing); setInt("bookface", cfg.bookFace); setInt("libsort", cfg.librarySort); setInt("artsort", cfg.articlesSort); setInt("rlsort", cfg.readingSort); setInt("mangachk", cfg.mangaCheck); setInt("artnew", cfg.articlesNewest); setInt("artchk", cfg.articlesCheck); set("city", cfg.city);
   setInt("autoloc", cfg.autoLocation); for (int i = 0; i < 4; i++) {
     set("place" + std::to_string(i), i < (int)places.size() ? places[i] : ""); char b[40] = "";
     if (i < (int)places.size() && placeAt.count(places[i])) snprintf(b, sizeof b, "%.4f %.4f", placeAt[places[i]].lat, placeAt[places[i]].lon);

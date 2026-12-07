@@ -217,7 +217,12 @@ static int curlFetch(const std::string &url, const std::string &key, const std::
 }
 static int simFetch(const std::string &url, const std::string &, const std::string &path) {
   std::string from = cloudDir + "/shelf/" + url.substr(url.find_last_of('/') + 1);
-  size_t mp = url.find("/v1/manga/page/"), mc = url.find("/v1/manga/cover/"), ar = url.find("/v1/articles/");
+  size_t mp = url.find("/v1/manga/page/"), mc = url.find("/v1/manga/cover/"), ar = url.find("/v1/articles/"), rd = url.find("/v1/reading/");
+  if (rd != std::string::npos) {   // a saved post: <dir>/reading/<post>.txt, .img and .av
+    std::string rest = url.substr(rd + 12); size_t b = rest.find('/');
+    from = cloudDir + "/reading/" + rest.substr(0, b) + (rest.substr(b) == "/pics" ? ".img" : rest.substr(b) == "/avatar" ? ".av" : ".txt");
+    if (FILE *log = fopen((cloudDir + "/reading/fetched.log").c_str(), "a")) { fprintf(log, "%s\n", url.substr(rd).c_str()); fclose(log); }
+  }
   if (ar != std::string::npos) {   // a post: <dir>/articles/<source>/<post>.txt and .img
     std::string rest = url.substr(ar + 13); size_t a = rest.find("/post/"), b = rest.find_last_of('/');
     if (a != std::string::npos && b > a + 6) from = cloudDir + "/articles/" + rest.substr(0, a) + "/" + rest.substr(a + 6, b - a - 6) + (rest.substr(b) == "/pics" ? ".img" : rest.substr(b) == "/avatar" ? ".av" : ".txt");
@@ -241,6 +246,11 @@ static int simHttp(const char *method, const std::string &url, const std::string
   }
   if (url.find("/v1/shelf") != std::string::npos) {   // the shelf's list as a test wrote it: <dir>/shelf/index.json
     FILE *in = fopen((cloudDir + "/shelf/index.json").c_str(), "r"); out = "{\"items\":[]}"; if (!in) return 200;
+    out.clear(); char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) out.append(b, n); fclose(in); return 200;
+  }
+  if (url.find("/v1/reading") != std::string::npos) {   // the reading list: <dir>/reading/index.json; a removal is logged to <dir>/reading/deleted.log
+    if (!strcmp(method, "DELETE")) { if (FILE *o = fopen((cloudDir + "/reading/deleted.log").c_str(), "a")) { fprintf(o, "%s\n", url.substr(url.find_last_of('/') + 1).c_str()); fclose(o); } out = "{\"removed\":true}"; return 200; }
+    FILE *in = fopen((cloudDir + "/reading/index.json").c_str(), "r"); out = "{\"items\":[]}"; if (!in) return 200;
     out.clear(); char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) out.append(b, n); fclose(in); return 200;
   }
   if (url.find("/v1/articles") != std::string::npos) {   // the sources followed: <dir>/articles/index.json; a source's posts: <dir>/articles/<id>.json
@@ -416,21 +426,21 @@ static void run(const char *c, const char *prev) {
     for (int i : articlesui::sourcesScreen.order) o += (o.empty() ? "" : "|") + articles::all[i].title;
     printf("order=%s:%s\n", articlesui::Hub::sortName(cfg.articlesSort), o.c_str()); return;
   }
-  if (is("articleshub")) {   // the hub's words, from what the hub draws: its status line and the two cards
-    if (!articles::loaded) articles::load();
-    printf("status=%s%s|latest=%s|kept=%s\n", articlesui::hubStatus().icn ? "(offline) " : "", articlesui::hubStatus().words.c_str(), articlesui::latestLabel().c_str(), articlesui::keptLabel().c_str()); return;
+  if (is("articleshub")) {   // the hub as it stands: the tab shown, its status line and its order
+    if (!articles::loaded) articles::load(); auto &h = articlesui::sourcesScreen; h.settle(); articlesui::Status st = h.line();
+    printf("tab=%s|status=%s%s|sort=%s\n", h.cur() == articlesui::Hub::READ ? "reading" : "following", st.icn ? "(offline) " : "", st.words.c_str(), h.canSort() ? h.sortNow() : "-"); return;
   }
   if (is("articlesage")) {   // each publication's "Updated ..." words, as its list of posts says them
     if (!articles::loaded) articles::load();
     for (auto &s : articles::all) printf("%s|%s\n", s.title.c_str(), articlesui::updated(s.checked, true).c_str()); return;
   }
-  if (is("articleslatest")) {   // Latest, as listed: "post:publication ..."
-    if (!articles::loaded) articles::load(); bool sp = false;
-    for (auto &k : articles::latest()) { printf("%s%s:%s", sp ? " " : "", k.p->id.c_str(), k.s->title.c_str()); sp = true; }
-    printf("\n"); return;
+  if (is("readinglist")) {   // the reading list in the hub's order: "post:publication ..."
+    if (!articles::loaded) articles::load(); auto &h = articlesui::sourcesScreen; int t = h.tab; h.tab = articlesui::Hub::READ; h.collect(); bool sp = false;
+    for (auto &k : h.items) { printf("%s%s:%s", sp ? " " : "", k.p->id.c_str(), articles::pubOf(k).c_str()); sp = true; }
+    h.tab = t; printf("\n"); return;
   }
   if (is("articlesscreen")) {   // which of the Articles screens is on top, and the sheet's rows and outline when it is up
-    ui::Screen *t = ui::top(); const char *n = t == &articlesui::sourcesScreen ? "hub" : t == &articlesui::postsScreen ? "posts" : t == &articlesui::latestScreen ? "latest" : t == &articlesui::keptScreen ? "kept" : t == &articlesui::gatedScreen ? "gated" : t == &articlesui::settingsScreen ? "settings" : t == &reader::pageScreen ? "page" : t == &info::portalScreen ? "portal" : "other";
+    ui::Screen *t = ui::top(); const char *n = t == &articlesui::sourcesScreen ? "hub" : t == &articlesui::postsScreen ? "posts"  : t == &articlesui::gatedScreen ? "gated" : t == &articlesui::settingsScreen ? "settings" : t == &reader::pageScreen ? "page" : t == &info::portalScreen ? "portal" : "other";
     printf("screen=%s", n);
     if (ui::overlay == &articlesui::sheet) { articlesui::sheet.build(); printf(" sheet=%s focus=%d rows=", articlesui::sheet.pid.c_str(), articlesui::sheet.focus); for (auto &r : articlesui::sheet.rows) printf("%s%s%s;", r.label, r.value.empty() ? "" : ":", r.value.empty() ? "" : "size"); }
     if (articlesui::Lister *l = dynamic_cast<articlesui::Lister *>(t)) printf(" page=%d/%d focus=%d", l->page + 1, l->pageCount(), l->focus);

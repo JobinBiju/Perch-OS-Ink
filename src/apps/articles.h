@@ -51,10 +51,8 @@ inline bool offline() { return !st.wifi || !cfg.wifiOn || cfg.airplane || !cloud
 struct Status { const char *icn; std::string words; bool bold = false; };
 inline Status hubStatus() {
   if (offline()) return {IC_WIFI_OFF, join("Offline", updated(articles::listedAt))};
-  return {nullptr, join(count((int)articles::all.size(), "publication", "publications"), updated(articles::listedAt))};
+  return {nullptr, updated(articles::listedAt, true)};
 }
-inline std::string latestLabel() { int n = 0; auto v = articles::latest(); for (auto &k : v) n += articles::isNew(*k.s, *k.p); return n ? std::to_string(n) + " new" : v.empty() ? std::string("No posts yet") : std::string("Nothing new"); }
-inline std::string keptLabel() { int n = (int)articles::kept().size(); return n ? count(n, "post", "posts") : std::string("None yet"); }
 
 // ---- the parts every screen here shares ----
 static constexpr Rect BACK = {0, 48, 56, 64};   // the chevron's touch area
@@ -85,7 +83,7 @@ inline void message(const Font &ic, const char *icn, const char *head, const std
   for (int i = 0; i < n; i++) text(F22, W() / 2, cy + 47 + i * 28, fit(F22, l[i], W() - 2 * M), CENTER);
   if (btn) button(messageButton(), btn, false);
 }
-inline void ring(const Rect &r) { outline(r.x, r.y, r.w, r.h, 16, 4); }
+inline void ring(const Rect &r) { outline(r.x, r.y, r.w, r.h, 20, 4); }
 // the "more" glyph: the icon's three dots are 3 px across at this size and the design's 5, so it is struck again a
 // pixel to each side
 inline void dots(int cx, int cy) { static const int8_t D[5][2] = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}}; for (auto &d : D) icon(IC32, cx + d[0], cy + d[1], IC_ELLIPSIS); }
@@ -131,7 +129,7 @@ struct Lister : Screen {
   void paging() {
     int n = pageCount(), cy = dotsY(), x = W() / 2 - (n * 14 + (n - 1) * 10) / 2;
     if (n > 1) for (int i = 0; i < n; i++, x += 24) { if (i == page) cv.fillCircle(x + 7, cy, 7, BLACK); else outline(x, cy - 7, 14, 14, 7); }
-    if (focus >= 0 && focus < (int)stops.size() && !checkFocus() && stops[focus].id != SORT) ring(stops[focus].ring);   // the button draws its own
+    if (focus >= 0 && focus < (int)stops.size() && stops[focus].id >= -1) ring(stops[focus].ring);   // the button, the order and a tab draw their own
   }
   bool onEvent(const Event &e) override {
     if (e.type == Ev::Tick && articles::changed) { articles::changed = false; invalidate(); }
@@ -187,14 +185,15 @@ inline void openPost(articles::Source &s, articles::Post &p) {
 // ---- the sheet: what can be done with one post, over the list it was opened from. It holds the post by its ids: the
 // service may change the lists under it at any time ----
 struct Sheet : Screen {
-  enum { OPEN, FETCH, KEEP, UNKEEP, REMOVE };
+  enum { OPEN, FETCH, KEEP, UNKEEP, UNSAVE, REMOVE };
   struct Row { int what; const char *label; std::string value; };
   std::string sid, pid; int focus = -1; std::vector<Row> rows;
   bool find(articles::Source *&s, articles::Post *&p) { s = articles::find(sid); if (s) for (auto &q : s->posts) if (q.id == pid) { p = &q; return true; } return false; }
   void build() {
     rows.clear(); articles::Source *s; articles::Post *p; if (!find(s, p)) return;
     rows.push_back(p->here ? Row{OPEN, "Open", ""} : Row{FETCH, "Download", ""});
-    rows.push_back(p->flags & articles::KEEP ? Row{UNKEEP, "Stop keeping", ""} : Row{KEEP, "Keep on device", ""});
+    if (articles::isReading(*s)) rows.push_back({UNSAVE, "Remove from Reading list", ""});
+    else rows.push_back(p->flags & articles::KEEP ? Row{UNKEEP, "Remove from Reading list", ""} : Row{KEEP, "Add to Reading list", ""});
     if (p->here) rows.push_back({REMOVE, "Remove download", sizeText(articles::postBytes(*s, *p))});
   }
   void open(const articles::Source &s, const articles::Post &p, bool keys) { sid = s.id; pid = p.id; focus = keys ? 0 : -1; overlay = this; invalidate(); }
@@ -209,7 +208,7 @@ struct Sheet : Screen {
     fillRound(x, y, 480, H() - y + 24, 20, WHITE); outline(x, y, 480, H() - y + 24, 20);
     if (p->here && pct >= 97) snprintf(b, sizeof b, "read"); else if (p->here && pct >= 0) snprintf(b, sizeof b, "%d%% read", pct);
     text(F28S, x + 24, y + 30, fit(F28S, p->title, 368));
-    text(F22, x + 24, y + 62, fit(F22, join(join(metaOf(*p), b), p->flags & articles::KEEP ? "kept" : ""), 368));
+    text(F22, x + 24, y + 62, fit(F22, join(join(metaOf(*p), b), !articles::isReading(*s) && (p->flags & articles::KEEP) ? "in Reading list" : ""), 368));
     icon(IC28, x + 440, y + 40, IC_X);
     for (int i = 0; i < (int)rows.size(); i++) {
       Rect r = row(i); text(F28, r.x + 24, r.y + 36, rows[i].label); if (!rows[i].value.empty()) text(F22, r.x + 456, r.y + 36, rows[i].value, RIGHT);
@@ -225,6 +224,7 @@ struct Sheet : Screen {
       case FETCH: articles::ask(*s, *p); close(); break;
       case KEEP: articles::keep(*s, *p, true); invalidate(); break;     // the sheet stays: its row now says "Stop keeping"
       case UNKEEP: articles::keep(*s, *p, false); invalidate(); break;
+      case UNSAVE: articles::unsave(*s, *p); close(); break;
       case REMOVE: articles::forget(*s, *p); close(); break;
     }
   }
@@ -247,53 +247,58 @@ struct Sheet : Screen {
   }
 } sheet;
 
-// ---- a list of posts: five rows upright, four cards in two columns sideways. A stop's id is twice the post's place in
-// the list, plus one for its "more" button ----
+// ---- a list of posts: five cards upright, four in two columns sideways. A stop's id is twice the post's place in the
+// list, plus one for its "more" button ----
 struct PostList : Lister {
   std::vector<articles::Kept> items;   // made again for every event and every frame, so never stale
   virtual void collect() = 0;
   virtual bool withSource() { return false; }   // the publication's name in place of the reading time: lists across publications
   virtual bool bookmarks() { return true; }
+  virtual bool newPills() { return true; }     // an unread post on the device is marked "New"
+  virtual int listTop() { return 160; }   // upright: where the first card starts
   int per() { return portrait() ? 5 : 4; }
   int pageCount() override { collect(); int n = (int)items.size(); return n ? (n + per() - 1) / per() : 1; }
-  Rect slot(int k) { return portrait() ? Rect{0, 152 + k * 112, 480, 112} : Rect{24 + (k % 2) * 384, 120 + (k / 2) * 160, 368, 144}; }
-  Rect more(const Rect &r) { return portrait() ? Rect{408, r.y + 64, 48, 48} : Rect{r.x + 304, r.y + 89, 48, 48}; }
-  void layout() override {
+  Rect slot(int k) { return portrait() ? Rect{24, listTop() + k * 112, 432, 104} : Rect{24 + (k % 2) * 384, 120 + (k / 2) * 160, 368, 144}; }
+  Rect more(const Rect &r) { return portrait() ? Rect{r.x + 368, r.y + 60, 48, 48} : Rect{r.x + 304, r.y + 89, 48, 48}; }
+  void postStops() {
     for (int k = 0; k < per() && page * per() + k < (int)items.size(); k++) {
       Rect r = slot(k); int i = page * per() + k;
-      stops.push_back({portrait() ? Rect{8, r.y + 4, 464, r.h - 8} : r, r, 2 * i});
+      stops.push_back({r, r, 2 * i});
       if (!items[i].p->gate) stops.push_back({more(r), more(r), 2 * i + 1});   // a locked post has nothing more to offer
     }
   }
-  void act(int id) override {
+  void layout() override { postStops(); }
+  void actPost(int id) {
     int i = id / 2; if (i < 0 || i >= (int)items.size()) return;
     if (id & 1) sheet.open(*items[i].s, *items[i].p, focus >= 0); else openPost(*items[i].s, *items[i].p);
   }
+  void act(int id) override { actPost(id); }
   // the state at the end of a row's second line, ending at `right`; returns its width. Short forms where room is short.
   int state(const articles::Source &s, const articles::Post &p, int right, int cy, bool full) {
     int pct = articles::readPct(s, p); char b[8];
     if (p.gate) { icon(IC24, right - 12, cy, IC_LOCK); return full ? 32 + text(F22, right - 32, cy, "Subscribers only", RIGHT) : 24; }
     if (p.here && pct >= 97) { icon(IC24, right - 12, cy, IC_CHECK); return 24; }
     if (p.here && pct >= 0) { snprintf(b, sizeof b, "%d%%", pct); int w = text(F22S, right, cy, b, RIGHT); if (!full) return w; bar(right - 128, cy, 64, pct); return 128; }
-    if (p.here) { outline(right - 68, cy - 16, 68, 32, 16); text(F20S, right - 34, cy, "New", CENTER); return 68; }
-    if (p.flags & articles::FAILED) { icon(IC24, right - 12, cy, IC_REFRESH_CW); return 32 + text(F22, right - 32, cy, "Failed", RIGHT); }
+    if (p.here && !newPills()) return 0;   // the title in the bolder weight says it
+    if (p.here) { int w = width(F16S, "New") + 16; outline(right - w, cy - 12, w, 24, 12); text(F16S, right - w / 2, cy, "New", CENTER); return w; }
+    if (p.flags & articles::FAILED) { icon(IC24, right - 12, cy, IC_REFRESH_CW); return 24; }   // the row says "Couldn't download" in place of its date
     if (p.flags & articles::WANT) { if (!full) return text(F22, right, cy, "Downloading", RIGHT); icon(IC24, right - 12, cy, IC_ARROW_DOWN_TO_LINE); return 32 + text(F22, right - 32, cy, "Downloading", RIGHT); }
     icon(IC24, right - 12, cy, IC_ARROW_DOWN_TO_LINE); return 24;
   }
   void rows() {
     bool p = portrait(); int n = (int)items.size();
     for (int k = 0; k < per() && page * per() + k < n; k++) {
-      const articles::Source &s = *items[page * per() + k].s; const articles::Post &po = *items[page * per() + k].p; Rect r = slot(k), m = more(r);
-      int x = p ? 24 : r.x + 20, tw = p ? 432 : 328, cy = m.y + 24, right = po.gate ? m.x + 48 : m.x - 8; if (!p) card(r);
+      const articles::Kept &it = items[page * per() + k]; const articles::Source &s = *it.s; const articles::Post &po = *it.p; Rect r = slot(k), m = more(r);
+      int x = r.x + (p ? 16 : 20), tw = r.w - (p ? 32 : 40), cy = m.y + 24, right = po.gate ? m.x + 48 : m.x - 8; card(r);
       const Font &f = articles::isRead(s, po) ? F24 : F24S; std::string l[2]; int nl = wrap(f, po.title, tw, 2, l);   // a read post's title is set lighter
-      for (int i = 0; i < nl; i++) text(f, x, r.y + (p ? 23 : 28) + i * 30, l[i]);
+      for (int i = 0; i < nl; i++) text(f, x, r.y + (p ? 24 : 28) + i * 30, l[i]);
       int w = state(s, po, right, cy, p && !withSource());
       if (!po.gate) dots(m.x + 24, cy);
       if (bookmarks() && (po.flags & articles::KEEP)) { icon(IC24, x + 12, cy, IC_BOOKMARK); x += 32; }
       int room = right - w - 16 - x; std::string d = dateOf(po.date);
-      if (withSource()) { int dw = d.empty() ? 0 : width(F22, d + " \xC2\xB7 "); text(F22, x, cy, join(d, fit(F22, s.title, room - dw))); }   // the name is what is cut, not the date
+      if ((po.flags & articles::FAILED) && !po.here) text(F22, x, cy, fit(F22, "Couldn\xE2\x80\x99t download", room));
+      else if (withSource()) { int dw = d.empty() ? 0 : width(F22, d + " \xC2\xB7 "); text(F22, x, cy, join(d, fit(F22, articles::pubOf(it), room - dw))); }   // the name is what is cut, not the date
       else text(F22, x, cy, fit(F22, metaOf(po), room));
-      if (p && k < per() - 1 && page * per() + k < n - 1) rule(24, r.y + 111, 432);
     }
     paging();
   }
@@ -323,55 +328,46 @@ struct Posts : PostList {
   }
 } postsScreen;
 
-// ---- the newest posts of the favourites ----
-struct Latest : PostList {
-  void collect() override { items = articles::latest(); }
-  bool withSource() override { return true; }
-  void enter() override { page = 0; focus = -1; }
-  void draw() override {
-    settle(); int f = articles::favourites();
-    chrome("Latest", true, items.empty() ? Status{nullptr, ""} : hint({IC_STAR, "Newest from " + count(f, "favourite", "favourites")}));
-    if (items.empty()) { message(IC40, IC_STAR, f ? "No posts yet" : "No favourites yet", f ? "The newest posts of your favourites come here." : "Star a publication in the Portal, under Articles."); return; }
-    rows();
-  }
-} latestScreen;
-
-// ---- the posts kept for good, from every publication ----
-struct KeptList : PostList {
-  void collect() override { items = articles::kept(); }
-  bool withSource() override { return true; }
-  bool bookmarks() override { return false; }   // every row here is kept
-  void enter() override { page = 0; focus = -1; }
-  void draw() override {
-    settle(); int n = (int)items.size();
-    chrome("Kept", true, n ? hint({nullptr, join(count(n, "post", "posts"), sizeText(articles::keptBytes()) + " on this device")}) : Status{nullptr, ""});
-    if (!n) { message(IC40, IC_BOOKMARK, "Nothing kept yet", "Tap \xC2\xB7\xC2\xB7\xC2\xB7 on a post, then\nKeep on device"); return; }
-    rows();
-  }
-} keptScreen;
-
-// ---- Articles: Latest and Kept as two cards, then each publication, favourites before the rest. The cards are on the
-// first page only. Ids: 0 Latest, 1 Kept, 2 and up the publications, -1 the button of the not-connected state ----
-struct Hub : Lister {
+// ---- Articles: two tabs. The reading list: the posts saved by their links, and those kept from the publications, as
+// cards of posts. Following: each publication followed, favourites before the rest. Each tab has its own order, and
+// the one last shown opens. Ids: a post's as a PostList's, PUB and up the publications, TAB the other tab, -1 the
+// button of the not-connected state ----
+struct Hub : PostList {
+  enum { READ = 0, FOLLOW = 1 };
+  static constexpr int TAB = -102, PUB = 100000;
+  int tab = -1;
   bool back() override { return false; }
+  int listTop() override { return 168; }
+  bool withSource() override { return true; }
+  bool bookmarks() override { return false; }   // every post here is on the reading list
+  bool newPills() override { return false; }
   bool unconnected() { return !cloud::on() && articles::all.empty(); }
-  int first() { return portrait() ? 5 : 4; }   // publications on the first page, under the cards; six on the others
-  int pageCount() override { int n = (int)articles::all.size(); return n <= first() ? 1 : 1 + (n - first() + 5) / 6; }
-  Rect cardRect(int i) { return portrait() ? Rect{24 + i * 224, 160, 208, 88} : Rect{24 + i * 384, 120, 368, 88}; }
-  Rect slot(int k) {   // the k-th publication of this page
-    if (portrait()) return {0, (page ? 160 : 264) + k * 88, 480, 88};
-    int row = k / 2 + (page ? 0 : 1); return {24 + (k % 2) * 384, 120 + row * 104, 368, 88};
+  int cur() {   // the tab shown: the one last shown; the first time, the reading list when it has anything
+    if (tab < 0) { int t = store::getInt("arttab", -1); tab = t == READ || t == FOLLOW ? t : articles::readingList().empty() ? FOLLOW : READ; }
+    return tab;
   }
-  int from() { return page ? first() + (page - 1) * 6 : 0; }
-  int shown() { int n = (int)articles::all.size() - from(), per = page ? 6 : first(); return n < 0 ? 0 : n < per ? n : per; }
-  // the publications in the order chosen; favourites first in every one
-  static constexpr int NSORTS = 3;
+  void show(int t) { tab = t; store::setInt("arttab", t); store::save(); page = 0; focus = -1; chk.reset(); invalidate(); }
+  // the orders
+  static constexpr int NSORTS = 3, NRSORTS = 4;
   static const char *sortName(int i) { static const char *const N[NSORTS] = {"Recent", "Unread", "Title"}; return N[i % NSORTS]; }
-  std::vector<int> order;
+  static const char *readSortName(int i) { static const char *const N[NRSORTS] = {"Newest", "Oldest", "Unread", "Title"}; return N[i % NRSORTS]; }
+  const char *sortNow() { return cur() == READ ? readSortName(cfg.readingSort) : sortName(cfg.articlesSort); }
+  static bool lowerLess(const std::string &a, const std::string &b) {
+    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](char x, char y) { return tolower((uint8_t)x) < tolower((uint8_t)y); });
+  }
+  void collect() override {
+    items.clear(); if (cur() != READ) return;
+    items = articles::readingList(); int how = cfg.readingSort % NRSORTS;   // newest added first
+    if (how == 1) std::reverse(items.begin(), items.end());
+    else if (how == 2) std::stable_partition(items.begin(), items.end(), [](const articles::Kept &k) { return !articles::isRead(*k.s, *k.p); });
+    else if (how == 3) std::stable_sort(items.begin(), items.end(), [](const articles::Kept &a, const articles::Kept &b) { return lowerLess(a.p->title, b.p->title); });
+  }
+  std::vector<int> order;   // the publications, as places in articles::all, in the order chosen; favourites first in every one
   void arrange() {
-    int n = (int)articles::all.size(), how = cfg.articlesSort % NSORTS; order.resize(n); for (int i = 0; i < n; i++) order[i] = i;
-    std::vector<uint32_t> newest(n); std::vector<int> unread(n);
-    for (int i = 0; i < n; i++) { const articles::Source &s = articles::all[i]; for (auto &p : s.posts) if (p.date > newest[i]) newest[i] = p.date; unread[i] = how == 1 ? articles::unread(s) : 0; }
+    int how = cfg.articlesSort % NSORTS; order.clear();
+    for (int i = 0; i < (int)articles::all.size(); i++) if (!articles::isReading(articles::all[i])) order.push_back(i);
+    std::vector<uint32_t> newest(articles::all.size()); std::vector<int> unread(articles::all.size());
+    for (int i : order) { const articles::Source &s = articles::all[i]; for (auto &p : s.posts) if (p.date > newest[i]) newest[i] = p.date; unread[i] = how == 1 ? articles::unread(s) : 0; }
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
       const articles::Source &x = articles::all[a], &y = articles::all[b];
       if (x.fav != y.fav) return x.fav;
@@ -381,19 +377,29 @@ struct Hub : Lister {
     });
   }
   const articles::Source &at(int i) { return articles::all[order[i]]; }
-  bool canSort() { return !unconnected() && !articles::all.empty(); }
-  Rect sortPill() { return choicePill(W() - M - CheckNow::ROOM, sortName(cfg.articlesSort)); }
-  bool sortFocus() { return focus >= 0 && focus < (int)stops.size() && stops[focus].id == SORT; }
+  static constexpr int PER_PUB = 6;
+  int pageCount() override {
+    if (cur() == READ) return PostList::pageCount();
+    arrange(); int n = (int)order.size(); return n ? (n + PER_PUB - 1) / PER_PUB : 1;
+  }
+  Rect pubSlot(int k) { return portrait() ? Rect{24, 168 + k * 88, 432, 80} : Rect{24 + (k % 2) * 384, 120 + (k / 2) * 104, 368, 88}; }
+  bool empty() { return cur() == READ ? items.empty() : order.empty(); }
+  // the top: the tabs where a title would be, the button at the end of their row; the order and the status line under
+  // them upright, beside them sideways
+  Rect tabs() { return portrait() ? Rect{24, 52, 360, 56} : Rect{24, 52, 304, 56}; }
+  Rect tabHalf(int i) { Rect t = tabs(); return {t.x + i * t.w / 2, t.y, t.w / 2, t.h}; }
+  bool canSort() { return !unconnected() && !empty(); }
+  Rect sortPill() { if (!portrait()) return choicePill(W() - M - CheckNow::ROOM, sortNow()); Rect r = choicePill(W() - M, sortNow()); r.y = 116; return r; }
+  bool stopIs(int id) { return focus >= 0 && focus < (int)stops.size() && stops[focus].id == id; }
   void layout() override {
-    arrange();
-    if (unconnected()) { stops.push_back({messageButton(), messageButton(), -1}); return; }
-    if (articles::all.empty()) return;
-    if (!page) for (int i = 0; i < 2; i++) stops.push_back({cardRect(i), cardRect(i), i});
-    for (int k = 0; k < shown(); k++) { Rect r = slot(k); stops.push_back({portrait() ? Rect{8, r.y + 4, 464, r.h - 8} : r, r, 2 + from() + k}); }
-    Rect o = sortPill(); stops.push_back({o, {o.x, SB_H, o.w, NAV_H}, SORT});   // after the rows: the order, then (added by the list) the button
+    if (unconnected()) stops.push_back({messageButton(), messageButton(), -1});
+    else if (cur() == READ) postStops();
+    else for (int k = 0; k < PER_PUB && page * PER_PUB + k < (int)order.size(); k++) { Rect r = pubSlot(k); stops.push_back({r, r, PUB + page * PER_PUB + k}); }
+    Rect h = tabHalf(1 - cur()); stops.push_back({h, h, TAB});   // after the rows: the other tab, the order, then (added by the list) the button
+    if (canSort()) { Rect o = sortPill(); stops.push_back({o, {o.x, o.y - 8, o.w, o.h + 16}, SORT}); }
   }
   bool canCheck() override { return cloud::on(); }
-  void checkNow() override {   // the publications followed, and every one's posts
+  void checkNow() override {   // the publications followed, every one's posts, and the reading list
     auto before = std::make_shared<std::set<std::string>>(); for (auto &s : articles::all) for (auto &p : s.posts) before->insert(p.id);
     chk.start([] { articles::refresh(); }, [] { return articles::listsDone(); }, [before](CheckNow &c) {
       int n = 0; for (auto &s : articles::all) for (auto &p : s.posts) n += !before->count(p.id);
@@ -401,40 +407,57 @@ struct Hub : Lister {
     });
   }
   void enter() override {
-    page = 0; focus = -1; chk.reset(); if (!articles::loaded) articles::load(); articles::check(true);
+    page = 0; focus = -1; tab = -1; chk.reset(); if (!articles::loaded) articles::load(); articles::check(true);
     if (store::getInt("articlesnew", 0)) { store::setInt("articlesnew", 0); store::save(); }
   }
-  void shortcut(const Rect &r, const char *icn, const char *name, const std::string &sub) {
-    card(r); icon(IC32, r.x + 32, r.y + 44, icn); text(F24S, r.x + 60, r.y + 28, name); text(F22, r.x + 60, r.y + 60, fit(F22, sub, r.w - 60 - 48));
-    icon(IC28, r.x + r.w - 30, r.y + 44, IC_CHEVRON_RIGHT);
-  }
   void publication(const Rect &r, const articles::Source &s) {
-    bool p = portrait(); int pad = p ? 24 : 16, tx = r.x + pad + 72, right = r.x + r.w - pad, cy1 = r.y + 28, cy2 = r.y + 60, w = 0, nx = tx; if (!p) card(r);
-    const std::string &name = s.title.empty() ? s.id : s.title; tile({r.x + pad, r.y + 16, 56, 56}, name, F24B);
+    bool p = portrait(); int pad = p ? 12 : 16, tx = r.x + pad + 72, right = r.x + r.w - pad, cy1 = r.y + (p ? 24 : 28), cy2 = r.y + (p ? 57 : 60), w = 0, nx = tx; card(r);
+    const std::string &name = s.title.empty() ? s.id : s.title; tile({r.x + pad, r.y + (r.h - 56) / 2, 56, 56}, name, F24B);
     int done, total, u = articles::unread(s);
     if (articles::progress(s, done, total)) {   // posts on their way: how many have come
       char b[16]; snprintf(b, sizeof b, "%d/%d", done, total); w = text(F22, right, cy2, b, RIGHT); icon(IC24, right - w - 26, cy2, IC_ARROW_DOWN_TO_LINE); w += 38;
-    } else if (u) { char b[16]; snprintf(b, sizeof b, "%d new", u); outline(right - 84, cy2 - 16, 84, 32, 16); text(F20S, right - 42, cy2, b, CENTER); w = 84; }
+    } else if (u) { char b[16]; snprintf(b, sizeof b, "%d new", u); w = width(F16S, b) + 16; outline(right - w, cy2 - 12, w, 24, 12); text(F16S, right - w / 2, cy2, b, CENTER); }
     if (s.fav) { icon(IC24, tx + 12, cy1, IC_STAR); nx += 32; }
     text(F24S, nx, cy1, fit(F24S, name, right - nx));
     text(F22, tx, cy2, fit(F22, s.posts.empty() ? std::string("No posts listed yet") : s.posts[0].title, right - (w ? w + 16 : 0) - tx));
   }
+  Status line() {
+    static const char *const T[2] = {"Reading list", "Following"};
+    if (stopIs(TAB)) return {nullptr, std::string("OK shows ") + T[1 - cur()]};
+    if (cur() == FOLLOW) return said(articles::all.empty() ? Status{nullptr, ""} : hubStatus());
+    int n = (int)items.size(), u = 0; for (auto &k : items) u += !articles::isRead(*k.s, *k.p);
+    return said(n ? hint({nullptr, join(count(n, "post", "posts"), u ? std::to_string(u) + " unread" : std::string())}) : Status{nullptr, ""});
+  }
   void draw() override {
-    settle(); bool none = articles::all.empty();
-    chrome("Articles", false, said(none ? Status{nullptr, ""} : hubStatus()), canCheck() ? &chk : nullptr, checkFocus(), canSort() ? sortPill().w + 16 : 0);
-    if (canSort()) drawChoicePill(sortPill(), sortName(cfg.articlesSort), sortFocus());
-    if (unconnected()) { message(IC40, IC_GLOBE, "Connect to the Portal", "Publications you follow in the Portal\ncome here", "Portal settings"); paging(); return; }
-    if (none) { message(IC56, IC_NEWSPAPER, "Nothing followed yet", "Follow publications in the Portal, under Articles"); return; }
-    if (!page) { shortcut(cardRect(0), IC_CLOCK, "Latest", latestLabel()); shortcut(cardRect(1), IC_BOOKMARK, "Kept", keptLabel()); }
-    for (int k = 0, n = shown(); k < n; k++) { Rect r = slot(k); publication(r, at(from() + k)); if (portrait() && k < n - 1) rule(24, r.y + 87, 432); }
+    static const char *const T[2] = {"Reading list", "Following"};
+    settle(); cv.clear(); statusBar(); bool p = portrait(); int t = cur();
+    Rect tr = tabs(); segmented(tr, T, 2, t, p ? F24 : F22, p ? F24S : F22S);
+    if (stopIs(TAB)) { Rect h = tabHalf(1 - t); outline(h.x + 4, h.y + 4, h.w - 8, h.h - 8, (h.h - 8) / 2, 4); }
+    if (canCheck()) chk.drawButton(checkFocus());
+    bool sorts = canSort(); Rect o = sortPill(); if (sorts) drawChoicePill(o, sortNow(), stopIs(SORT));
+    Status s = line();
+    if (!s.words.empty()) {
+      const Font &sf = s.bold ? F22S : F22; int end = sorts ? o.x - 16 : W() - M - (canCheck() ? CheckNow::ROOM : 0);
+      if (p) { int tx = M; if (s.icn) { icon(IC24, M + 12, 136, s.icn); tx = 56; } text(sf, tx, 136, fit(sf, s.words, end - tx)); }
+      else { int x0 = tr.x + tr.w + 24 + (s.icn ? 36 : 0), w = text(sf, end, 80, fit(sf, s.words, end - x0), RIGHT); if (s.icn) icon(IC24, end - w - 24, 80, s.icn); }
+    }
+    if (unconnected()) { message(IC40, IC_GLOBE, "Connect to the Portal", t == READ ? "Posts you save from your phone\ncome here" : "Publications you follow in the Portal\ncome here", "Portal settings"); paging(); return; }
+    if (empty()) {
+      if (t == READ) message(IC56, IC_BOOKMARK, "Nothing saved yet", "Share a post link from your phone,\nor add it in the Portal");
+      else message(IC56, IC_NEWSPAPER, "Nothing followed yet", "Follow publications in the Portal, under Articles");
+      paging(); return;
+    }
+    if (t == READ) { rows(); return; }
+    for (int k = 0; k < PER_PUB && page * PER_PUB + k < (int)order.size(); k++) publication(pubSlot(k), at(page * PER_PUB + k));
     paging();
   }
   void act(int id) override {
     if (id == -1) { if (settings::sub[settings::R_PORTAL]) push(settings::sub[settings::R_PORTAL]); }
+    else if (id == TAB) show(1 - cur());
+    else if (id == SORT && cur() == READ) chooser.open("Sort by", {readSortName(0), readSortName(1), readSortName(2), readSortName(3)}, cfg.readingSort % NRSORTS, [](int i) { cfg.readingSort = i; store::saveSettings(); }, focus >= 0);
     else if (id == SORT) chooser.open("Sort by", {sortName(0), sortName(1), sortName(2)}, cfg.articlesSort % NSORTS, [](int i) { cfg.articlesSort = i; store::saveSettings(); }, focus >= 0);
-    else if (id == 0) push(&latestScreen);
-    else if (id == 1) push(&keptScreen);
-    else if (id >= 2 && id - 2 < (int)order.size()) { postsScreen.sid = at(id - 2).id; push(&postsScreen); }
+    else if (id >= PUB) { int i = id - PUB; if (i < (int)order.size()) { postsScreen.sid = at(i).id; push(&postsScreen); } }
+    else actPost(id);
   }
 } sourcesScreen;
 
@@ -505,14 +528,15 @@ inline void fillArticle(const std::string &path, book::Article &a) {
 }
 inline bool keepArticle(const std::string &path, bool toggle) {
   articles::Source *s; articles::Post *p; if (!articles::byPath(path, s, p)) return false;
+  if (articles::isReading(*s)) return true;   // saved by its link: on the reading list until taken off it there
   if (toggle) articles::keep(*s, *p, !(p->flags & articles::KEEP));
   return (p->flags & articles::KEEP) != 0;
 }
 // "Back to list": the list the post was opened from; opened from Home's card, its publication's posts over the hub
 inline void backToList() {
-  articles::Source *s = nullptr; articles::Post *p; bool known = book::bk.isOpen() && articles::byPath(book::bk.path, s, p); std::string sid = known ? s->id : "";
+  articles::Source *s = nullptr; articles::Post *p; bool known = book::bk.isOpen() && articles::byPath(book::bk.path, s, p), saved = known && articles::isReading(*s); std::string sid = known ? s->id : "";
   pop(); if (depth != 1) return;
-  push(&sourcesScreen); if (known) { postsScreen.sid = sid; push(&postsScreen); }
+  push(&sourcesScreen); if (saved) sourcesScreen.show(Hub::READ); else if (known) { postsScreen.sid = sid; push(&postsScreen); }
 }
 struct Hooks { Hooks() { book::articleInfo = fillArticle; book::articleKeep = keepArticle; book::articleBack = backToList; } } hooks;
 
