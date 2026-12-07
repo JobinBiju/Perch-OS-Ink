@@ -10,7 +10,7 @@ set -e
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 is() { [ "$1" = "$2" ] || { echo "articles test: $3: expected \"$2\", got \"$1\""; exit 1; }; }
 A=0a1b2c3d4e; B=1122334455
-mkdir -p "$T/root" "$T/card" "$T/cloud/articles/$A" "$T/cloud/articles/$B"
+mkdir -p "$T/root" "$T/card" "$T/cloud/articles/$A" "$T/cloud/articles/$B" "$T/cloud/reading"
 M="$SIM -root $T/root -card $T/card -keep -cloud $T/cloud"
 rows() { sed 's/.* \(rows=.*;\) page=.*/\1/'; }
 first() { sed -n '1s/ 104:.*//p'; }
@@ -46,6 +46,7 @@ is "$($M $MORE articlesscreen)" "screen=posts sheet=105 focus=-1 rows=Open;Add t
 is "$($M $MORE tap:240,676 articlesscreen | rows)" "rows=Open;Remove from Reading list;Remove download:size;" "Add to Reading list, and the sheet stays to say so"
 is "$($M articles | first)" "The Paper*|105:here:kept:new" "the sheet keeps a post"
 is "$($M readinglist)" "105:The Paper" "a kept post is on the reading list"
+grep -qx '105 {"src":"'$A'"}' "$T/cloud/reading/put.log" || { echo "articles test: a kept post is put on the service's reading list, naming its source"; exit 1; }
 is "$($M $MORE tap:240,676 articles | first)" "The Paper*|105:here:new" "the sheet stops keeping it"
 is "$($M $MORE tap:240,748 articlesscreen articles | head -2 | sed 's/ focus=.*//; s/ 104:.*//' | tr '\n' ' ')" "screen=posts page=1/1 The Paper*|105:- " "Remove download takes it off the device and closes the sheet"
 [ ! -e "$D/art-105.txt" ] || { echo "articles test: a removed download leaves the card"; exit 1; }

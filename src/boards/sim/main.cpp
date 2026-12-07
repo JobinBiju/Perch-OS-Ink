@@ -249,6 +249,7 @@ static int simHttp(const char *method, const std::string &url, const std::string
     out.clear(); char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) out.append(b, n); fclose(in); return 200;
   }
   if (url.find("/v1/reading") != std::string::npos) {   // the reading list: <dir>/reading/index.json; a removal is logged to <dir>/reading/deleted.log
+    if (!strcmp(method, "PUT")) { if (FILE *o = fopen((cloudDir + "/reading/put.log").c_str(), "a")) { fprintf(o, "%s %s\n", url.substr(url.find_last_of('/') + 1).c_str(), body.c_str()); fclose(o); } out = "{\"stored\":true}"; return 200; }
     if (!strcmp(method, "DELETE")) { if (FILE *o = fopen((cloudDir + "/reading/deleted.log").c_str(), "a")) { fprintf(o, "%s\n", url.substr(url.find_last_of('/') + 1).c_str()); fclose(o); } out = "{\"removed\":true}"; return 200; }
     FILE *in = fopen((cloudDir + "/reading/index.json").c_str(), "r"); out = "{\"items\":[]}"; if (!in) return 200;
     out.clear(); char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) out.append(b, n); fclose(in); return 200;

@@ -43,7 +43,7 @@ static constexpr int FAILS = 3, MAX_POSTS = 40, MAX_LATEST = 20;
 static const int NEWEST[4] = {3, 5, 10, 0};   // cfg.articlesNewest picks one
 inline int newest() { return NEWEST[cfg.articlesNewest & 3]; }
 static constexpr uint32_t LIST_EVERY_MS = 15 * 60000, POSTS_EVERY_S = 3 * 3600, OPENED_EVERY_S = 10 * 60;
-enum : int { WANT = 1, FAILED = 2, KEEP = 4, NOPICS = 8, GONE = 16, NOFACE = 32, REDO = 64, DROP = 128 };   // DROP: taken off the reading list here, and the service not yet told   // REDO: the service has converted it again since the copy here was made, so it is fetched again;   // NOFACE: the service has no picture of its writer;   // NOPICS: the service has no pack for it, whatever its count said; GONE: removed here by the reader, so it is not fetched again unasked
+enum : int { WANT = 1, FAILED = 2, KEEP = 4, NOPICS = 8, GONE = 16, NOFACE = 32, REDO = 64, DROP = 128, SAVE = 256 };   // DROP: taken off the reading list here, and the service not yet told; SAVE: a followed post kept here, which the service is still to put on the reading list   // REDO: the service has converted it again since the copy here was made, so it is fetched again;   // NOFACE: the service has no picture of its writer;   // NOPICS: the service has no pack for it, whatever its count said; GONE: removed here by the reader, so it is not fetched again unasked
 
 struct Post { std::string id, title, by, sub, pub; uint32_t date = 0, added = 0; int words = 0, pics = 0, gate = 0, flags = 0, v = 0, got = 0; bool here = false; };   // v: the service's conversion of it, got: the one here   // here: its text is on the device
 struct Source { std::string id, kind, title; bool fav = false; uint32_t checked = 0, tried = 0; bool retried = false, asked = false; std::vector<Post> posts; };   // posts newest first; checked: its list last came, tried: last asked for in vain, asked: by the button
@@ -137,7 +137,7 @@ inline void load() {
   sortAll();
 }
 inline Source *find(const std::string &id) { for (auto &s : all) if (s.id == id) return &s; return nullptr; }
-inline Source *readingSource(bool make = false) {
+inline Source *readingSource(bool make) {
   if (Source *s = find(READING)) return s; if (!make) return nullptr;
   Source n; n.id = READING; n.kind = "reading"; n.title = "Reading list"; all.push_back(n); return &all.back();
 }
@@ -173,7 +173,17 @@ inline bool listsDone() { return !want || !fresh; }
 inline bool listsFailed() { return fresh || !err.compare(0, 13, "articles list") || !err.compare(0, 5, "posts"); }
 inline void ask(Source &s, Post &p) { if (p.gate) return; p.flags = (p.flags | WANT) & ~(FAILED | GONE); fails.erase(p.id); save(s); want = true; changed = true; }
 inline void removePost(Source &s, Post &p) { remove(textPath(s, p).c_str()); remove(picsPath(s, p).c_str()); remove(facePath(s, p).c_str()); p.here = false; p.flags = (p.flags & ~(WANT | FAILED | KEEP | NOPICS | NOFACE | REDO)) | GONE; }
-inline void keep(Source &s, Post &p, bool on) { if (on) { p.flags |= KEEP; if (!p.here) { ask(s, p); return; } } else p.flags &= ~KEEP; save(s); changed = true; }
+inline void unsave(Source &s, Post &p);
+// kept: on the reading list, here and on the service (PUT /v1/reading/<p> naming its source, on the next pass); let go:
+// off it in both
+inline void keep(Source &s, Post &p, bool on) {
+  if (on) { p.flags |= KEEP | SAVE; want = true; if (!p.here) { ask(s, p); return; } }
+  else {
+    p.flags &= ~(KEEP | SAVE);
+    if (Source *r = readingSource(false)) for (auto &q : r->posts) if (q.id == p.id && !(q.flags & DROP)) unsave(*r, q);
+  }
+  save(s); changed = true;
+}
 inline void forget(Source &s, Post &p) { removePost(s, p); save(s); changed = true; }   // off the device; it can be fetched again while it is listed
 
 // ---- applying what the service says ----
@@ -225,7 +235,7 @@ inline void applyPosts(Source &s, const std::string &out) {
 // the reading list as the service has it: every post on it comes to the device; one gone from it leaves the device
 inline void applyReading(const std::string &out) {
   size_t at = out.find("\"items\""); if (at == std::string::npos) return;
-  std::vector<Post> in; std::string it; Source *rs = readingSource(); Source empty; Source &s = rs ? *rs : empty;
+  std::vector<Post> in; std::string it; Source *rs = readingSource(false); Source empty; Source &s = rs ? *rs : empty;
   while (cloud::nextItem(out, at, it)) {
     Post p; p.id = cloud::str(it, "id"); long del = 0, v = 0; cloud::num(it, "del", del); if (del || !safeId(p.id)) continue;
     cloud::unum(it, "date", p.date); cloud::unum(it, "added", p.added); if (cloud::num(it, "words", v)) p.words = (int)v; if (cloud::num(it, "pics", v)) p.pics = (int)v; if (cloud::num(it, "gate", v)) p.gate = (int)v; if (cloud::num(it, "v", v)) p.v = (int)v;
@@ -248,7 +258,10 @@ inline void applyReading(const std::string &out) {
   for (auto &p : r.posts) if (p.flags & WANT) want = true;
 }
 // taken off the reading list here: off the device at once, the service told on the next pass
-inline void unsave(Source &s, Post &p) { removePost(s, p); p.flags |= DROP; save(s); want = true; changed = true; }
+inline void unsave(Source &s, Post &p) {
+  removePost(s, p); p.flags |= DROP; save(s); want = true; changed = true;
+  for (auto &o : all) if (&o != &s) for (auto &q : o.posts) if (q.id == p.id && (q.flags & (KEEP | SAVE))) { q.flags &= ~(KEEP | SAVE); save(o); }   // kept from a publication too: not any more
+}
 
 inline bool postsDue(const Source &s) {
   if (isReading(s)) return false;   // its list comes from /v1/reading
@@ -284,10 +297,16 @@ inline bool pass() {
     if (code == 200) applyReading(out); else if (code > 0 && code != 404) err = "reading list " + std::to_string(code);   // a service without one yet says 404
     return true;
   }
-  if (Source *r = readingSource()) for (size_t i = 0; i < r->posts.size(); i++) if (r->posts[i].flags & DROP) {   // the service told of one taken off here
+  if (Source *r = readingSource(false)) for (size_t i = 0; i < r->posts.size(); i++) if (r->posts[i].flags & DROP) {   // the service told of one taken off here
     int code = cloud::http("DELETE", cloud::url + "/v1/reading/" + r->posts[i].id, cloud::key, "", out);
     if (code == 200 || code == 404) { r->posts.erase(r->posts.begin() + i); save(*r); changed = true; return true; }
     return code > 0 ? false : true;   // tried again on a later pass
+  }
+  for (auto &s : all) if (!isReading(s)) for (auto &p : s.posts) if (p.flags & SAVE) {   // a post kept here, put on the service's reading list
+    int code = cloud::http("PUT", cloud::url + "/v1/reading/" + p.id, cloud::key, "{\"src\":\"" + s.id + "\"}", out);
+    if (code <= 0) return false;   // tried again on a later pass
+    p.flags &= ~SAVE; save(s); if (code == 200) readListed = false;   // any other answer (a service without it): kept here alone
+    return true;
   }
   for (auto &s : all) if (postsDue(s)) {
     int code = cloud::http("GET", cloud::url + "/v1/articles/" + s.id + "/posts", cloud::key, "", out);
@@ -339,7 +358,8 @@ struct Kept { Source *s; Post *p; };
 inline uint32_t addedOf(const Kept &k) { return k.p->added ? k.p->added : k.p->date; }
 inline std::vector<Kept> readingList() {
   std::vector<Kept> v;
-  for (auto &s : all) for (auto &p : s.posts) if (isReading(s) ? !(p.flags & DROP) : (p.flags & KEEP) && p.here) v.push_back({&s, &p});
+  Source *r = readingSource(false); auto saved = [&](const Post &p) { if (r) for (auto &q : r->posts) if (q.id == p.id && !(q.flags & DROP)) return true; return false; };
+  for (auto &s : all) for (auto &p : s.posts) if (isReading(s) ? !(p.flags & DROP) : (p.flags & KEEP) && p.here && !saved(p)) v.push_back({&s, &p});   // kept and on the service's list too: once
   std::stable_sort(v.begin(), v.end(), [](const Kept &a, const Kept &b) { return addedOf(a) > addedOf(b); }); return v;
 }
 inline const std::string &pubOf(const Kept &k) { return isReading(*k.s) ? k.p->pub : k.s->title; }
