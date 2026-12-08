@@ -23,23 +23,27 @@ struct CheckNow {
   std::string msg; bool strong = false; uint32_t at = 0;
   std::function<bool()> done;                 // the answer is in (or will not come)
   std::function<void(CheckNow &)> finish;     // reads it and calls result()
+  std::function<uint32_t()> moving;           // optional: a count that rises while the answer is coming, so a long
+  uint32_t seen = 0;                          // check gives up only after GIVE_UP_MS with no step taken
 
   int drop = 0;   // set lower by this much on a screen whose title row is
   Rect button() const { return {W() - M - 56, SB_H + 4 + drop, 56, 56}; }
   static constexpr int ROOM = 56 + 16;   // what a title row gives up to it
   static bool radiosOff() { return !cfg.wifiOn || cfg.airplane; }
 
-  void reset() { state = REST; done = nullptr; finish = nullptr; }
+  void reset() { state = REST; done = nullptr; finish = nullptr; moving = nullptr; }
   void result(const std::string &m, bool bold = false) { checkSaid = this; state = RESULT; msg = m; strong = bold; at = hal::ms(); invalidate(); }
   // a tap on the button. Twice does nothing more; with the radio switched off there is nothing to wait for
-  void start(const std::function<void()> &ask, std::function<bool()> isDone, std::function<void(CheckNow &)> onDone) {
+  void start(const std::function<void()> &ask, std::function<bool()> isDone, std::function<void(CheckNow &)> onDone, std::function<uint32_t()> steps = nullptr) {
     if (state == CHECKING) return;
     if (radiosOff()) { result("No Wi-Fi"); return; }
-    checkSaid = this; done = std::move(isDone); finish = std::move(onDone); state = CHECKING; at = hal::ms(); ask(); invalidate();
+    checkSaid = this; done = std::move(isDone); finish = std::move(onDone); moving = std::move(steps); seen = moving ? moving() : 0;
+    state = CHECKING; at = hal::ms(); ask(); invalidate();
   }
   bool busy() const { return state != REST; }
   void work() {
     if (state == CHECKING) {
+      if (moving) { uint32_t n = moving(); if (n != seen) { seen = n; at = hal::ms(); } }
       if (done && done()) { if (finish) finish(*this); if (state == CHECKING) result("Couldn't check"); }
       else if (hal::ms() - at >= GIVE_UP_MS) result(st.wifi ? "Couldn't check" : "No Wi-Fi");
     } else if (state == RESULT && hal::ms() - at >= DWELL_MS) { state = REST; invalidate(); }

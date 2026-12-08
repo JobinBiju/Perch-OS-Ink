@@ -285,8 +285,10 @@ inline Next nextPost() {
   return n;
 }
 // one request; true when there may be more to do
+uint32_t passes = 0;   // requests begun, so a check sees it is moving
 inline bool pass() {
   if (!vol()) return false;
+  passes++;
   if (!loaded) load();
   std::string out;
   if (!listed || hal::ms() - lastList >= LIST_EVERY_MS) {

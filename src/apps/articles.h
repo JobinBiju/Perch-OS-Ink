@@ -337,7 +337,7 @@ struct Posts : PostList {
     chk.start([id] { articles::refresh(articles::find(id)); }, [] { return articles::listsDone(); }, [before, id](CheckNow &c) {
       int n = 0; if (articles::Source *s = articles::find(id)) for (auto &p : s->posts) n += !before->count(p.id);
       if (articles::listsFailed()) c.result("Couldn't check"); else c.result(foundWords(n, "post", "posts"), n > 0);
-    });
+    }, [] { return articles::passes; });
   }
   void enter() override { page = 0; focus = -1; chk.reset(); articles::check(true); }
   void draw() override {
@@ -424,7 +424,7 @@ struct Hub : PostList {
     chk.start([] { articles::refresh(); }, [] { return articles::listsDone(); }, [before](CheckNow &c) {
       int n = 0; for (auto &s : articles::all) for (auto &p : s.posts) n += !before->count(p.id);
       if (articles::listsFailed()) c.result("Couldn't check"); else c.result(foundWords(n, "post", "posts"), n > 0);
-    });
+    }, [] { return articles::passes; });
   }
   void enter() override {
     page = 0; focus = -1; tab = -1; chk.reset(); if (!articles::loaded) articles::load(); articles::check(true);
