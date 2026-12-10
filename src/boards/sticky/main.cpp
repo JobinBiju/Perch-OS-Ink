@@ -12,6 +12,7 @@
 #include <esp_random.h>
 #include <esp_sleep.h>
 #include <esp_heap_caps.h>
+#include <mbedtls/platform.h>
 #include <driver/rtc_io.h>
 #include <driver/gpio.h>
 #include <time.h>
@@ -620,12 +621,16 @@ static bool quietCheck() {
   return true;
 }
 bool testSPIRAM(void) { return true; }   // the core's start-up test of all 8 MB of PSRAM is skipped: it costs most of a second on every wake
+// TLS (mbedTLS) works in the PSRAM, not the internal heap: a handshake with its certificate check takes some 57 KB at
+// its peak, which with Articles and the rest loaded left the internal heap at 1 KB, and below that every request failed
+static void *tlsCalloc(size_t n, size_t size) { void *p = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); return p ? p : heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
 
 void setup() {
   power.begin(); uint32_t began = millis();
   Serial.setRxBufferSize(2048);   // room for a whole Spotify sign-in line while the screen is busy
   Serial.begin(115200);
   Serial.printf("\nPerch OS Ink on %s: psram %u KB, heap %u KB\n", sticky.name, (unsigned)(ESP.getPsramSize() >> 10), (unsigned)(ESP.getFreeHeap() >> 10));
+  mbedtls_platform_set_calloc_free(tlsCalloc, heap_caps_free);
   cv.attach((uint8_t *)ps_malloc(Canvas::FB)); ui::refresher.attach((uint8_t *)ps_malloc(Canvas::FB), (uint8_t *)ps_malloc(Canvas::FB));
   for (int p : {EPD_CS, SD_CS}) { pinMode(p, OUTPUT); digitalWrite(p, HIGH); }   // the card shares the panel's bus: keep it deselected
   SPI.begin(EPD_SCK, EPD_MISO, EPD_MOSI, -1);
