@@ -183,6 +183,15 @@ is "$($N net:0 open:articles tap:428,80 net:1 work:1 said)" "said=Couldn't check
 rm "$R/cloud/articles/$A.down"; printf '{"items":[]}' > "$R/cloud/articles/$B.json"; rm "$R/cloud/articles/$B.down"
 is "$($N net:0 open:articles tap:428,80 net:1 work:1 said articles | head -2 | tr '\n' ' ')" "said=Up to date Renamed| " "a source that answers again loses its mark" 
 printf '{"items":[{"id":"%s","kind":"substack","title":"The Paper","fav":0,"t":1795300000}]}' $A > "$R/cloud/articles/index.json"
+# a download that gets no answer, or a 5xx, is asked again on a later pass and never counts against the post; one the
+# service refuses three times gives up ("Couldn't download"), and Check now tries it again
+printf '{"items":[%s]}' "$(post 108 'Post eight' 1795390008 900 0 0)" > "$R/cloud/articles/$A.json"; text "Post 108" > "$R/cloud/articles/$A/108.txt"
+flags() { grep "^po 108 " "$R/card/articles/$A/source" | cut -f1 | cut -d' ' -f7; }
+echo -11 > "$R/cloud/fetch-down"; $N articlesrecheck articlesask:108 >/dev/null; is "$(flags)" "1" "no answer leaves the post wanted, not failed"
+echo 503 > "$R/cloud/fetch-down"; $N articlescheck >/dev/null; is "$(flags)" "1" "a 5xx leaves the post wanted, not failed"
+echo 403 > "$R/cloud/fetch-down"; $N articlescheck >/dev/null; is "$(flags)" "3" "refused three times, it gives up"
+rm "$R/cloud/fetch-down"; $N articlescheck >/dev/null; is "$(flags)" "3" "given up, it is not asked again by itself"
+is "$($N net:0 open:articles tap:428,80 net:1 work:1 said articles | tr '\n' ' ')" "said=Up to date The Paper|108:here:new " "Check now tries it again"
 $SIM -root $R/root -card $R/card -keep -cloud $R/cloud net:0 open:articles tap:748,80 shot:$R/a-land-checking.png >/dev/null
 echo "wifion 0" >> "$R/root/perch.cfg"; is "$($N open:articles tap:428,80 said)" "said=No Wi-Fi" "with the radio off there is nothing to wait for"
 [ -z "$SHOTS" ] || cp "$R"/a-*.png "$SHOTS/"

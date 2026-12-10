@@ -218,6 +218,7 @@ static int curlFetch(const std::string &url, const std::string &key, const std::
 static int simFetch(const std::string &url, const std::string &, const std::string &path) {
   std::string from = cloudDir + "/shelf/" + url.substr(url.find_last_of('/') + 1);
   size_t mp = url.find("/v1/manga/page/"), mc = url.find("/v1/manga/cover/"), ar = url.find("/v1/articles/"), rd = url.find("/v1/reading/");
+  if (ar != std::string::npos || rd != std::string::npos) if (FILE *d = fopen((cloudDir + "/fetch-down").c_str(), "r")) { int code = -11; if (fscanf(d, "%d", &code) != 1) code = -11; fclose(d); return code; }   // "fetch-down" holding a code: every download of a post gets that answer
   if (rd != std::string::npos) {   // a saved post: <dir>/reading/<post>.txt, .img and .av
     std::string rest = url.substr(rd + 12); size_t b = rest.find('/');
     from = cloudDir + "/reading/" + rest.substr(0, b) + (rest.substr(b) == "/pics" ? ".img" : rest.substr(b) == "/avatar" ? ".av" : ".txt");

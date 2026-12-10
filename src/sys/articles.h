@@ -177,6 +177,7 @@ inline void check(bool opened = false) {
 inline void refresh(Source *only = nullptr) {
   if (!cloud::on() || !vol()) return;
   err.clear(); fresh = true; want = true; postsAsked = postsFailed = 0;
+  for (auto &s : all) if (!only || &s == only) for (auto &p : s.posts) if ((p.flags & (WANT | FAILED)) == (WANT | FAILED) && !p.here) { p.flags &= ~FAILED; fails.erase(p.id); save(s); changed = true; }   // a download that gave up is tried again
   if (only) { only->asked = true; only->retried = false; } else { listed = false; readListed = false; for (auto &s : all) { s.asked = true; s.retried = false; } }
 }
 inline bool listsDone() { return !want || !fresh; }
@@ -364,15 +365,16 @@ inline bool pass() {
       }
     }
     remove(part.c_str()); err = "post " + std::to_string(code);
+    if (code <= 0 || code >= 500) return false;   // no answer, or the service or the device out of breath: asked again on a later pass, and never counted against the post
     if (++fails[n.p->id] >= FAILS) { n.p->flags |= FAILED; save(*n.s); changed = true; }
     return true;
   }
   if (needPics(*n.s, *n.p)) {
     std::string dst = picsPath(*n.s, *n.p), part = dst + ".part"; int code = shelf::fetch(base + "/pics", cloud::key, part); vol();
-    if (!(code == 200 && isPack(part) && (remove(dst.c_str()), !rename(part.c_str(), dst.c_str())))) { remove(part.c_str()); if (code == 404 || ++fails[n.p->id + "/pics"] >= FAILS) n.p->flags |= NOPICS; else err = "pictures " + std::to_string(code); }   // the words are here either way
+    if (!(code == 200 && isPack(part) && (remove(dst.c_str()), !rename(part.c_str(), dst.c_str())))) { remove(part.c_str()); if (code <= 0 || code >= 500) { err = "pictures " + std::to_string(code); return false; } if (code == 404 || ++fails[n.p->id + "/pics"] >= FAILS) n.p->flags |= NOPICS; else err = "pictures " + std::to_string(code); }   // the words are here either way; a passing failure is asked again later, not counted
   } else if (needFace(*n.s, *n.p)) {   // last and least: the writer's picture, tried once
     std::string dst = facePath(*n.s, *n.p), part = dst + ".part"; int code = shelf::fetch(base + "/avatar", cloud::key, part); vol();
-    if (!(code == 200 && isFace(part) && (remove(dst.c_str()), !rename(part.c_str(), dst.c_str())))) { remove(part.c_str()); n.p->flags |= NOFACE; }
+    if (!(code == 200 && isFace(part) && (remove(dst.c_str()), !rename(part.c_str(), dst.c_str())))) { remove(part.c_str()); if (code <= 0 || code >= 500) return false; n.p->flags |= NOFACE; }
   }
   if (!needPics(*n.s, *n.p) && !needFace(*n.s, *n.p)) n.p->flags &= ~WANT;
   save(*n.s); changed = true; return true;
