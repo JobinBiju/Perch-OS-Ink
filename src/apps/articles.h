@@ -336,7 +336,7 @@ struct Posts : PostList {
     std::string id = sid;
     chk.start([id] { articles::refresh(articles::find(id)); }, [] { return articles::listsDone(); }, [before, id](CheckNow &c) {
       int n = 0; articles::Source *s = articles::find(id); if (s) for (auto &p : s->posts) n += !before->count(p.id);
-      if (articles::listsFailed()) c.result("Couldn't check"); else if (s && s->gone) c.result("No longer at its address"); else c.result(foundWords(n, "post", "posts"), n > 0);
+      if (articles::listsFailed() || (s && s->failed)) c.result("Couldn't check"); else if (s && s->gone) c.result("No longer at its address"); else c.result(foundWords(n, "post", "posts"), n > 0);
     }, [] { return articles::passes; });
   }
   void enter() override { page = 0; focus = -1; chk.reset(); articles::check(true); }
