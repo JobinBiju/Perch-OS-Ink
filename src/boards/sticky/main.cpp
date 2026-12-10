@@ -11,6 +11,7 @@
 #include <SD.h>
 #include <esp_random.h>
 #include <esp_sleep.h>
+#include <esp_heap_caps.h>
 #include <driver/rtc_io.h>
 #include <driver/gpio.h>
 #include <time.h>
@@ -532,6 +533,9 @@ static void command() {
       Serial.printf("bat: gauge %d %%, %d mV, %d mA (average %d), %d of %d mAh, ", gauge(0x2C), gauge(0x08), tenth(gauge(0x0C)), tenth(gauge(0x14)), tenth(gauge(0x10)), tenth(gauge(0x12)));
       if (left > 0) Serial.printf("%d min left, ", left);
       Serial.printf("%d cycles, health %d %%, design %d, usb %d, charge pin %d (0 = charging), shown %d %%\n", gauge(0x2A), gauge(0x2E), gauge(0x3C), power.external(), digitalRead(CHG_STATE), power.percent());
+    }
+    else if (w == "heap") {   // the internal heap (what TLS needs: some 40 KB, much of it in one piece) and the PSRAM
+      Serial.printf("heap: internal %u KB free, largest block %u KB, lowest %u KB; psram %u KB free\n", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >> 10), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >> 10), (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >> 10), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >> 10));
     }
     else if (w == "state") {
       float x = 0, y = 0, z = 0; imuRaw(x, y, z);

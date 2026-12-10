@@ -5,6 +5,7 @@
 #include <esp32s3/rom/tjpgd.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <esp_heap_caps.h>
 #include <HTTPClient.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
@@ -92,7 +93,11 @@ inline void transfer() {   // on the worker
   size_t hs = job.url.find("://"), he = hs == std::string::npos ? hs : job.url.find_first_of("/:?", hs + 3);
   if (hs != std::string::npos && !job.url.compare(0, 8, "https://")) {   // connected here, so the log can say what the handshake took; HTTPClient goes on with this connection
     uint32_t t = millis(); std::string host = job.url.substr(hs + 3, he == std::string::npos ? std::string::npos : he - hs - 3);
-    if (!c.connect(host.c_str(), 443, 8000)) { job.code = -2; ::WiFi.setSleep(dozed); return; }
+    if (!c.connect(host.c_str(), 443, 8000)) {   // why, in the log: out of memory for the handshake, no address for the name, or the server
+      char why[96] = ""; int e = c.lastError(why, sizeof why);
+      Serial.printf("net: connect to %s failed: %d %s (heap %u, largest %u)\n", host.c_str(), e, why, (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+      job.code = -2; ::WiFi.setSleep(dozed); return;
+    }
     job.tlsMs = millis() - t;
   }
   if (!h.begin(c, job.url.c_str())) { job.code = -1; ::WiFi.setSleep(dozed); return; }
@@ -122,7 +127,7 @@ inline int run(const char *what) {   // hand the job over and keep the screen al
   if (fullSpeed) fullSpeed();
   uint32_t t0 = millis(); job.code = -1; job.out.clear(); job.data = nullptr; job.len = 0; job.done = false; xTaskNotifyGive(worker);
   while (!job.done) { if (pump) pump(); delay(5); }
-  Serial.printf("net: %s %s -> %d in %lu ms (tls %lu, heap %u)\n", what, job.url.substr(8, job.url.find('?') == std::string::npos ? 60 : job.url.find('?') - 8).c_str(), job.code, (unsigned long)(millis() - t0), (unsigned long)job.tlsMs, (unsigned)ESP.getFreeHeap());
+  Serial.printf("net: %s %s -> %d in %lu ms (tls %lu, heap %u, largest %u)\n", what, job.url.substr(8, job.url.find('?') == std::string::npos ? 60 : job.url.find('?') - 8).c_str(), job.code, (unsigned long)(millis() - t0), (unsigned long)job.tlsMs, (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
   return job.code;
 }
 inline int http(const char *method, const std::string &url, const std::string &key, const std::string &body, std::string &out) {
