@@ -335,8 +335,8 @@ struct Posts : PostList {
     auto before = std::make_shared<std::set<std::string>>(); if (articles::Source *s = articles::find(sid)) for (auto &p : s->posts) before->insert(p.id);
     std::string id = sid;
     chk.start([id] { articles::refresh(articles::find(id)); }, [] { return articles::listsDone(); }, [before, id](CheckNow &c) {
-      int n = 0; if (articles::Source *s = articles::find(id)) for (auto &p : s->posts) n += !before->count(p.id);
-      if (articles::listsFailed()) c.result("Couldn't check"); else c.result(foundWords(n, "post", "posts"), n > 0);
+      int n = 0; articles::Source *s = articles::find(id); if (s) for (auto &p : s->posts) n += !before->count(p.id);
+      if (articles::listsFailed()) c.result("Couldn't check"); else if (s && s->gone) c.result("No longer at its address"); else c.result(foundWords(n, "post", "posts"), n > 0);
     }, [] { return articles::passes; });
   }
   void enter() override { page = 0; focus = -1; chk.reset(); articles::check(true); }
@@ -439,7 +439,8 @@ struct Hub : PostList {
     } else if (u) { char b[16]; snprintf(b, sizeof b, "%d new", u); w = width(F16S, b) + 16; outline(right - w, cy2 - 12, w, 24, 12); text(F16S, right - w / 2, cy2, b, CENTER); }
     if (s.fav) { icon(IC24, tx + 12, cy1, IC_STAR); nx += 32; }
     text(F24S, nx, cy1, fit(F24S, name, right - nx));
-    text(F22, tx, cy2, fit(F22, s.posts.empty() ? std::string("No posts listed yet") : s.posts[0].title, right - (w ? w + 16 : 0) - tx));
+    std::string sub = s.gone ? "No longer at its address" : s.failed ? "Couldn\xE2\x80\x99t check its posts" : s.posts.empty() ? "No posts listed yet" : s.posts[0].title;   // its posts failed while the others came: said here, not by the check
+    text(F22, tx, cy2, fit(F22, sub, right - (w ? w + 16 : 0) - tx));
   }
   Status line() {
     static const char *const T[2] = {"Reading list", "Following"};

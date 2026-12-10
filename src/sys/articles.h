@@ -46,13 +46,15 @@ static constexpr uint32_t LIST_EVERY_MS = 15 * 60000, POSTS_EVERY_S = 3 * 3600, 
 enum : int { WANT = 1, FAILED = 2, KEEP = 4, NOPICS = 8, GONE = 16, NOFACE = 32, REDO = 64, DROP = 128, SAVE = 256 };   // DROP: taken off the reading list here, and the service not yet told; SAVE: a followed post kept here, which the service is still to put on the reading list   // REDO: the service has converted it again since the copy here was made, so it is fetched again;   // NOFACE: the service has no picture of its writer;   // NOPICS: the service has no pack for it, whatever its count said; GONE: removed here by the reader, so it is not fetched again unasked
 
 struct Post { std::string id, title, by, sub, pub; uint32_t date = 0, added = 0; int words = 0, pics = 0, gate = 0, flags = 0, v = 0, got = 0; bool here = false; };   // v: the service's conversion of it, got: the one here   // here: its text is on the device
-struct Source { std::string id, kind, title; bool fav = false; int lv = 0; uint32_t checked = 0, tried = 0; bool retried = false, asked = false; std::vector<Post> posts; };   // posts newest first; checked: its list last came, tried: last asked for in vain, asked: by the button
-// (the last three not kept)
+struct Source { std::string id, kind, title; bool fav = false, gone = false; int lv = 0, failed = 0; uint32_t checked = 0, tried = 0; bool retried = false, asked = false; std::vector<Post> posts; };   // posts newest first; checked: its list last came, tried: last asked for in vain, asked: by the button
+// gone: the service says it is no longer at its address (404 on its posts), kept until its posts come again;
+// failed: the answer its posts last got, when not 200 (not kept); the last three not kept either
 std::vector<Source> all; bool loaded = false, changed = false, want = false, listed = false, fresh = false;
 static const char *const READING = "_reading";   // the reading list's source
 inline bool isReading(const Source &s) { return s.kind == "reading"; }
 bool readListed = false; uint32_t lastRead = 0;
-uint32_t lastList = 0, listedAt = 0; std::string err; std::map<std::string, int> fails;   // listedAt: when the list of sources last came, epoch seconds, kept in the store ("artlisted")
+uint32_t lastList = 0, listedAt = 0; std::string err; std::map<std::string, int> fails;
+int postsAsked = 0, postsFailed = 0;   // this check: lists of posts answered, and those that failed (one gone is not a failure)   // listedAt: when the list of sources last came, epoch seconds, kept in the store ("artlisted")
 
 inline uint32_t epoch() { uint32_t e = 0; hal::Clock *c = hal::board().clock; return c && c->now(e) ? e : 0; }
 // where they are kept: the card when one is in, else the flash storage
@@ -93,6 +95,7 @@ inline void save(const Source &s) {
   FILE *f = fopen(tmp.c_str(), "wb"); if (!f) return;
   fprintf(f, "title %s\nkind %s\nfav %d\nchecked %lu\n", s.title.c_str(), s.kind.c_str(), (int)s.fav, (unsigned long)s.checked);
   if (s.lv) fprintf(f, "lv %d\n", s.lv);
+  if (s.gone) fprintf(f, "gone 1\n");
   for (auto &p2 : s.posts) fprintf(f, "po %s %lu %d %d %d %d\t%s\t%s\n", p2.id.c_str(), (unsigned long)p2.date, p2.words, p2.pics, p2.gate, p2.flags, p2.by.c_str(), p2.title.c_str());
   for (auto &p2 : s.posts) if (!p2.sub.empty()) fprintf(f, "ps %s\t%s\n", p2.id.c_str(), p2.sub.c_str());
   for (auto &p2 : s.posts) if (p2.v || p2.got) fprintf(f, "pv %s %d %d\n", p2.id.c_str(), p2.v, p2.got);
@@ -109,6 +112,7 @@ inline bool readSource(const std::string &id, Source &s) {
     else if (!strncmp(line, "fav ", 4)) s.fav = atoi(line + 4);
     else if (!strncmp(line, "checked ", 8)) s.checked = strtoul(line + 8, nullptr, 10);
     else if (!strncmp(line, "lv ", 3)) s.lv = atoi(line + 3);
+    else if (!strncmp(line, "gone ", 5)) s.gone = atoi(line + 5);
     else if (!strncmp(line, "po ", 3)) {
       Post p; char pid[48] = ""; unsigned long date = 0; char *t1 = strchr(line, '\t'); if (!t1) continue; *t1 = 0;
       if (sscanf(line + 3, "%47s %lu %d %d %d %d", pid, &date, &p.words, &p.pics, &p.gate, &p.flags) < 6 || !safeId(pid)) continue;
@@ -165,18 +169,20 @@ inline bool downloading(const Source &s) { for (auto &p : s.posts) if ((p.flags 
 // ---- asking for work ----
 inline void check(bool opened = false) {
   if (!cloud::on() || !vol()) return;
-  if (opened) { fresh = true; listed = false; readListed = false; }
+  if (opened) { fresh = true; listed = false; readListed = false; postsAsked = postsFailed = 0; }
   if (!listed || !readListed || hal::ms() - lastList >= LIST_EVERY_MS) want = true;
 }
 // "check now", from the button: the list of publications again and every list of posts, whatever their age; or one
 // publication's posts alone
 inline void refresh(Source *only = nullptr) {
   if (!cloud::on() || !vol()) return;
-  err.clear(); fresh = true; want = true;
+  err.clear(); fresh = true; want = true; postsAsked = postsFailed = 0;
   if (only) { only->asked = true; only->retried = false; } else { listed = false; readListed = false; for (auto &s : all) { s.asked = true; s.retried = false; } }
 }
 inline bool listsDone() { return !want || !fresh; }
-inline bool listsFailed() { return fresh || !err.compare(0, 13, "articles list") || !err.compare(0, 5, "posts"); }
+// a check failed when the list of publications did not come, or every list of posts asked for failed. One source
+// that fails while the others come does not spoil the check: its own row says so (failed, gone)
+inline bool listsFailed() { return fresh || !err.compare(0, 13, "articles list") || (postsFailed && postsFailed == postsAsked); }
 inline void ask(Source &s, Post &p) { if (p.gate) return; p.flags = (p.flags | WANT) & ~(FAILED | GONE); fails.erase(p.id); save(s); want = true; changed = true; }
 inline void removePost(Source &s, Post &p) { remove(textPath(s, p).c_str()); remove(picsPath(s, p).c_str()); remove(facePath(s, p).c_str()); p.here = false; p.flags = (p.flags & ~(WANT | FAILED | KEEP | NOPICS | NOFACE | REDO)) | GONE; }
 inline void unsave(Source &s, Post &p);
@@ -272,8 +278,9 @@ inline void unsave(Source &s, Post &p) {
 
 inline bool postsDue(const Source &s) {
   if (isReading(s)) return false;   // its list comes from /v1/reading
-  uint32_t now = epoch(), last = s.checked > s.tried ? s.checked : s.tried; if (s.asked || !last) return true; if (!now) return false;
-  return now - last >= (fresh ? OPENED_EVERY_S : POSTS_EVERY_S);
+  uint32_t now = epoch(), last = s.checked > s.tried ? s.checked : s.tried, every = fresh ? OPENED_EVERY_S : POSTS_EVERY_S; if (s.asked || !last) return true; if (!now) return false;
+  if (s.tried && now >= s.tried && now - s.tried < every) return false;   // failed lately: not again yet, even when the time its list last came is ahead of the clock
+  return now - last >= every;
 }
 inline bool needPics(const Source &s, const Post &p) { return p.pics && !(p.flags & NOPICS) && sizeOf(picsPath(s, p)) < 0; }
 inline bool needFace(const Source &s, const Post &p) { return !(p.flags & NOFACE) && sizeOf(facePath(s, p)) < 0; }
@@ -325,7 +332,10 @@ inline bool pass() {
     // time it last came stays what it was
     if (code <= 0 && !s.retried) { s.retried = true; return true; }
     s.retried = false; s.asked = false;
-    if (code != 200) { err = "posts " + std::to_string(code); s.tried = epoch() ? epoch() : 1; return true; }
+    postsAsked++;
+    if (code == 404) { s.failed = 0; s.tried = epoch() ? epoch() : 1; if (!s.gone) { s.gone = true; save(s); changed = true; } return true; }   // gone from its site: not a failed check
+    if (code != 200) { err = "posts " + std::to_string(code); postsFailed++; s.failed = code ? code : -1; s.tried = epoch() ? epoch() : 1; changed = true; return true; }
+    if (s.failed) changed = true; s.failed = 0; s.gone = false;
     applyPosts(s, out); return true;
   }
   fresh = false;

@@ -24,7 +24,7 @@
 //   sleep                    show the sleep screen, as the power code does before deep sleep; any touch or key wakes
 //   word:x,y                 print the word under a point of the page
 //   define:word              print the dictionary headword a word is found under
-//   articles                 print every source and its posts; articlesage, articleshub, articleslatest, articlesscreen, article and
+//   articles                 print every source and its posts (a source marked " (gone)" or " (failed)"); articlesage, articleshub, articleslatest, articlesscreen, article and
 //                            last print the hub's words, the Latest list, the screen on top, the open post, Home's card
 //   articlescheck|articlesrecheck   a pass over the followed sources now; articlesask:<post> articleskeep:<post>
 //   book                     print the open book's place: chapter, page, text size, typeface, offset, percent, and the library size
@@ -257,7 +257,10 @@ static int simHttp(const char *method, const std::string &url, const std::string
   }
   if (url.find("/v1/articles") != std::string::npos) {   // the sources followed: <dir>/articles/index.json; a source's posts: <dir>/articles/<id>.json
     size_t c = url.find("/posts"); std::string f = cloudDir + "/articles/index.json";
-    if (c != std::string::npos) { std::string id = url.substr(0, c); f = cloudDir + "/articles/" + id.substr(id.find_last_of('/') + 1) + ".json"; }
+    if (c != std::string::npos) {
+      std::string id = url.substr(0, c); id = id.substr(id.find_last_of('/') + 1); f = cloudDir + "/articles/" + id + ".json";
+      if (FILE *d = fopen((cloudDir + "/articles/" + id + ".down").c_str(), "r")) { int code = 500; if (fscanf(d, "%d", &code) != 1) code = 500; fclose(d); out = "{\"error\":\"down\"}"; return code; }   // "<id>.down" holding a code: its posts get that answer
+    }
     FILE *in = fopen(f.c_str(), "r"); out = "{\"items\":[]}"; if (!in) return 200;
     out.clear(); char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) out.append(b, n); fclose(in); return 200;
   }
@@ -414,7 +417,7 @@ static void run(const char *c, const char *prev) {
   if (is("articles")) {   // every source and its posts: "title[*]|post:here|gate|-[:kept][:new|:percent] ..."; * marks a favourite
     if (!articles::loaded) articles::load();
     for (auto &so : articles::all) {
-      printf("%s%s|", so.title.c_str(), so.fav ? "*" : ""); bool sp = false;
+      printf("%s%s%s|", so.title.c_str(), so.fav ? "*" : "", so.gone ? " (gone)" : so.failed ? " (failed)" : ""); bool sp = false;   // a source whose posts last failed, or that is gone from its site
       for (auto &po : so.posts) {
         int pct = articles::readPct(so, po); printf("%s%s:%s%s", sp ? " " : "", po.id.c_str(), po.gate ? "gate" : po.here ? "here" : "-", po.flags & articles::KEEP ? ":kept" : ""); sp = true;
         if (po.here) { if (pct < 0) printf(":new"); else printf(":%d", pct); }

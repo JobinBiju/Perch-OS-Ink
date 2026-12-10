@@ -166,6 +166,21 @@ printf '{"items":[%s]}' "$(post 106 'Post six' 1795390006 900 0 0)" > "$R/cloud/
 O=$($N net:0 open:articles tap:240,208 ms:1200000 tap:428,80 net:1 work:1 said articlesage | tr '\n' ' ')
 is "$O" "said=Couldn't check The Paper|Updated 20 min ago " "two without an answer say so, and the list's age stays"
 rm "$R/cloud/drop"
+# one source that fails does not spoil the check: the others' posts come, the check says what is new, and the failed
+# one says so on its own row. A 404 means it is gone from its site, which is not a failed check at all. Only when every
+# list of posts fails does the check say it could not
+printf '{"items":[{"id":"%s","kind":"substack","title":"The Paper","fav":0,"t":1795300000},{"id":"%s","kind":"substack","title":"Renamed","fav":0,"t":1795300001}]}' $A $B > "$R/cloud/articles/index.json"
+printf '{"items":[%s]}' "$(post 107 'Post seven' 1795390007 900 0 0)" > "$R/cloud/articles/$A.json"; echo 500 > "$R/cloud/articles/$B.down"
+is "$($N net:0 open:articles tap:428,80 net:1 work:1 said articles | tr '\n' ' ')" "said=1 new post* Renamed (failed)| The Paper|107:- " "one source failing leaves the check to the others, and its row says so"
+echo 404 > "$R/cloud/articles/$B.down"
+is "$($N net:0 open:articles tap:428,80 net:1 work:1 said articles | tr '\n' ' ')" "said=Up to date Renamed (gone)| The Paper|107:- " "one gone from its site is not a failed check"
+is "$($N articles | head -1)" "Renamed (gone)|" "gone is kept across a restart"
+is "$($N net:0 open:articles tap:428,80 tap:240,300 tap:428,80 net:1 work:1 said)" "said=No longer at its address" "its own check says it is gone"
+echo 500 > "$R/cloud/articles/$A.down"; echo 500 > "$R/cloud/articles/$B.down"
+is "$($N net:0 open:articles tap:428,80 net:1 work:1 said)" "said=Couldn't check" "every source failing is a failed check"
+rm "$R/cloud/articles/$A.down"; printf '{"items":[]}' > "$R/cloud/articles/$B.json"; rm "$R/cloud/articles/$B.down"
+is "$($N net:0 open:articles tap:428,80 net:1 work:1 said articles | head -2 | tr '\n' ' ')" "said=Up to date Renamed| " "a source that answers again loses its mark" 
+printf '{"items":[{"id":"%s","kind":"substack","title":"The Paper","fav":0,"t":1795300000}]}' $A > "$R/cloud/articles/index.json"
 $SIM -root $R/root -card $R/card -keep -cloud $R/cloud net:0 open:articles tap:748,80 shot:$R/a-land-checking.png >/dev/null
 echo "wifion 0" >> "$R/root/perch.cfg"; is "$($N open:articles tap:428,80 said)" "said=No Wi-Fi" "with the radio off there is nothing to wait for"
 [ -z "$SHOTS" ] || cp "$R"/a-*.png "$SHOTS/"
