@@ -69,7 +69,19 @@ public:
       case 2: px = PW - x - w; py = PH - y - h; break;
       default: px = PW - y - h; py = x; pw = h; ph = w; break;
     }
-    for (int j = py; j < py + ph; j++) for (int i = px; i < px + pw; i++) rawSet(i, j, c);
+    // Four pixels to a byte: the whole bytes of a row are one memset (the byte a row repeats: in mono, the dither of a grey
+    // depends only on the row and the column's parity), and only the ragged ends are set a pixel at a time. A clear of
+    // the whole frame was 384,000 calls of rawSet.
+    for (int j = py; j < py + ph; j++) {
+      int i = px, e = px + pw;
+      while (i < e && (i & 3)) rawSet(i++, j, c);
+      int full = (e - i) >> 2;
+      if (full > 0) {
+        uint8_t b = 0; for (int k = 0; k < 4; k++) { Ink v = c; if (mono && (c == DARK || c == LIGHT)) v = c == DARK ? (((i + k) ^ j) & 1 ? WHITE : BLACK) : (!((i + k) & 1) && !(j & 1) ? BLACK : WHITE); b = (uint8_t)(b << 2 | v); }
+        memset(fb + ((j * PW + i) >> 2), b, full); i += full * 4;
+      }
+      while (i < e) rawSet(i++, j, c);
+    }
   }
   void hline(int x, int y, int w, Ink c, int t = 1) { fillRect(x, y, w, t, c); }
   void vline(int x, int y, int h, Ink c, int t = 1) { fillRect(x, y, t, h, c); }

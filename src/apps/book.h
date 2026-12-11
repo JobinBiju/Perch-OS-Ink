@@ -521,6 +521,7 @@ inline const char *pastSubtitle() {
 }
 inline bool open(const Canvas &cv, const std::string &path) {
   uint32_t t0 = hal::ms(); FILE *f = fopen(path.c_str(), "rb"); if (!f) return false;
+  setvbuf(f, nullptr, _IOFBF, 32768);   // a card answers small reads slowly (the buffer is PSRAM: it is over the 4 KB that stays internal)
   fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
   bk = Book(); art = Article(); bk.path = path; bk.data.resize(n > 0 ? n : 0);
   bool ok = n > 0 && fread(bk.data.data(), 1, n, f) == (size_t)n; fclose(f); if (!ok) { bk = Book(); return false; }
