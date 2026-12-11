@@ -400,6 +400,7 @@ static void run(const char *c, const char *prev) {
   }
   if (is("book")) {
     if (book::bk.isOpen()) {
+      if (book::bk.ml) printf("shapes=%u\n", (unsigned)fontpack::shapes);   // HarfBuzz calls so far
       printf("ch=%d page=%d/%d size=%d face=%d off=%d pct=%d lib=%d\n", book::bk.ch, book::bk.page + 1, book::bk.npages(), book::bk.size, book::bk.family, (int)(book::bk.pageStart(book::bk.page) - book::bk.data.data()), book::bk.percent(), (int)book::lib.size());
       const char *base = book::bk.data.data();
       for (auto &L : book::bk.lines) if (L.s < L.e && L.s > base) {   // a line that starts inside a Malayalam letter: "split=<offset>"

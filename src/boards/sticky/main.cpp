@@ -536,7 +536,7 @@ static void command() {
       Serial.printf("%d cycles, health %d %%, design %d, usb %d, charge pin %d (0 = charging), shown %d %%\n", gauge(0x2A), gauge(0x2E), gauge(0x3C), power.external(), digitalRead(CHG_STATE), power.percent());
     }
     else if (w == "book") {   // the open book: Malayalam or not, its typeface, how long its chapter took to lay out; the font packs here
-      Serial.printf("book: %s, ml %d, face %d, chapter %d page %d/%d, laid out in %lu ms; pack \"%s\", wanted \"%s\", failed \"%s\" (%d); here:", book::bk.isOpen() ? "open" : "none", book::bk.ml, book::bk.family, book::bk.ch + 1, book::bk.page + 1, book::bk.npages(), (unsigned long)book::bk.layMs, fontpack::pack.id.c_str(), fontpack::want.c_str(), fontpack::failedId.c_str(), fontpack::failed);
+      Serial.printf("book: %s, ml %d, face %d, chapter %d page %d/%d, laid out in %lu ms, %u runs shaped so far; pack \"%s\", wanted \"%s\", failed \"%s\" (%d); here:", book::bk.isOpen() ? "open" : "none", book::bk.ml, book::bk.family, book::bk.ch + 1, book::bk.page + 1, book::bk.npages(), (unsigned long)book::bk.layMs, (unsigned)fontpack::shapes, fontpack::pack.id.c_str(), fontpack::want.c_str(), fontpack::failedId.c_str(), fontpack::failed);
       for (int i = 0; i < fontpack::NML; i++) if (fontpack::have(fontpack::ML[i].id)) Serial.printf(" %s", fontpack::ML[i].id);
       Serial.println();
     }
@@ -678,12 +678,19 @@ void setup() {
 
 // Touches, buttons and the redraw they cause. The loop runs it every pass, and the network service runs it while a
 // request is in flight (net::pump), so a page turns during a ten-second request as it does at any other time.
+// A touch that takes long to answer, in the log: how long, and how much of it laying a book out and shaping Malayalam
+static void slowPass(uint32_t t0, uint32_t shapes0, uint32_t lay0) {
+  uint32_t ms = millis() - t0; if (ms < 700) return;   // a partial refresh alone is some 575 ms
+  Serial.printf("slow: a touch took %lu ms (%u runs shaped%s; heap %u KB, largest %u KB)\n", (unsigned long)ms, (unsigned)(fontpack::shapes - shapes0),
+                book::bk.layMs != lay0 ? (", layout " + std::to_string(book::bk.layMs) + " ms").c_str() : "", (unsigned)(ESP.getFreeHeap() >> 10), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >> 10));
+}
 static void uiStep() {
-  ui::Event e; uint32_t now = millis(); Sample got[48]; int n; Sample cur; KeyEdge edge[16]; int nk; uint8_t k;
+  ui::Event e; uint32_t now = millis(); uint32_t shapes0 = fontpack::shapes, lay0 = book::bk.layMs; bool touched = false; Sample got[48]; int n; Sample cur; KeyEdge edge[16]; int nk; uint8_t k;
   xSemaphoreTake(touchLock, portMAX_DELAY);
   n = nWaiting; memcpy(got, waiting, n * sizeof(Sample)); nWaiting = 0; cur = finger;
   nk = nKeyWaiting; memcpy(edge, keyWaiting, nk * sizeof(KeyEdge)); nKeyWaiting = 0; k = keyNow;
   xSemaphoreGive(touchLock);
+  touched = n || nk;
   if (n || cur.down || nk || k || Serial.available()) { lastUser = lastActive = now; if (slow) { slow = false; setCpuFrequencyMhz(240); } files(); }   // full speed, and the card, as soon as something happens
   for (int i = 0; i < n; i++) if (input.touch(cv, got[i].down, got[i].x, got[i].y, got[i].t, e)) { files(); ui::dispatch(e); ui::flush(); }   // what was touched since the last pass, one event (and its redraw) at a time
   if (input.touch(cv, cur.down, cur.x, cur.y, now, e)) { files(); ui::dispatch(e); }   // and the finger as it is now, for a hold
@@ -697,6 +704,7 @@ static void uiStep() {
   if (input.keys(k, now, e)) { files(); ui::dispatch(e); }   // and as they are now, for a long press
   if (ui::invalid) files();   // a screen about to be drawn may read covers or pictures
   ui::flush();
+  if (touched) slowPass(now, shapes0, lay0);
 }
 
 // one short turn (about 40 ms) of preparing manga pages, once nobody has touched for a moment; the loop runs it, and so

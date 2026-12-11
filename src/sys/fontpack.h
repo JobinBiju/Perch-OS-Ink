@@ -85,12 +85,25 @@ inline bool hasMalayalam(const char *s, const char *e = nullptr) {   // U+0D00..
   for (; e ? s < e : *s; s++) if ((uint8_t)s[0] == 0xE0 && (e ? s + 1 < e : s[1]) && ((uint8_t)s[1] == 0xB4 || (uint8_t)s[1] == 0xB5)) return true;
   return false;
 }
-inline int run(const Font &f, const char *s, const char *e, GlyphFn fn, void *ctx) {
+inline uint32_t shapes = 0;   // runs shaped since the start, for the "book" serial command
+inline hb_buffer_t *shapeBuf(const Font &f, const char *s, const char *e) {   // [s, e) shaped in f, in a buffer kept for it
+  shapes++;
   static hb_buffer_t *buf = nullptr; if (!buf) buf = hb_buffer_create();
   hb_buffer_clear_contents(buf); hb_buffer_add_utf8(buf, s, (int)(e - s), 0, (int)(e - s));
   if (hasMalayalam(s, e)) hb_buffer_set_script(buf, HB_SCRIPT_MALAYALAM);   // "Ch 1 · <title>" too: a run with any Malayalam is shaped as Malayalam
   hb_buffer_guess_segment_properties(buf);   // else the Latin words and figures a Malayalam book also has
   hb_shape((hb_font_t *)f.shaper, buf, nullptr, 0);
+  return buf;
+}
+// A long run (a paragraph) shaped once: `fn` gets each glyph's cluster (its byte offset in [s, e)) and advance in
+// 1/64 px, in order. Far quicker than shaping its words one by one: each call to HarfBuzz walks all the font's lookups.
+inline void clusters(const Font &f, const char *s, const char *e, void (*fn)(void *, uint32_t, int32_t), void *ctx) {
+  hb_buffer_t *buf = shapeBuf(f, s, e); unsigned n = 0;
+  const hb_glyph_info_t *gi = hb_buffer_get_glyph_infos(buf, &n); const hb_glyph_position_t *gp = hb_buffer_get_glyph_positions(buf, nullptr);
+  for (unsigned i = 0; i < n; i++) fn(ctx, gi[i].cluster, gp[i].x_advance);
+}
+inline int run(const Font &f, const char *s, const char *e, GlyphFn fn, void *ctx) {
+  hb_buffer_t *buf = shapeBuf(f, s, e);
   unsigned n = 0; const hb_glyph_info_t *gi = hb_buffer_get_glyph_infos(buf, &n); const hb_glyph_position_t *gp = hb_buffer_get_glyph_positions(buf, nullptr);
   int pen = 0;
   for (unsigned i = 0; i < n; i++) {
@@ -117,14 +130,16 @@ inline const Font *alt(const Font &f, const char *s) {
 }
 // read the pack `id` into p; false (p empty) when it is missing or not a pack, which is then removed, to be fetched again
 inline bool readInto(Pack &p, const char *id) {
-  p.clear(); FILE *f = fopen(path(id).c_str(), "rb"); if (!f) return false;
+  p.clear(); FILE *f = fopen(path(id).c_str(), "rb"); if (!f) return false; uint32_t t0 = hal::ms();
   fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
   bool ok = n > 0 && n <= 4 * 1024 * 1024; if (ok) { p.data.resize(n); ok = fread(p.data.data(), 1, n, f) == (size_t)n; } fclose(f);
   if (!ok || !parse(p)) { p.clear(); remove(path(id).c_str()); return false; }
+  fprintf(stderr, "fontpack: %s read in %lu ms (%u bytes)\n", id, (unsigned long)(hal::ms() - t0), (unsigned)p.data.size());   // the serial log, on the Sticky
   p.id = id; return true;
 }
 // make `id` the pack in use; false (and none loaded) when it is not here
-inline bool load(const char *id) { return pack.id == id || readInto(pack, id); }
+inline uint32_t loads = 0;   // packs made the one in use: anything kept by its fonts' addresses is stale when it changes
+inline bool load(const char *id) { if (pack.id == id) return true; loads++; return readInto(pack, id); }
 inline const bool hooked = (shapeRun = run, altFont = alt, true);   // the canvas shapes through these from the start
 // The Font list shows each typeface that is here in itself: the others are loaded beside the one in use while it is
 // open, and let go when it closes.

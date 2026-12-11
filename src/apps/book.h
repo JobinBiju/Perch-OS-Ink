@@ -219,8 +219,43 @@ inline int adv(const Font &f, uint32_t cp) {
   if (f.shaper) { char u[4]; int n = cp < 0x80 ? (u[0] = (char)cp, 1) : cp < 0x800 ? (u[0] = (char)(0xC0 | cp >> 6), u[1] = (char)(0x80 | (cp & 63)), 2) : (u[0] = (char)(0xE0 | cp >> 12), u[1] = (char)(0x80 | ((cp >> 6) & 63)), u[2] = (char)(0x80 | (cp & 63)), 3); return shapeRun(f, u, u + n, nullptr, nullptr); }
   const Glyph *g = f.find(cp); return g ? g->adv : 0;
 }
+// Widths of shaped runs (a Malayalam book's words), by where they are in the open book and the font they are set in:
+// paginate shapes each paragraph once, whole, and puts its words' widths here, so neither the layout nor drawing a
+// page calls HarfBuzz for every word to measure it. A fixed table in PSRAM; a slot taken by another run is overwritten.
+struct Widths {
+  struct E { const char *p = nullptr; const Font *f = nullptr; uint32_t len = 0; int32_t w = 0; };
+  static constexpr size_t N = 16384; std::vector<E> t; uint32_t loads = 0;
+  size_t slot(const char *p, uint32_t len, const Font *f) const { uint64_t h = (uint64_t)(uintptr_t)p * 0x9E3779B97F4A7C15ull ^ (uint64_t)len * 0xC2B2AE3D27D4EB4Full ^ (uint64_t)(uintptr_t)f * 0x165667B19E3779F9ull; return (size_t)(h >> 32) & (N - 1); }
+  bool get(const char *p, uint32_t len, const Font *f, int &w) { if (loads != fontpack::loads) { clear(); loads = fontpack::loads; } if (t.empty()) return false; const E &x = t[slot(p, len, f)]; if (x.p != p || x.len != len || x.f != f) return false; w = x.w; return true; }
+  void put(const char *p, uint32_t len, const Font *f, int w) { if (t.empty()) t.resize(N); t[slot(p, len, f)] = {p, f, len, w}; }
+  void clear() { t.clear(); t.shrink_to_fit(); }   // a book opened or a pack loaded: the places and fonts mean other things now
+} widths;
+// a paragraph [p, pe) of a shaped book: each run between style marks shaped whole, and each word's width (from space to
+// space) kept in `widths`, as runWidth would measure it
+inline void preShape(const char *p, const char *pe, int size) {
+  uint8_t style = 0;
+  for (const char *s = p; s < pe;) {
+    const char *t = s; while (t < pe && !isToggle(*t)) t++;
+    if (t > s) {
+      const Font &f = face(size, style);
+      if (f.shaper) {
+        struct Acc { const char *s; std::vector<int32_t> adv; } a{s, std::vector<int32_t>(t - s + 1, 0)};
+        fontpack::clusters(f, s, t, [](void *c, uint32_t cl, int32_t x) { Acc &a = *(Acc *)c; if (cl < a.adv.size()) a.adv[cl] += x; }, &a);
+        for (const char *w = s; w < t;) {   // the words: [w, q) between spaces
+          while (w < t && *w == ' ') w++; const char *q = w; int32_t sum = 0;
+          while (q < t && *q != ' ') { sum += a.adv[q - s]; q++; }
+          if (q > w) widths.put(w, (uint32_t)(q - w), &f, (sum + 32) >> 6);
+          w = q;
+        }
+      }
+    }
+    if (t < pe) style ^= *t == 3 ? 1 : 2;
+    s = t + 1;
+  }
+}
 inline int runWidth(const char *p, const char *e, int size, int style) {
-  const Font &f = face(size, style); if (f.shaper) return shapeRun(f, p, e, nullptr, nullptr);
+  const Font &f = face(size, style);
+  if (f.shaper) { int w; if (widths.get(p, (uint32_t)(e - p), &f, w)) return w; w = shapeRun(f, p, e, nullptr, nullptr); widths.put(p, (uint32_t)(e - p), &f, w); return w; }
   int w = 0;
   uint32_t prev = 0;
   while (p < e) { uint32_t cp = utf8Next(p, e); if (cp == 0xAD) continue; w += adv(f, cp) + (prev ? f.kern(prev, cp) : 0); prev = cp; }
@@ -371,7 +406,7 @@ inline void paginate(const Canvas &cv, int size, int spacing, const char *at = n
     if (pe > p) {   // an article's quotes and list items are set in from the body, with no first-line indent
       uint8_t kind = *p == 5 ? 1 : *p == 6 ? 2 : (pe - p == 5 && !memcmp(p, "* * *", 5)) ? 3 : 0; const char *ps = kind == 1 || kind == 2 ? p + 1 : p;
       int w = bk.textW - (kind == 1 ? 2 * indentPx() : kind == 2 ? indentPx() : 0); size_t n0 = bk.lines.size();
-      if (pe > ps) { fragments(fr, ps, pe, bk.size, w); breakParagraph(fr, bk.lines, w, kind ? 0 : indentPx(), spaceW, hyphW); }
+      if (pe > ps) { if (bk.ml && mlReady()) preShape(ps, pe, bk.size); fragments(fr, ps, pe, bk.size, w); breakParagraph(fr, bk.lines, w, kind ? 0 : indentPx(), spaceW, hyphW); }
       for (size_t i = n0; i < bk.lines.size(); i++) bk.lines[i].kind = kind;
     }
     p = pe + 1;
@@ -466,7 +501,7 @@ inline bool open(const Canvas &cv, const std::string &path) {
     bk.chapters.push_back({p + 1, (int)(nl - p - 1), nl + 1, q ? q : e}); p = q ? q : e;
   }
   if (bk.chapters.empty()) { bk = Book(); return false; }
-  bk.ml = isMalayalam(bk.data.data(), bk.data.data() + n); mlUse();
+  widths.clear(); bk.ml = isMalayalam(bk.data.data(), bk.data.data() + n); mlUse();
   loadPics();
   if (isArticle(path)) {   // its second line is "Author \xC2\xB7 Publication"
     art.on = true; size_t d = bk.author.rfind(" \xC2\xB7 ");

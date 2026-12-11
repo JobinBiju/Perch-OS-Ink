@@ -1,7 +1,17 @@
-// HarfBuzz for Perch: shapes Malayalam text for the reader (src/gfx/fontpack.h). One translation unit, the library's
-// own harfbuzz.cc, cut down to what that needs: HB_TINY (no AAT, CFF, colour, drawing, variations or the like) and
-// only the default and Indic shapers. The Makefile builds the simulator's copy from this file too.
-#define HB_TINY
+// HarfBuzz for Perch: shapes Malayalam text for the reader (src/sys/fontpack.h). One translation unit, the library's
+// own harfbuzz.cc, cut down to what that needs: HB_TINY's list (no AAT, CFF, colour, drawing, variations or the like)
+// but with its lookup, cmap and GDEF caches kept, which HB_TINY leaves out to save memory and which make shaping a
+// book much faster (their memory is PSRAM here); and only the default and Indic shapers. The Makefile builds the
+// simulator's copy from this file too.
+#define HB_LEAN
+#define HB_MINI
+#define HB_NO_SVG
+#define HB_NO_MT
+#define HB_NO_UCD_UNASSIGNED
+#define HB_OPTIMIZE_SIZE
+#ifndef NDEBUG
+#define NDEBUG
+#endif
 #define HB_NO_OT_SHAPER_ARABIC
 #define HB_NO_OT_SHAPER_HANGUL
 #define HB_NO_OT_SHAPER_HEBREW
