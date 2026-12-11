@@ -19,6 +19,7 @@ namespace shelf {
 
 // set by the board: GET url into the file at path, with the home key; returns the HTTP status, or < 0
 std::function<int(const std::string &url, const std::string &key, const std::string &path)> fetch;
+uint32_t fetched = 0;          // files downloaded since the start: a check that is still bringing a big book is not given up on
 volatile int progress = -1;   // how much of the download under way has arrived, 0..100, when the board can tell (font packs show it); -1 otherwise
 std::function<std::string()> openBook;   // the open book's file name, or "": it is not replaced under the reader
 std::function<std::string()> report;     // the body of this device's report; set by the library
@@ -174,7 +175,7 @@ inline bool pass() {
       if (c != 200 || sizeOf(part) != size) { remove(part.c_str()); err = "fetch " + f + " " + std::to_string(c); continue; }
       remove(dst.c_str()); if (rename(part.c_str(), dst.c_str())) { remove(part.c_str()); continue; }
       if (!now.empty() && now != dst) remove(now.c_str());   // a changed book that also moved: no older copy left in its old folder
-      done[f] = t; dirty = true; if (isTxt) changed = true; more = true; break;   // one download a call; the library is read again when a book's text lands
+      done[f] = t; dirty = true; if (isTxt) changed = true; more = true; fetched++; break;   // one download a call; the library is read again when a book's text lands
   }
   if (dirty) save(done);
   return more;

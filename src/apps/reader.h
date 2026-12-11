@@ -687,7 +687,7 @@ struct Library : Paged {
     chk.start([] { shelf::err.clear(); shelf::check(); }, [] { return !shelf::want; }, [before](CheckNow &c) {
       book::scan(); int n = 0; for (auto &b : book::lib) n += !before->count(book::keyFor(b.path));
       if (!shelf::err.compare(0, 6, "shelf ")) c.result("Couldn't check"); else c.result(foundWords(n, "book", "books"), n > 0);
-    });
+    }, [] { return shelf::fetched; });   // each file that lands is a step: a big book takes longer than the wait for an answer
   }
   bool busy() override { return chk.busy(); }
   void work() override { chk.work(); }
