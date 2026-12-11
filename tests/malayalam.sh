@@ -8,7 +8,7 @@ set -e
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 is() { [ "$1" = "$2" ] || { echo "malayalam test: $3: expected \"$2\", got \"$1\""; exit 1; }; }
 field() { echo "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | tail -1; }
-V=$(sed -n 's/.*int VERSION = \([0-9]*\);.*/\1/p' src/sys/fontpack.h); is "$V" "$(sed -n 's/^VERSION = //p' tools/mlfont.py)" "the device and tools/mlfont.py agree on the pack version"
+V=$(sed -n 's/.*int VERSION = \([0-9]*\);.*/\1/p' src/sys/fontpack.h); is "$V" "$(sed -n 's/^VERSION = \([0-9]*\).*/\1/p' tools/mlfont.py)" "the device and tools/mlfont.py agree on the pack version"
 for f in manjari anek arima notoserif; do [ -s build/fonts/$f.v$V.pfp ] || { echo "malayalam test: build/fonts/$f.v$V.pfp is missing: make mlfonts"; exit 1; }; done
 # a sample book of our own words, a chapter of six paragraphs
 P='കേരളത്തിലെ ജനങ്ങൾ മലയാളം സംസാരിക്കുന്നു. ക്ഷേത്രത്തിൽ നിന്ന് കൊണ്ടുവന്ന പൂക്കൾ അമ്മ മേശപ്പുറത്ത് വെച്ചു. രാവിലെ മുതൽ മഴ പെയ്യുന്നുണ്ടായിരുന്നു.'

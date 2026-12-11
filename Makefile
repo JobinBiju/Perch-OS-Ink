@@ -5,7 +5,7 @@ SIM := build/sim
 SRC := $(shell find src -name '*.h' -o -name '*.cpp')
 
 HB := build/harfbuzz.o
-PACKV := $(shell sed -n 's/^VERSION = //p' tools/mlfont.py)
+PACKV := $(shell sed -n 's/^VERSION = \([0-9]*\).*/\1/p' tools/mlfont.py)
 FONTPACKS := $(addprefix build/fonts/,$(addsuffix .v$(PACKV).pfp,manjari anek arima notoserif))
 
 $(HB): lib/harfbuzz/src/harfbuzz_perch.cc

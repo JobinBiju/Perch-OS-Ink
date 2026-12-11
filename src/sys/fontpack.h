@@ -30,7 +30,7 @@ struct Info { const char *id, *name, *size; };
 // the Malayalam typefaces, in the order the Font list shows them; `size` is what the list says before one is fetched
 static const Info ML[] = {{"manjari", "Manjari", "0.6 MB"}, {"anek", "Anek Malayalam", "0.5 MB"}, {"arima", "Arima", "0.9 MB"}, {"notoserif", "Noto Serif Malayalam", "0.4 MB"}};
 static constexpr int NML = sizeof ML / sizeof ML[0], ML_DEFAULT = 3;   // Noto Serif Malayalam until another is chosen
-static constexpr int VERSION = 1;
+static constexpr int VERSION = 2;   // 2: heavier regulars
 
 struct Table { bool bold; Font f; };
 struct Pack {

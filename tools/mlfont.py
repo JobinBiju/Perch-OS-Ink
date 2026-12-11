@@ -23,13 +23,16 @@ from fontTools.varLib import instancer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONTS = os.path.join(ROOT, "fonts")
 OUT = os.path.join(ROOT, "build", "fonts")
-VERSION = 1
-# id: name, regular file, bold file (the same variable file for both, at weights 400 and 700)
+VERSION = 2   # 2: the regular drawn heavier, so thin strokes and joins hold at the small sizes
+# id: name, regular file, bold file (the same variable file for both), the regular's weight and how much ink a pixel
+# needs (of 255). At weight 400 cut at half, Malayalam's thin joins come out a pixel wide in some places and two in
+# others, which reads as holes at 22 and 26 px: the regular is drawn at 500 instead, or for Manjari (a fixed regular)
+# cut at a third. The bold is 700 cut at half.
 FACES = {
-    "manjari": ("Manjari", "Manjari-Regular.ttf", "Manjari-Bold.ttf"),
-    "anek": ("Anek Malayalam", "AnekMalayalam[wdth,wght].ttf", "AnekMalayalam[wdth,wght].ttf"),
-    "arima": ("Arima", "Arima[wght].ttf", "Arima[wght].ttf"),
-    "notoserif": ("Noto Serif Malayalam", "NotoSerifMalayalam[wght].ttf", "NotoSerifMalayalam[wght].ttf"),
+    "manjari": ("Manjari", "Manjari-Regular.ttf", "Manjari-Bold.ttf", 400, 85),
+    "anek": ("Anek Malayalam", "AnekMalayalam[wdth,wght].ttf", "AnekMalayalam[wdth,wght].ttf", 500, 128),
+    "arima": ("Arima", "Arima[wght].ttf", "Arima[wght].ttf", 500, 128),
+    "notoserif": ("Noto Serif Malayalam", "NotoSerifMalayalam[wght].ttf", "NotoSerifMalayalam[wght].ttf", 500, 128),
 }
 SIZES = {False: (22, 26, 32), True: (22, 26, 32, 40)}   # reader text small, medium, large; bold also the 40 px chapter titles
 PUA = 0xE000   # glyph id g is drawn through a copy of the font that maps U+E000 + g to it
@@ -66,25 +69,25 @@ def pack(img):
             out.append(b)
     return bytes(out)
 
-def table(path, n, px):
+def table(path, n, px, cut=128):
     font, big = ImageFont.truetype(path, px), ImageFont.truetype(path, px * 4)
     pad = px * 2; base = int(pad * 1.5); glyphs, bits = [], bytearray()
     for gid in range(n):
         ch = chr(PUA + gid); adv = max(0, round(font.getlength(ch)))
         img = Image.new("L", (px * 16, px * 16), 0); ImageDraw.Draw(img).text((pad * 4, base * 4), ch, font=big, fill=255, anchor="ls")
-        img = img.reduce(4).point(lambda v: 255 if v >= 128 else 0); box = img.getbbox()
+        img = img.reduce(4).point(lambda v: 255 if v >= cut else 0); box = img.getbbox()
         if not box: glyphs.append((gid, adv, 0, 0, 0, 0, 0)); continue
         glyphs.append((gid, adv, box[0] - pad, base - box[1], box[2] - box[0], box[3] - box[1], len(bits))); bits += pack(img.crop(box))
     ascent, descent = font.getmetrics()
     return ascent, descent, glyphs, bytes(bits)
 
 def build(fid):
-    name, reg, bold = FACES[fid]; shapes, tables = [], []
+    name, reg, bold, wreg, creg = FACES[fid]; shapes, tables = [], []
     for heavy, file in ((False, reg), (True, bold)):
-        f = instance(os.path.join(FONTS, file), 700 if heavy else 400); shapes.append(shaping(f))
+        f = instance(os.path.join(FONTS, file), 700 if heavy else wreg); shapes.append(shaping(f))
         path, n = drawable(f); cmap = f.getBestCmap(); h = cmap.get(ord("H")); order = f.getGlyphOrder(); hid = order.index(h) if h else 0
         for px in SIZES[heavy]:
-            ascent, descent, glyphs, bits = table(path, n, px); cap = glyphs[hid][5] if hid else px * 7 // 10
+            ascent, descent, glyphs, bits = table(path, n, px, 128 if heavy else creg); cap = glyphs[hid][5] if hid else px * 7 // 10
             tables.append((heavy, px, ascent, descent, cap, glyphs, bits)); print(f"{fid:10s} {'bold' if heavy else 'regular':7s} {px:2d} px  {n:4d} glyphs  {len(bits):7d} bitmap bytes")
         os.remove(path)
     head = 8 + 16 + 24 * len(tables); body = bytearray(); offs = []
