@@ -4,9 +4,21 @@ CXX ?= c++
 SIM := build/sim
 SRC := $(shell find src -name '*.h' -o -name '*.cpp')
 
-$(SIM): $(SRC)
+HB := build/harfbuzz.o
+FONTPACKS := $(addprefix build/fonts/,$(addsuffix .pfp,manjari anek arima notoserif))
+
+$(HB): lib/harfbuzz/src/harfbuzz_perch.cc
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Wall -Wextra -o $@ src/boards/sim/main.cpp -lz
+	$(CXX) -std=c++17 -O2 -w -c -o $@ $<
+
+$(SIM): $(SRC) $(HB)
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Ilib/harfbuzz/src -o $@ src/boards/sim/main.cpp $(HB) -lz
+
+# the Malayalam font packs the reader downloads (tools/mlfont.py); the service hands out these files
+mlfonts: $(FONTPACKS)
+build/fonts/%.pfp: tools/mlfont.py
+	python3 tools/mlfont.py $*
 
 sim: $(SIM)
 	python3 tools/simview.py
@@ -24,7 +36,7 @@ shots: $(SIM)
 	$(SIM) tap:700,150 shot:sim-out/weather-landscape.png key:select tap:530,360 shot:sim-out/spotify-landscape.png key:select tap:700,360 tap:400,152 shot:sim-out/wifi-landscape.png tap:600,364 shot:sim-out/keyboard-landscape.png
 	$(SIM) -card sim-data/flash rot:1 tap:350,610 shot:sim-out/weather-portrait.png key:select tap:130,730 shot:sim-out/spotify-portrait.png key:select open:settings tap:240,152 shot:sim-out/wifi-portrait.png key:select tap:240,232 shot:sim-out/location-portrait.png key:select key:next tap:240,312 shot:sim-out/battery-portrait.png key:select tap:240,392 shot:sim-out/storage-portrait.png key:select tap:240,472 shot:sim-out/portal-portrait.png key:select tap:240,552 shot:sim-out/about-portrait.png
 
-test: $(SIM)
+test: $(SIM) $(FONTPACKS)
 	sh tests/refresh.sh $(SIM)
 	sh tests/reader.sh $(SIM)
 	sh tests/screens.sh $(SIM)
@@ -34,6 +46,7 @@ test: $(SIM)
 	sh tests/games_mines.sh $(SIM)
 	sh tests/games_sudoku.sh $(SIM)
 	sh tests/games_solitaire.sh $(SIM)
+	sh tests/malayalam.sh $(SIM)
 
 fonts:
 	python tools/fontgen.py
@@ -44,4 +57,4 @@ book:
 clean:
 	rm -rf build sim-out
 
-.PHONY: sim shots test fonts book clean
+.PHONY: sim shots test fonts mlfonts book clean

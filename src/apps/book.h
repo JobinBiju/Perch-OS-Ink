@@ -29,6 +29,7 @@
 #include "../sys/store.h"
 #include "../sys/sync.h"
 #include "../sys/shelf.h"
+#include "../sys/fontpack.h"
 
 namespace book {
 
@@ -42,9 +43,17 @@ static const Face FACES[] = {PERCH_FACE("Literata", RD), PERCH_FACE("Source Seri
 #undef PERCH_FACE
 static constexpr int NFACES = sizeof FACES / sizeof FACES[0];
 inline int faceId() { return cfg.bookFace < 0 || cfg.bookFace >= NFACES ? 0 : cfg.bookFace; }
+// A Malayalam book (most of its letters are) is set in one of the font packs instead (sys/fontpack.h), chosen apart
+// from the Latin typeface: cfg.mlFace. Until its pack is here the book cannot be set, and the reader says so.
+inline int mlId() { return cfg.mlFace < 0 || cfg.mlFace >= fontpack::NML ? fontpack::ML_DEFAULT : cfg.mlFace; }
+inline const Font *mlFont(int px, bool bold);   // the open Malayalam book's font at px, or null: below
+static const int TEXT_PX[3] = {22, 26, 32};
 // the chosen typeface by text size (0..2) and style bits (1 italic, 2 bold)
-inline const Font &face(int size, int style = 0) { return *FACES[faceId()].f[size < 0 ? 0 : size > 2 ? 2 : size][style & 3]; }
-inline const Font &titleFace() { return *FACES[faceId()].title; }
+inline const Font &face(int size, int style = 0) {
+  int s = size < 0 ? 0 : size > 2 ? 2 : size; if (const Font *m = mlFont(TEXT_PX[s], style & 2)) return *m;
+  return *FACES[faceId()].f[s][style & 3];
+}
+inline const Font &titleFace() { if (const Font *m = mlFont(40, true)) return *m; return *FACES[faceId()].title; }
 
 // ---- library ----
 struct Entry { std::string path, title, author, folder; int pct = 0, stamp = 0; };   // folder: "" when the book is in books/ itself   // stamp: open order, 0 = never opened
@@ -172,7 +181,7 @@ struct Pic { uint32_t at; int w, h; uint32_t off, len; };   // at: offset in the
 
 struct Book {
   std::string path, title, author; std::vector<char> data; std::vector<Chapter> chapters; std::vector<Pic> pics;
-  int ch = 0, page = 0, stamp = 0; uint32_t posT = 0; bool moved = false;   // posT: when this place was read, for cloud sync; moved: turned since opened or last pushed
+  int ch = 0, page = 0, stamp = 0; uint32_t posT = 0; bool moved = false, ml = false;   // ml: a Malayalam book   // posT: when this place was read, for cloud sync; moved: turned since opened or last pushed
   std::vector<Line> lines; std::vector<int> pages;   // the chapter's lines; index of each page's first line
   // geometry of the current layout, px: `cols` columns of `perCol` lines; the chapter's first column starts lower
   int size = -1, spacing = -1, family = -1, laidW = 0, laidH = 0;
@@ -190,11 +199,29 @@ struct Book {
   }
 } bk;
 
+// a book is Malayalam when it has more Malayalam letters than Latin ones
+inline bool isMalayalam(const char *p, const char *e) {
+  size_t ml = 0, latin = 0;
+  for (; p < e; p++) { uint8_t c = (uint8_t)*p; if (c == 0xE0 && p + 1 < e && ((uint8_t)p[1] == 0xB4 || (uint8_t)p[1] == 0xB5)) { ml++; p += 2; } else if ((c | 32) >= 'a' && (c | 32) <= 'z') latin++; }
+  return ml > latin;
+}
+// the open Malayalam book's pack is loaded: it can be set
+inline bool mlReady() { return bk.ml && fontpack::pack.id == fontpack::ML[mlId()].id; }
+inline const Font *mlFont(int px, bool bold) { return mlReady() ? fontpack::font(px, bold) : nullptr; }
+// load the chosen pack for a Malayalam book, and when it is not here ask for it (`ask`); true when it is ready
+inline bool mlUse(bool ask = true) { if (!bk.ml) return false; fontpack::chosen = mlId(); const char *id = fontpack::ML[mlId()].id; if (fontpack::load(id)) return true; if (ask) fontpack::get(id); return false; }
+// what the layout was made for: the Latin typeface, or the Malayalam one and whether it was there yet
+inline int familyId() { return bk.ml ? 100 + mlId() * 2 + (mlReady() ? 1 : 0) : faceId(); }
+
 inline bool isToggle(char c) { return c == 3 || c == 4; }
 inline bool isShy(const char *p, const char *e) { return p + 1 < e && (uint8_t)p[0] == 0xC2 && (uint8_t)p[1] == 0xAD; }
-inline int adv(const Font &f, uint32_t cp) { const Glyph *g = f.find(cp); return g ? g->adv : 0; }
+inline int adv(const Font &f, uint32_t cp) {
+  if (f.shaper) { char u[4]; int n = cp < 0x80 ? (u[0] = (char)cp, 1) : cp < 0x800 ? (u[0] = (char)(0xC0 | cp >> 6), u[1] = (char)(0x80 | (cp & 63)), 2) : (u[0] = (char)(0xE0 | cp >> 12), u[1] = (char)(0x80 | ((cp >> 6) & 63)), u[2] = (char)(0x80 | (cp & 63)), 3); return shapeRun(f, u, u + n, nullptr, nullptr); }
+  const Glyph *g = f.find(cp); return g ? g->adv : 0;
+}
 inline int runWidth(const char *p, const char *e, int size, int style) {
-  const Font &f = face(size, style); int w = 0;
+  const Font &f = face(size, style); if (f.shaper) return shapeRun(f, p, e, nullptr, nullptr);
+  int w = 0;
   uint32_t prev = 0;
   while (p < e) { uint32_t cp = utf8Next(p, e); if (cp == 0xAD) continue; w += adv(f, cp) + (prev ? f.kern(prev, cp) : 0); prev = cp; }
   return w;
@@ -296,7 +323,7 @@ inline int headingLines(const Canvas &cv, int w) { std::string t; chapterNum(bk.
 // lay the current chapter out for the canvas as it is now; keeps the reading position when `at` is given
 inline void paginate(const Canvas &cv, int size, int spacing, const char *at = nullptr) {
   static const int LINE[3][3] = {{34, 38, 42}, {40, 46, 52}, {50, 56, 62}};   // [text size][line spacing]
-  bk.size = size < 0 ? 0 : size > 2 ? 2 : size; bk.spacing = spacing < 0 ? 0 : spacing > 2 ? 2 : spacing; bk.family = faceId(); bk.laidW = cv.W; bk.laidH = cv.H;
+  bk.size = size < 0 ? 0 : size > 2 ? 2 : size; bk.spacing = spacing < 0 ? 0 : spacing > 2 ? 2 : spacing; bk.family = familyId(); bk.laidW = cv.W; bk.laidH = cv.H;
   const Font &f = face(bk.size); bool tall = cv.H > cv.W; int room = tall ? 672 : 360;
   bk.lineH = LINE[bk.size][bk.spacing]; bk.cols = tall ? 1 : 2; bk.textX = 32;
   int boxH = room / bk.lineH * bk.lineH; bk.textY = tall ? 48 + (704 - boxH) / 2 : 56 + (360 - boxH) / 2;
@@ -423,6 +450,7 @@ inline bool open(const Canvas &cv, const std::string &path) {
     bk.chapters.push_back({p + 1, (int)(nl - p - 1), nl + 1, q ? q : e}); p = q ? q : e;
   }
   if (bk.chapters.empty()) { bk = Book(); return false; }
+  bk.ml = isMalayalam(bk.data.data(), bk.data.data() + n); mlUse();
   loadPics();
   if (isArticle(path)) {   // its second line is "Author \xC2\xB7 Publication"
     art.on = true; size_t d = bk.author.rfind(" \xC2\xB7 ");
@@ -576,7 +604,7 @@ inline int layLine(const Line &L, int x0, int y, std::vector<Piece> &out) {   //
   }
   int inset = L.kind == 1 || L.kind == 2 ? indentPx() : 0, tw = bk.textW - (L.kind == 1 ? 2 : 1) * inset;
   int indent = L.kind ? inset : L.first ? indentPx() : 0, slack = tw + (L.kind ? inset : 0) - indent - width - gaps * spaceW;
-  bool just = L.kind != 3 && !L.last && gaps > 0 && slack > 0 && slack <= (L.kind ? tw / 4 : bk.textW / 3);   // a very loose line reads better ragged
+  bool just = !bk.ml && L.kind != 3 && !L.last && gaps > 0 && slack > 0 && slack <= (L.kind ? tw / 4 : bk.textW / 3);   // a very loose line reads better ragged
   int extra = just ? slack / gaps : 0, rem = just ? slack % gaps : 0, x = x0 + indent + (L.kind == 3 && slack > 0 ? slack / 2 : 0);
   out.clear(); st = L.style;
   for (const char *p = L.s; p < L.e;) {
@@ -612,6 +640,7 @@ inline void drawLine(Canvas &cv, const Line &L, int x0, int y, const Range &sel)
   if (!sel.empty()) rangeBlock(cv, ps, sel, y, BLACK);     // the selection: ink, the words in paper
   for (auto &pc : ps) {
     Ink ink = !sel.empty() && covers(sel, pc) ? WHITE : BLACK; const Font &f = face(bk.size, pc.st); int x = pc.x;
+    if (f.shaper) { static const char HY[] = "-"; cv.run(f, pc.p == pc.q ? HY : pc.p, pc.p == pc.q ? HY + 1 : pc.q, x, by, ink); continue; }   // Malayalam: shaped, a run at a time
     if (pc.p == pc.q) { cv.put(f, '-', x, by, ink); continue; }
     uint32_t prev = 0;   // kerned within the run, as runWidth measured it
     for (const char *p = pc.p; p < pc.q;) { uint32_t cp = utf8Next(p, pc.q); if (cp == 0xAD) continue; if (prev) x += f.kern(prev, cp); x += cv.put(f, cp, x, by, ink); prev = cp; }

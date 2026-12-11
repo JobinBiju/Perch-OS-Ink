@@ -230,6 +230,11 @@ static int simFetch(const std::string &url, const std::string &, const std::stri
     else if (rest.size() > 5 && rest.compare(rest.size() - 5, 5, "/logo") == 0) from = cloudDir + "/articles/" + rest.substr(0, rest.size() - 5) + "/logo.av";   // a publication's picture
     if (FILE *log = fopen((cloudDir + "/articles/fetched.log").c_str(), "a")) { fprintf(log, "%s\n", url.substr(ar).c_str()); fclose(log); }
   }
+  if (size_t fp = url.find("/v1/fonts/"); fp != std::string::npos) {   // a font pack: <dir>/fonts/<id>.pfp; "fonts-down" holding a code answers every one with it
+    if (FILE *d = fopen((cloudDir + "/fonts-down").c_str(), "r")) { int code = -11; if (fscanf(d, "%d", &code) != 1) code = -11; fclose(d); return code; }
+    from = cloudDir + "/fonts/" + url.substr(fp + 10);
+    if (FILE *log = fopen((cloudDir + "/fonts/fetched.log").c_str(), "a")) { fprintf(log, "%s\n", url.substr(fp).c_str()); fclose(log); }
+  }
   if (mp != std::string::npos) {   // <dir>/manga/<chapter>/<page>.pg when the test made one, else <dir>/manga/page.pg for every page
     std::string rest = url.substr(mp + 15); rest = rest.substr(0, rest.find('?')); size_t sl = rest.find('/');
     from = cloudDir + "/manga/" + rest.substr(0, sl) + "/" + rest.substr(sl + 1) + ".pg";
@@ -533,6 +538,8 @@ static void run(const char *c, const char *prev) {
   cloud::service(); for (int i = 0; i < 64 && shelf::want; i++) shelf::service();   // the shelf: a file a call on a device, all of them here
   if (is("mangacheck")) manga::check(true);
   if (is("articlescheck") || is("articlesrecheck")) { if (!articles::loaded) articles::load(); if (is("articlesrecheck")) for (auto &so : articles::all) so.checked = 0; articles::check(true); }
+  for (int i = 0; i < 4 && !fontpack::want.empty(); i++) fontpack::service();   // a font pack being waited for
+  if (fontpack::changed) { fontpack::changed = false; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); ui::invalidate(); }
   for (int i = 0; i < 2000 && manga::want; i++) manga::service();   // manga: a request a call on a device, all of them here
   for (int i = 0; i < 500 && articles::want; i++) articles::service();   // articles: the same
   if (articles::changed) { articles::changed = false; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); ui::invalidate(); }

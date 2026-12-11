@@ -1,7 +1,8 @@
 # Convert an EPUB into the text format the Perch reader uses.
 # Usage: python tools/book_convert.py "book.epub" [out.txt]     (default: sim-data/flash/books/<name>.txt)
 # Output: "\x02Title\nAuthor\n", then chapters starting with a line "\x01<title>", one paragraph per line.
-# UTF-8 limited to the board's fonts (ASCII, Latin-1, Latin Extended-A, common punctuation); English text gets
+# UTF-8 limited to the board's fonts (ASCII, Latin-1, Latin Extended-A, common punctuation) and Malayalam, which the
+# reader sets in a downloaded font (src/sys/fontpack.h); English text gets
 # soft hyphens (U+00AD) at the break points of the hyph-utf8 en-US patterns in tools/hyph-en-us.txt.
 # The book's pictures go into one pack beside it, <name>.img, as the portal's convert.js makes it: each scaled to fit the
 # portrait page (416 x 672) in the panel's four greys, with the place in the text it belongs. The text itself carries
@@ -37,14 +38,14 @@ if ncx:
         f = posixpath.normpath(posixpath.join(posixpath.dirname(ncx), m.group(2)))
         toc.setdefault(f, re.sub(r"\s+", " ", html.unescape(m.group(1))).strip())
 
-MAP = {"\u00A0": " ", "\u2011": "-", "\u2010": "-", "\u2212": "-", "\u00AD": "", "\u200B": "", "\u200C": "", "\u200D": "", "\uFEFF": "", "\t": " "}
+MAP = {"\u00A0": " ", "\u2011": "-", "\u2010": "-", "\u2212": "-", "\u00AD": "", "\u200B": "", "\uFEFF": "", "\t": " "}
 KEEP = set("‘’“”‚„‹›–—…•′″€£")
 def clean(s):
     o = []
     for c in unicodedata.normalize("NFC", s):
         if c in MAP: o.append(MAP[c]); continue
         k = ord(c)
-        if 32 <= k < 127 or 0xA1 <= k < 0x180 or c in KEEP or c in "\n\x03\x04": o.append(c); continue
+        if 32 <= k < 127 or 0xA1 <= k < 0x180 or 0xD00 <= k < 0xD80 or k in (0x200C, 0x200D) or c in KEEP or c in "\n\x03\x04": o.append(c); continue   # Malayalam too, with its joiners
         if k < 0xA1: continue
         o.extend(b for b in unicodedata.normalize("NFKD", c) if 32 <= ord(b) < 127)
     return "".join(o)

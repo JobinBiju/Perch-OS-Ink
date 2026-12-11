@@ -13,6 +13,7 @@ struct Font {
   uint16_t px; int16_t ascent, descent, cap;   // ascent + descent: the line box text is centred in; cap: height of a capital
   uint16_t n; const Glyph *g; const uint8_t *bits;
   uint16_t nk = 0; const Kern *kp = nullptr;   // kerning pairs, sorted by a then b; none for digit-only faces
+  void *shaper = nullptr;   // set for a font from a font pack (gfx/fontpack.h): its text is shaped, and `code` is a glyph id
   int kern(uint32_t a, uint32_t b) const {
     if (!nk || a > 0xFFFF || b > 0xFFFF) return 0;
     int lo = 0, hi = nk - 1; uint32_t key = a << 16 | b;
@@ -26,6 +27,13 @@ struct Font {
     return nullptr;
   }
 };
+
+// Shaped text (gfx/fontpack.h): shapeRun lays [s, e) out in a font that has a shaper, calls `fn` (when given) for each
+// glyph with its pen position in px from the run's start (y up), and returns the run's advance. altFont gives the font
+// that draws a string an interface font cannot (Malayalam in a book's title), or null. Both are null until a pack loads.
+typedef void (*GlyphFn)(void *ctx, uint16_t glyph, int x, int y);
+inline int (*shapeRun)(const Font &f, const char *s, const char *e, GlyphFn fn, void *ctx) = nullptr;
+inline const Font *(*altFont)(const Font &f, const char *s) = nullptr;
 
 // next codepoint of a UTF-8 range [p, e); a sequence cut short by e comes out as U+FFFD
 inline uint32_t utf8Next(const char *&p, const char *e) {

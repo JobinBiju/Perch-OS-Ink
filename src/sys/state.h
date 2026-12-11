@@ -18,6 +18,7 @@ struct Settings {
   bool tiltTurn = false;    // tilt to turn pages, on boards with an IMU
   int bookFont = 1, bookSpacing = 1;   // reader text size and line spacing, 0..2
   int bookFace = 0;                    // reader typeface, an index into book::FACES
+  int mlFace = 3;                      // a Malayalam book's typeface, an index into fontpack::ML (Noto Serif Malayalam)
   int librarySort = 0;                 // the library's order, a book::Sort
   int mangaCheck = 0;                  // new manga chapters looked for while asleep: 0 every 6 hours, 1 nightly, 2 never
   int readingSort = 0;                 // the reading list's order: 0 newest added, 1 oldest, 2 unread first, 3 title

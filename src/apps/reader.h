@@ -150,7 +150,8 @@ struct Define : Screen {
 Screen *menu();   // the Reading menu, defined below
 struct Page : Screen {
   static void relay() {   // turned, or restyled from the menu: lay the chapter out again
-    if (bk.isOpen() && (bk.laidW != cv.W || bk.laidH != cv.H || bk.size != cfg.bookFont || bk.spacing != cfg.bookSpacing || bk.family != book::faceId())) book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page));
+    if (bk.isOpen() && bk.ml && !book::mlReady()) book::mlUse(false);   // its font may have arrived
+    if (bk.isOpen() && (bk.laidW != cv.W || bk.laidH != cv.H || bk.size != cfg.bookFont || bk.spacing != cfg.bookSpacing || bk.family != book::familyId())) book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page));
   }
   bool grey() const override { relay(); return bk.isOpen() && bk.pagePic(); }   // a page with a picture is drawn in the panel's four greys, so it refreshes in full
   void draw() override {
@@ -162,6 +163,7 @@ struct Page : Screen {
     int rx = W() - 24 - 26 - 10 - tw - 24 - 20;   // a bookmarked page shows a ribbon left of the clock
     if (book::markHere() >= 0) { fill(rx, 0, 20, 36); for (int i = 0; i < 9; i++) fill(rx + 10 - i - 1, 27 + i, 2 + 2 * i, 1, WHITE); }   // 20 x 36, hangs from the top edge, notched 9 deep
     text(F20M, 24, 28, fit(F20M, book::art.on ? bk.title : chapterLabel(bk.ch), rx - 24 - 24));   // an article has no chapters to name: its title
+    if (bk.ml && !book::mlReady()) { fontWait(); return; }
     book::showNotes(); book::drawPage(cv, sel);
     if (book::art.on) { if (bk.ch == 0 && bk.page == 0) drawHead(); drawEnd(); }
     if (selecting()) { drawBar(); return; }
@@ -171,6 +173,13 @@ struct Page : Screen {
     if (!note.empty()) text(F20M, 32, y + 24, fit(F20M, note, w - 96));   // "Synced from ...", until the next page turn
     else { snprintf(b, sizeof b, "%d / %d", bk.page + 1, bk.npages()); text(F20M, 32, y + 24, b); }
     snprintf(b, sizeof b, "%d%%", pct); text(F20M, W() - 32, y + 24, b, RIGHT);
+  }
+  // A Malayalam book before its font is here: the page says the font is on its way, or why it is not, and a tap asks again
+  void fontWait() {
+    int cy = H() / 2; const char *why = !cloud::on() ? "The font comes from Perch Cloud" : fontpack::failed == 1 ? "No Wi-Fi" : fontpack::failed ? "Couldn't download the font" : nullptr;
+    if (why) { text(F24, W() / 2, cy - 18, why, CENTER); if (cloud::on()) text(F22, W() / 2, cy + 22, "Tap to try again", CENTER); return; }
+    text(F24, W() / 2, cy - 18, "Downloading font\xE2\x80\xA6", CENTER);
+    bar(W() / 2 - 80, cy + 22, 160, fontpack::busy && shelf::progress > 0 ? shelf::progress / 25 * 25 : 0);   // in quarters, so the page is drawn again only a few times
   }
   void enter() override { note.clear(); sel = book::Range(); endFocus = -1; book::syncPull(); }   // has another device read further?
   void leave() { book::savePlace(); book::syncPush(); }
@@ -316,6 +325,7 @@ struct Page : Screen {
     return false;
   }
   bool onEvent(const Event &e) override {
+    if (bk.ml && !book::mlReady() && e.type == Ev::Tap && e.y > 56) { if (fontpack::failed) { book::mlUse(); invalidate(); } return true; }   // no font yet: nothing to turn or select
     if (selecting() && selectEvent(e)) return true;
     if (e.type == Ev::LongPress) {   // hold a word: select it, or the highlight it is part of
       book::Range w = book::wordAt(e.x, e.y); if (w.empty()) return true;
@@ -494,18 +504,55 @@ struct GoTo : Screen {
 } goToScreen;
 
 // ---- Font: the reader's typefaces, each name set in itself; the one in use is inked. Eight rows in portrait, two
-// columns of four in landscape ----
+// columns of four in landscape. A Malayalam book lists the Malayalam typefaces instead, a row each the full width:
+// the name and a sample in that typeface side by side (one under the other in portrait). One not on the device yet
+// shows its size and a download mark; a tap fetches it (a bar in quarters and "Downloading…" in its slot) and,
+// once it is here, chooses it. A failed fetch says why in the slot for four seconds. ----
 struct Fonts : Paged {
   static constexpr int FROW = 80;
-  int count() override { return book::NFACES; }
-  int perCol() { return (H() - CONTENT_Y - 48) / FROW; }
-  int cols() { return portrait() ? 1 : 2; }
+  bool ml() const { return bk.isOpen() && bk.ml; }
+  int rowH() { return ml() && portrait() ? 120 : FROW; }
+  int count() override { return ml() ? fontpack::NML : book::NFACES; }
+  int perCol() { return (H() - CONTENT_Y - 48) / rowH(); }
+  int cols() { return portrait() || ml() ? 1 : 2; }
   int perPage() override { return perCol() * cols(); }
   int dotsY() override { return H() - 17; }
-  Rect slot(int k) override { int cw = W() / cols(); return {(k / perCol()) * cw, CONTENT_Y + (k % perCol()) * FROW, cw, FROW}; }
-  void enter() override { focus = -1; page = 0; }
+  Rect slot(int k) override { int cw = W() / cols(); return {(k / perCol()) * cw, CONTENT_Y + (k % perCol()) * rowH(), cw, rowH()}; }
+  int fetching = -1, failRow = -1, failWhy = 0; uint32_t failAt = 0;   // the row being fetched; the row whose fetch failed, why and when
+  void enter() override { focus = -1; page = 0; fetching = failRow = -1; }
+  void onBack() override { fontpack::dropPreviews(); }
+  bool busy() override { return failRow >= 0; }
+  void work() override { if (failRow >= 0 && hal::ms() - failAt >= 4000) { failRow = -1; invalidate(); } }   // the size comes back
+  void choose(int i) {   // set it, lay the chapter out again at the same place, and go back to the menu
+    if (ml()) { cfg.mlFace = i; book::mlUse(false); } else cfg.bookFace = i;
+    book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page)); store::saveSettings(); fontpack::dropPreviews(); pop();
+  }
+  void drawMl() {
+    static const char SAMPLE[] = "\xE0\xB4\xAE\xE0\xB4\xB2\xE0\xB4\xAF\xE0\xB4\xBE\xE0\xB4\xB3\xE0\xB4\x82 \xE0\xB4\x85\xE0\xB4\x95\xE0\xB5\x8D\xE0\xB4\xB7\xE0\xB4\xB0\xE0\xB4\x99\xE0\xB5\x8D\xE0\xB4\x99\xE0\xB5\xBE";   // "Malayalam letters"
+    int n = count(), now = book::mlId(); bool p = portrait();
+    for (int k = 0; k < n; k++) {
+      const fontpack::Info &in = fontpack::ML[k]; Rect r = slot(k); const fontpack::Pack *pk = fontpack::preview(in.id); bool cur = k == now && pk;
+      int nameY = p ? r.y + 40 : r.y + r.h / 2, sx = p ? r.x + 24 : r.x + 424, sy = p ? r.y + 80 : r.y + r.h / 2, mark = r.x + r.w - 24 - 14; Ink ink = cur ? WHITE : BLACK;
+      if (cur) { fill(r.x, r.y, r.w, r.h); icon(IC28, mark, r.y + r.h / 2, IC_CHECK, WHITE); }
+      if (pk) { const Font &f = *fontpack::fontIn(*pk, 26, cur); text(f, r.x + 24, nameY, in.name, LEFT, ink); text(f, sx, sy, SAMPLE, LEFT, ink); }
+      else {
+        text(F24, r.x + 24, nameY, fit(F24, in.name, p ? r.w - 48 : 384));
+        if (k == failRow) text(F22, sx, sy, failWhy == 1 ? "No Wi-Fi" : "Couldn't download");
+        else if (fontpack::want == in.id) { bar(sx, sy, 120, fontpack::busy && shelf::progress > 0 ? shelf::progress / 25 * 25 : 0); text(F22, sx + 132, sy, "Downloading\xE2\x80\xA6"); }
+        else { text(F22, sx, sy, in.size); icon(IC28, mark, r.y + r.h / 2, IC_DOWNLOAD); }
+      }
+      if (!cur && k + 1 < n && !(k + 1 == now && fontpack::have(fontpack::ML[k + 1].id))) rule(r.x + 24, r.y + r.h - 1, r.w - 48);
+    }
+  }
   void draw() override {
     clamp(); cv.clear(); statusBar(); navHeader("Font");
+    if (ml()) {   // a fetch that ended since: the font is chosen, or the row says why not
+      if (fetching >= 0 && fontpack::want != fontpack::ML[fetching].id) {
+        if (fontpack::have(fontpack::ML[fetching].id)) { int i = fetching; fetching = -1; choose(i); return; }
+        failRow = fetching; failWhy = fontpack::failed; failAt = hal::ms(); fetching = -1;
+      }
+      drawMl(); return;
+    }
     int per = perPage(), n = count(), now = book::faceId();
     for (int k = 0; k < per && page * per + k < n; k++) {
       int c = page * per + k; Rect r = slot(k); int cy = r.y + FROW / 2; bool cur = c == now; const Font &f = *book::FACES[c].f[1][cur ? 2 : 0];
@@ -517,8 +564,9 @@ struct Fonts : Paged {
     if (cols() == 2) fill(W() / 2, CONTENT_Y + 16, 1, perCol() * FROW - 32);
     drawPaging();
   }
-  void activate(int i) override {   // set it, lay the chapter out again at the same place, and go back to the menu
-    cfg.bookFace = i; book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page)); store::saveSettings(); pop();
+  void activate(int i) override {
+    if (ml() && !fontpack::have(fontpack::ML[i].id)) { fontpack::get(fontpack::ML[i].id); fetching = i; if (failRow == i) failRow = -1; invalidate(); return; }   // fetched first, then chosen
+    choose(i);
   }
 } fontsScreen;
 
@@ -547,7 +595,7 @@ struct Menu : Screen {
       y += 6; text(F22, x, y + 14, fit(F22, bk.author, w)); y += 28 + 16;
       if (y + 28 <= H() - 8) { int pw = text(F22S, x + w - 22, y + 14, b, RIGHT); icon(IC24, x + w - 8, y + 14, IC_CHEVRON_RIGHT); bar(x, y + 14, w - pw - 12 - 22, bk.percent()); }
     }
-    { int x = g.size.x + g.size.w; icon(IC24, x - 10, g.cap1, IC_CHEVRON_RIGHT); text(F22S, x - 26, g.cap1, fit(F22S, book::FACES[book::faceId()].name, g.size.w / 2 - 26), RIGHT); }
+    { int x = g.size.x + g.size.w; icon(IC24, x - 10, g.cap1, IC_CHEVRON_RIGHT); text(F22S, x - 26, g.cap1, fit(F22S, bk.ml ? fontpack::ML[book::mlId()].name : book::FACES[book::faceId()].name, g.size.w / 2 - 26), RIGHT); }
     caption(g.size.x, g.cap1, "TEXT SIZE"); segmented(g.size, SIZES, 3, cfg.bookFont, p ? F24 : F22, p ? F24S : F22S);
     caption(g.spacing.x, g.cap2, "LINE SPACING"); segmented(g.spacing, SPACE, 3, cfg.bookSpacing, p ? F24 : F22, p ? F24S : F22S);
     // two cards: Chapters with the current chapter's number, Notes with how many there are

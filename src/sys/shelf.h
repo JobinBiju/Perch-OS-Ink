@@ -19,6 +19,7 @@ namespace shelf {
 
 // set by the board: GET url into the file at path, with the home key; returns the HTTP status, or < 0
 std::function<int(const std::string &url, const std::string &key, const std::string &path)> fetch;
+volatile int progress = -1;   // how much of the download under way has arrived, 0..100, when the board can tell (font packs show it); -1 otherwise
 std::function<std::string()> openBook;   // the open book's file name, or "": it is not replaced under the reader
 std::function<std::string()> report;     // the body of this device's report; set by the library
 bool want = false, changed = false;      // changed: books arrived or left, so the library should be read again

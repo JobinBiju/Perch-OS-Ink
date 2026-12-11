@@ -92,6 +92,7 @@ public:
   // ---- text ----
   // `track` is extra space after every glyph (letter-spacing), in px; it may be negative
   int textWidth(const Font &f, const char *s, int track = 0) const {
+    if (const Font *m = alt(f, s)) return runWidth(*m, s, s + strlen(s));
     int w = 0, n = 0; uint32_t prev = 0;
     while (*s) { uint32_t cp = utf8Next(s); const Glyph *g = f.find(cp); if (g) { w += g->adv + (prev ? f.kern(prev, cp) : 0); n++; prev = cp; } }
     return n ? w + track * (n - 1) : 0;
@@ -99,12 +100,22 @@ public:
   // x is the left, centre or right of the string by `a`; y is the baseline. Returns the width drawn.
   int text(const Font &f, int x, int y, const char *s, Ink c = BLACK, Align a = LEFT, int track = 0) {
     int w = textWidth(f, s, track); if (a == CENTER) x -= w / 2; else if (a == RIGHT) x -= w;
+    if (const Font *m = alt(f, s)) { run(*m, s, s + strlen(s), x, y, c); return w; }
     uint32_t prev = 0;
     while (*s) { uint32_t cp = utf8Next(s); const Glyph *g = f.find(cp); if (!g) continue; if (prev) x += f.kern(prev, cp); glyph(f, *g, x + g->dx, y - g->dy, c); x += g->adv + track; prev = cp; }
     return w;
   }
   // text centred vertically on cy the way a CSS line box centres it: by the font's ascent and descent
   int textMid(const Font &f, int x, int cy, const char *s, Ink c = BLACK, Align a = LEFT, int track = 0) { return text(f, x, cy + (f.ascent - f.descent + 1) / 2, s, c, a, track); }
+  // [s, e) in a font with a shaper (gfx/fontpack.h): its advance, and drawn with the pen at x on baseline y
+  int runWidth(const Font &f, const char *s, const char *e) const { return shapeRun && f.shaper ? shapeRun(f, s, e, nullptr, nullptr) : 0; }
+  int run(const Font &f, const char *s, const char *e, int x, int y, Ink c = BLACK) {
+    if (!shapeRun || !f.shaper) return 0;
+    struct Ctx { Canvas *cv; const Font *f; int x, y; Ink c; } k{this, &f, x, y, c};
+    return shapeRun(f, s, e, [](void *p, uint16_t id, int gx, int gy) {
+      Ctx &k = *(Ctx *)p; if (const Glyph *g = k.f->find(id)) k.cv->glyph(*k.f, *g, k.x + gx + g->dx, k.y - gy - g->dy, k.c);
+    }, &k);
+  }
   // one codepoint with its pen at x on baseline y; returns the advance. For text laid out glyph by glyph.
   int put(const Font &f, uint32_t code, int x, int y, Ink c = BLACK) {
     const Glyph *g = f.find(code); if (!g) return 0; glyph(f, *g, x + g->dx, y - g->dy, c); return g->adv;
@@ -116,6 +127,8 @@ public:
 
 private:
   int cx0 = 0, cy0 = 0, cx1 = PW, cy1 = PH;
+  // the font that draws s in place of f: f itself when it is shaped, a pack's when s has Malayalam f cannot draw
+  static const Font *alt(const Font &f, const char *s) { return f.shaper ? &f : altFont ? altFont(f, s) : nullptr; }
 
   Ink rawGet(int px, int py) const { return (Ink)((fb[(py * PW + px) >> 2] >> ((3 - (px & 3)) * 2)) & 3); }
   void rawSet(int px, int py, Ink c) {

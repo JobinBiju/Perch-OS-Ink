@@ -112,7 +112,7 @@ inline void transfer() {   // on the worker
     else {
       while (h.connected() && job.len < (size_t)size && millis() - idle < 15000) {
         size_t n = st->available(); if (!n) { delay(1); continue; }
-        int r = st->read(job.data + job.len, n > (size_t)size - job.len ? (size_t)size - job.len : n); if (r > 0) { job.len += r; idle = millis(); }
+        int r = st->read(job.data + job.len, n > (size_t)size - job.len ? (size_t)size - job.len : n); if (r > 0) { job.len += r; idle = millis(); shelf::progress = (int)(job.len * 100 / size); }
       }
       if (job.len != (size_t)size) code = -3;
     }
@@ -532,6 +532,7 @@ inline bool service(bool quiet) {
   // one request a pass, so the loop can look for a touch before the next: the book's place and notes first, then
   // the shelf, then manga, the weather last
   if (cloud::service(true)) {}
+  else if (!fontpack::want.empty()) { fontpack::service(); news = true; }   // a font pack someone is waiting for, before the shelf
   else if (shelf::want) shelf::service();
   else if (manga::want) { manga::service(); if (manga::changed) { manga::changed = false; news = true; } }   // what is shown of it is drawn again
   else if (articles::want) { articles::service(); if (articles::changed) news = true; }   // the screen showing them clears the mark when it draws again

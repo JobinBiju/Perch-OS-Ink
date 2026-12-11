@@ -1,0 +1,158 @@
+#pragma once
+// Font packs: the typefaces Malayalam books are set in. Malayalam is shaped (a vowel sign drawn before its consonant,
+// conjuncts, chillus), so these fonts are drawn glyph by glyph: HarfBuzz (lib/harfbuzz) turns a run of text into glyph
+// ids and positions with the font's own tables, and the glyphs come from bitmaps kept by glyph id. tools/mlfont.py
+// makes the packs and gives their layout; each holds a regular and a bold, the regular at the reader's three text
+// sizes and the bold at those and the 40 px of chapter titles. There is no italic: italic is set upright.
+//
+// The packs are not in the firmware. Each is fetched from the service once, the first time it is wanted, to
+// <internal volume>/fonts/<id>.pfp:
+//   GET <url>/v1/fonts/<id>.pfp      the pack, as tools/mlfont.py writes it
+// One pack is loaded at a time, the one the open book (or else the library) is set in, whole into PSRAM. A pack is
+// downloaded content: every offset in it is checked before it is used.
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <string>
+#include <vector>
+#include <hb/hb.h>
+#include "../gfx/font.h"
+#include "../hal/hal.h"
+#include "shelf.h"
+#include "sync.h"
+
+namespace fontpack {
+
+struct Info { const char *id, *name, *size; };
+// the Malayalam typefaces, in the order the Font list shows them; `size` is what the list says before one is fetched
+static const Info ML[] = {{"manjari", "Manjari", "0.6 MB"}, {"anek", "Anek Malayalam", "0.5 MB"}, {"arima", "Arima", "0.9 MB"}, {"notoserif", "Noto Serif Malayalam", "0.4 MB"}};
+static constexpr int NML = sizeof ML / sizeof ML[0], ML_DEFAULT = 3;   // Noto Serif Malayalam until another is chosen
+
+struct Table { bool bold; Font f; };
+struct Pack {
+  std::string id; std::vector<uint8_t> data; hb_blob_t *blob[2] = {}; hb_face_t *face[2] = {}; std::vector<Table> t;
+  void clear() {
+    for (auto &x : t) if (x.f.shaper) hb_font_destroy((hb_font_t *)x.f.shaper);
+    for (int i = 0; i < 2; i++) { if (face[i]) hb_face_destroy(face[i]); if (blob[i]) hb_blob_destroy(blob[i]); face[i] = nullptr; blob[i] = nullptr; }
+    t.clear(); data.clear(); data.shrink_to_fit(); id.clear();
+  }
+};
+inline Pack pack;          // the one loaded
+inline int chosen = ML_DEFAULT;   // the Malayalam typeface chosen (cfg.mlFace), which the library's titles are drawn in too
+
+inline std::string root() { return std::string(hal::board().storage->root()) + "/fonts"; }   // where packs are kept
+inline std::string path(const char *id) { return root() + "/" + id + ".pfp"; }
+inline bool have(const char *id) { FILE *f = fopen(path(id).c_str(), "rb"); if (!f) return false; fclose(f); return true; }
+inline int find(const std::string &id) { for (int i = 0; i < NML; i++) if (id == ML[i].id) return i; return -1; }
+
+// ---- reading a pack ----
+inline uint16_t u16(const uint8_t *p) { return p[0] | p[1] << 8; }
+inline uint32_t u32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+// the pack in `d` is whole and every offset in it points inside it: then its tables are made
+inline bool parse(Pack &p) {
+  const std::vector<uint8_t> &d = p.data; size_t n = d.size();
+  if (n < 24 || memcmp(d.data(), "PFP1", 4)) return false;
+  int count = u16(&d[4]); if (count < 1 || count > 16 || 24 + 24 * (size_t)count > n) return false;
+  for (int w = 0; w < 2; w++) {
+    uint32_t off = u32(&d[8 + w * 8]), len = u32(&d[12 + w * 8]);
+    if (!len || off > n || len > n - off) return false;
+    p.blob[w] = hb_blob_create((const char *)d.data() + off, len, HB_MEMORY_MODE_READONLY, nullptr, nullptr);
+    p.face[w] = hb_face_create(p.blob[w], 0); if (!hb_face_get_glyph_count(p.face[w])) return false;
+  }
+  for (int i = 0; i < count; i++) {
+    const uint8_t *e = &d[24 + 24 * i]; bool bold = e[0] != 0; int px = u16(e + 2), glyphs = u16(e + 10);
+    uint32_t go = u32(e + 12), bo = u32(e + 16), bl = u32(e + 20);
+    if (px < 8 || px > 96 || !glyphs || go % 4 || go > n || (size_t)glyphs * sizeof(Glyph) > n - go || bo > n || bl > n - bo) return false;
+    const Glyph *g = (const Glyph *)(d.data() + go);
+    for (int k = 0; k < glyphs; k++) {   // in glyph id order, and every bitmap inside the pack's bitmaps
+      if (g[k].code != k || g[k].w > 4 * px || g[k].h > 4 * px) return false;
+      if ((uint64_t)g[k].off + (uint64_t)(g[k].w + 7) / 8 * g[k].h > bl) return false;
+    }
+    Table t{bold, {}}; t.f.px = px; t.f.ascent = (int16_t)u16(e + 4); t.f.descent = (int16_t)u16(e + 6); t.f.cap = (int16_t)u16(e + 8);
+    t.f.n = glyphs; t.f.g = g; t.f.bits = d.data() + bo;
+    hb_font_t *hf = hb_font_create(p.face[bold]); hb_font_set_scale(hf, px * 64, px * 64); t.f.shaper = hf;   // positions come out in 1/64 px
+    p.t.push_back(t);
+  }
+  return true;
+}
+
+// ---- shaping ----
+inline bool hasMalayalam(const char *s, const char *e = nullptr) {   // U+0D00..U+0D7F is E0 B4 xx and E0 B5 xx in UTF-8
+  for (; e ? s < e : *s; s++) if ((uint8_t)s[0] == 0xE0 && (e ? s + 1 < e : s[1]) && ((uint8_t)s[1] == 0xB4 || (uint8_t)s[1] == 0xB5)) return true;
+  return false;
+}
+inline int run(const Font &f, const char *s, const char *e, GlyphFn fn, void *ctx) {
+  static hb_buffer_t *buf = nullptr; if (!buf) buf = hb_buffer_create();
+  hb_buffer_clear_contents(buf); hb_buffer_add_utf8(buf, s, (int)(e - s), 0, (int)(e - s));
+  hb_buffer_guess_segment_properties(buf);   // Malayalam, or the Latin words and figures a Malayalam book also has
+  hb_shape((hb_font_t *)f.shaper, buf, nullptr, 0);
+  unsigned n = 0; const hb_glyph_info_t *gi = hb_buffer_get_glyph_infos(buf, &n); const hb_glyph_position_t *gp = hb_buffer_get_glyph_positions(buf, nullptr);
+  int pen = 0;
+  for (unsigned i = 0; i < n; i++) {
+    if (fn) fn(ctx, (uint16_t)gi[i].codepoint, (pen + gp[i].x_offset + 32) >> 6, (gp[i].y_offset + 32) >> 6);
+    pen += gp[i].x_advance;
+  }
+  return (pen + 32) >> 6;
+}
+
+// ---- the loaded pack's fonts ----
+// a pack's table nearest px in that weight (a regular asked for at 40 px gets the 32)
+inline const Font *fontIn(const Pack &p, int px, bool bold) {
+  const Font *best = nullptr; int bd = 1 << 30;
+  for (auto &t : p.t) if (t.bold == bold) { int d = t.f.px > px ? t.f.px - px : px - t.f.px; if (d < bd) { bd = d; best = &t.f; } }
+  return best;
+}
+inline const Font *font(int px, bool bold) { return fontIn(pack, px, bold); }
+inline bool load(const char *id);
+// an interface string with Malayalam in it (a book's title in the library) is drawn in the chosen typeface, if it is here
+inline const Font *alt(const Font &f, const char *s) {
+  if (!hasMalayalam(s)) return nullptr;
+  if (pack.id.empty() && (chosen < 0 || chosen >= NML || !load(ML[chosen].id))) { for (int i = 0; i < NML && pack.id.empty(); i++) load(ML[i].id); }   // any pack there is
+  return font(f.px, false);
+}
+// read the pack `id` into p; false (p empty) when it is missing or not a pack, which is then removed, to be fetched again
+inline bool readInto(Pack &p, const char *id) {
+  p.clear(); FILE *f = fopen(path(id).c_str(), "rb"); if (!f) return false;
+  fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+  bool ok = n > 0 && n <= 4 * 1024 * 1024; if (ok) { p.data.resize(n); ok = fread(p.data.data(), 1, n, f) == (size_t)n; } fclose(f);
+  if (!ok || !parse(p)) { p.clear(); remove(path(id).c_str()); return false; }
+  p.id = id; return true;
+}
+// make `id` the pack in use; false (and none loaded) when it is not here
+inline bool load(const char *id) { return pack.id == id || readInto(pack, id); }
+inline const bool hooked = (shapeRun = run, altFont = alt, true);   // the canvas shapes through these from the start
+// The Font list shows each typeface that is here in itself: the others are loaded beside the one in use while it is
+// open, and let go when it closes.
+inline std::vector<Pack *> previews;
+inline const Pack *preview(const char *id) {
+  if (pack.id == id) return &pack;
+  for (auto *p : previews) if (p->id == id) return p;
+  Pack *p = new Pack; if (!readInto(*p, id)) { delete p; return nullptr; }
+  previews.push_back(p); return p;
+}
+inline void dropPreviews() { for (auto *p : previews) { p->clear(); delete p; } previews.clear(); }
+
+// ---- fetching ----
+inline std::string want;      // the pack to fetch, or ""
+inline bool busy = false;     // fetching it now
+inline int failed = 0;        // the last fetch failed: 1 no answer (no Wi-Fi), 2 the service said no; cleared when one is asked for
+inline bool changed = false;  // a pack arrived or failed: the screen showing it draws again
+inline void get(const char *id) { if (have(id) || want == id) return; want = id; failed = 0; }
+// one request: the pack wanted, to a .part file renamed when whole and a pack
+inline void service() {
+  if (want.empty() || !shelf::fetch || !cloud::on()) return;
+  std::string id = want, dst = path(id.c_str()), part = dst + ".part"; mkdir(root().c_str(), 0755);
+  busy = true; shelf::progress = 0; int code = shelf::fetch(cloud::url + "/v1/fonts/" + id + ".pfp", cloud::key, part); busy = false; shelf::progress = -1;
+  bool ok = false;
+  if (code == 200) {   // whole and a pack, or thrown away
+    Pack test; FILE *f = fopen(part.c_str(), "rb");
+    if (f) { fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); if (n > 0 && n <= 4 * 1024 * 1024) { test.data.resize(n); ok = fread(test.data.data(), 1, n, f) == (size_t)n; } fclose(f); }
+    ok = ok && parse(test); test.clear();
+    if (ok) { remove(dst.c_str()); ok = !rename(part.c_str(), dst.c_str()); }   // the card will not rename onto a file that is there
+  }
+  if (!ok) remove(part.c_str());
+  if (want == id) want.clear();
+  failed = ok ? 0 : code <= 0 ? 1 : 2; changed = true;
+}
+
+}  // namespace fontpack

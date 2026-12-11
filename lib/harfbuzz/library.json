@@ -1,0 +1,6 @@
+{
+  "name": "harfbuzz",
+  "version": "15.2.0",
+  "description": "HarfBuzz 15.2.0 (MIT, see COPYING), only the files its one-file build uses; built by src/harfbuzz_perch.cc",
+  "build": { "srcFilter": ["+<harfbuzz_perch.cc>"], "flags": ["-w", "-Os", "-mtext-section-literals"] }
+}

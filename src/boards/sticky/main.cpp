@@ -701,7 +701,11 @@ static void mangaPrep() {
   files(); uint32_t t = millis(); bool did = manga::prepareOne(); if (millis() - t > 250) Serial.printf("slow: preparing a manga page took %lu ms\n", (unsigned long)(millis() - t));
   if (did) { lastActive = millis(); if (manga::changed) { manga::changed = false; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); } }
 }
-static void netPump() { uiStep(); static uint32_t at = 0; if (millis() - at >= 100) { at = millis(); mangaPrep(); } }   // a turn in every 100 ms, so the download keeps its pace
+static void netPump() {
+  uiStep(); static uint32_t at = 0; if (millis() - at >= 100) { at = millis(); mangaPrep(); }   // a turn in every 100 ms, so the download keeps its pace
+  static int quarter = -1; int q = fontpack::busy ? shelf::progress / 25 : -1;   // a font pack someone waits for: its bar moves a quarter at a time
+  if (q != quarter) { quarter = q; if (q >= 0) ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
+}
 void loop() {
   uint32_t now = millis();
   bool busy = now - lastActive < 6000 || shelf::want || manga::want || articles::want;

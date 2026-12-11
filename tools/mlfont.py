@@ -1,0 +1,101 @@
+# Make the Malayalam font packs the reader downloads: one file per typeface, build/fonts/<id>.pfp.
+# Usage: python3 tools/mlfont.py [id ...]      (default: every face in FACES)
+#
+# Malayalam is shaped (vowel signs drawn before their consonant, conjuncts, chillus), so the reader draws glyphs, not
+# characters: HarfBuzz on the device turns a run of text into glyph ids and positions with the font's own tables, and
+# the glyphs are drawn from bitmaps kept by glyph id. A pack holds both, for a regular and a bold weight:
+#   "PFP1", count (uint16), 0 (uint16)
+#   shaping tables of the regular and of the bold: offset, length (uint32 each, regular first): a TrueType file with
+#     its outlines and hinting taken out, for hb_face_create
+#   count entries of 24 bytes: bold (uint8), 0 (uint8), px (uint16), ascent, descent, cap (int16), glyphs (uint16),
+#     offset of the glyph table, offset and length of the bitmaps (uint32)
+#   each glyph table: one 16-byte record per glyph id in order, as struct Glyph in src/gfx/font.h (code = glyph id,
+#     advance, dx, dy, w, h, bitmap offset), 4-byte aligned; the bitmaps 1-bit, rows padded to whole bytes.
+# All little-endian. Glyphs are drawn smooth, as fontgen.py's "@smooth": antialiased at four times the size and cut at
+# half ink. There is no italic: italic text is set upright, and bold italic in the bold.
+import os, sys, struct, io, tempfile
+from PIL import Image, ImageDraw, ImageFont
+from fontTools.ttLib import TTFont
+from fontTools.varLib import instancer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FONTS = os.path.join(ROOT, "fonts")
+OUT = os.path.join(ROOT, "build", "fonts")
+# id: name, regular file, bold file (the same variable file for both, at weights 400 and 700)
+FACES = {
+    "manjari": ("Manjari", "Manjari-Regular.ttf", "Manjari-Bold.ttf"),
+    "anek": ("Anek Malayalam", "AnekMalayalam[wdth,wght].ttf", "AnekMalayalam[wdth,wght].ttf"),
+    "arima": ("Arima", "Arima[wght].ttf", "Arima[wght].ttf"),
+    "notoserif": ("Noto Serif Malayalam", "NotoSerifMalayalam[wght].ttf", "NotoSerifMalayalam[wght].ttf"),
+}
+SIZES = {False: (22, 26, 32), True: (22, 26, 32, 40)}   # reader text small, medium, large; bold also the 40 px chapter titles
+PUA = 0xE000   # glyph id g is drawn through a copy of the font that maps U+E000 + g to it
+
+def instance(path, weight):
+    f = TTFont(path)
+    if "fvar" in f:
+        axes = {a.axisTag: (weight if a.axisTag == "wght" else a.defaultValue) for a in f["fvar"].axes}
+        f = instancer.instantiateVariableFont(f, axes)
+    return f
+
+def shaping(f):   # the tables HarfBuzz shapes with: no outlines, hints or names
+    g = TTFont(io.BytesIO(save(f)))
+    for t in ("glyf", "loca", "gvar", "CFF ", "CFF2", "fpgm", "prep", "cvt ", "gasp", "hdmx", "LTSH", "VDMX", "DSIG", "name", "STAT", "meta", "kern", "vhea", "vmtx", "MVAR", "HVAR"):
+        if t in g: del g[t]
+    g["post"].formatType = 3.0
+    return save(g)
+
+def save(f):
+    b = io.BytesIO(); f.save(b); return b.getvalue()
+
+def drawable(f):   # a copy whose cmap reaches every glyph id through the private use area
+    g = TTFont(io.BytesIO(save(f))); order = g.getGlyphOrder()
+    for t in g["cmap"].tables:
+        if t.isUnicode(): t.cmap.update({PUA + i: n for i, n in enumerate(order)})
+    path = tempfile.mktemp(suffix=".ttf"); g.save(path); return path, len(order)
+
+def pack(img):
+    w, h = img.size; px = img.load(); out = bytearray()
+    for y in range(h):
+        for x0 in range(0, w, 8):
+            b = 0
+            for i in range(8): b = (b << 1) | (1 if x0 + i < w and px[x0 + i, y] >= 128 else 0)
+            out.append(b)
+    return bytes(out)
+
+def table(path, n, px):
+    font, big = ImageFont.truetype(path, px), ImageFont.truetype(path, px * 4)
+    pad = px * 2; base = int(pad * 1.5); glyphs, bits = [], bytearray()
+    for gid in range(n):
+        ch = chr(PUA + gid); adv = max(0, round(font.getlength(ch)))
+        img = Image.new("L", (px * 16, px * 16), 0); ImageDraw.Draw(img).text((pad * 4, base * 4), ch, font=big, fill=255, anchor="ls")
+        img = img.reduce(4).point(lambda v: 255 if v >= 128 else 0); box = img.getbbox()
+        if not box: glyphs.append((gid, adv, 0, 0, 0, 0, 0)); continue
+        glyphs.append((gid, adv, box[0] - pad, base - box[1], box[2] - box[0], box[3] - box[1], len(bits))); bits += pack(img.crop(box))
+    ascent, descent = font.getmetrics()
+    return ascent, descent, glyphs, bytes(bits)
+
+def build(fid):
+    name, reg, bold = FACES[fid]; shapes, tables = [], []
+    for heavy, file in ((False, reg), (True, bold)):
+        f = instance(os.path.join(FONTS, file), 700 if heavy else 400); shapes.append(shaping(f))
+        path, n = drawable(f); cmap = f.getBestCmap(); h = cmap.get(ord("H")); order = f.getGlyphOrder(); hid = order.index(h) if h else 0
+        for px in SIZES[heavy]:
+            ascent, descent, glyphs, bits = table(path, n, px); cap = glyphs[hid][5] if hid else px * 7 // 10
+            tables.append((heavy, px, ascent, descent, cap, glyphs, bits)); print(f"{fid:10s} {'bold' if heavy else 'regular':7s} {px:2d} px  {n:4d} glyphs  {len(bits):7d} bitmap bytes")
+        os.remove(path)
+    head = 8 + 16 + 24 * len(tables); body = bytearray(); offs = []
+    def put(b, align=4):
+        while (head + len(body)) % align: body.append(0)
+        o = head + len(body); body.extend(b); return o
+    so = [(put(s), len(s)) for s in shapes]; entries = []
+    for heavy, px, ascent, descent, cap, glyphs, bits in tables:
+        go = put(b"".join(struct.pack("<HHhhHHI", *g) for g in glyphs)); bo = put(bits, 1)
+        entries.append(struct.pack("<BBHhhhHIII", heavy, 0, px, ascent, descent, cap, len(glyphs), go, bo, len(bits)))
+    data = b"PFP1" + struct.pack("<HH", len(tables), 0) + struct.pack("<IIII", so[0][0], so[0][1], so[1][0], so[1][1]) + b"".join(entries) + bytes(body)
+    os.makedirs(OUT, exist_ok=True); dst = os.path.join(OUT, fid + ".pfp")
+    with open(dst, "wb") as o: o.write(data)
+    print(f"{dst}: {len(data)} bytes")
+
+if __name__ == "__main__":
+    for fid in sys.argv[1:] or FACES: build(fid)
