@@ -209,7 +209,7 @@ inline bool isMalayalam(const char *p, const char *e) {
 inline bool mlReady() { return bk.ml && fontpack::pack.id == fontpack::ML[mlId()].id; }
 inline const Font *mlFont(int px, bool bold) { return mlReady() ? fontpack::font(px, bold) : nullptr; }
 // load the chosen pack for a Malayalam book, and when it is not here ask for it (`ask`); true when it is ready
-inline bool mlUse(bool ask = true) { if (!bk.ml) return false; fontpack::chosen = mlId(); const char *id = fontpack::ML[mlId()].id; if (fontpack::load(id)) return true; if (ask) fontpack::get(id); return false; }
+inline bool mlUse(bool ask = true) { if (!bk.ml) return false; const char *id = fontpack::ML[mlId()].id; if (fontpack::load(id)) return true; if (ask) fontpack::get(id); return false; }
 // what the layout was made for: the Latin typeface, or the Malayalam one and whether it was there yet
 inline int familyId() { return bk.ml ? 100 + mlId() * 2 + (mlReady() ? 1 : 0) : faceId(); }
 
@@ -255,8 +255,23 @@ inline std::vector<std::string> wrapTitle(const std::string &t, const Font &f, i
 
 // ---- line breaking ----
 struct Frag { const char *s, *e; int w; bool word, hyph; uint8_t style; };   // word: a space precedes it; hyph: a soft hyphen follows it
+// a cut between codepoints a and b would split a Malayalam letter: b is a vowel sign, a sign or a joiner, or a is a
+// virama (the consonant after it joins it) or a joiner
+inline bool joins(uint32_t a, uint32_t b) {
+  auto dep = [](uint32_t c) { return (c >= 0xD00 && c <= 0xD03) || (c >= 0xD3B && c <= 0xD4D && c != 0xD3D) || c == 0xD57 || c == 0xD62 || c == 0xD63 || c == 0x200C || c == 0x200D; };
+  return dep(b) || a == 0xD4D || a == 0x200C || a == 0x200D;
+}
 inline void pushFrag(std::vector<Frag> &fr, const char *s, const char *e, bool word, bool hyph, uint8_t style, int size, int maxw) {
   int w = runWidth(s, e, size, style); const Font &f = face(size, style);
+  if (f.shaper) {   // shaped: a word wider than the line is cut only between letters; with no such place that fits, it overflows
+    while (w > maxw) {
+      const char *q = s, *fit = nullptr; uint32_t prev = 0;
+      while (q < e) { const char *n = q; uint32_t cp = utf8Next(n, e); if (q > s && !joins(prev, cp)) { if (runWidth(s, q, size, style) > maxw) break; fit = q; } prev = cp; q = n; }
+      if (!fit) break;
+      fr.push_back({s, fit, runWidth(s, fit, size, style), word, false, style}); word = false; s = fit; w = runWidth(s, e, size, style);
+    }
+    fr.push_back({s, e, w, word, hyph, style}); return;
+  }
   while (w > maxw && e - s > 1) {   // a word wider than the line: cut it at a codepoint boundary
     const char *q = s, *fit = s; int ww = 0;
     while (q < e) { const char *n = q; uint32_t cp = utf8Next(n, e); int a = cp == 0xAD ? 0 : adv(f, cp); if (ww + a > maxw && q > s) break; ww += a; q = n; fit = q; }

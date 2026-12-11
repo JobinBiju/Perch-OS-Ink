@@ -704,7 +704,7 @@ static void mangaPrep() {
 static void netPump() {
   uiStep(); static uint32_t at = 0; if (millis() - at >= 100) { at = millis(); mangaPrep(); }   // a turn in every 100 ms, so the download keeps its pace
   static int quarter = -1; int q = fontpack::busy ? shelf::progress / 25 : -1;   // a font pack someone waits for: its bar moves a quarter at a time
-  if (q != quarter) { quarter = q; if (q >= 0) ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }
+  if (q != quarter) { quarter = q; if (q >= 0 && (ui::top() == &reader::pageScreen || ui::top() == &reader::fontsScreen)) ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }   // only the screens that show it
 }
 void loop() {
   uint32_t now = millis();

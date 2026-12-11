@@ -8,31 +8,46 @@ set -e
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 is() { [ "$1" = "$2" ] || { echo "malayalam test: $3: expected \"$2\", got \"$1\""; exit 1; }; }
 field() { echo "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | tail -1; }
-for f in manjari anek arima notoserif; do [ -s build/fonts/$f.pfp ] || { echo "malayalam test: build/fonts/$f.pfp is missing: make mlfonts"; exit 1; }; done
+V=$(sed -n 's/.*int VERSION = \([0-9]*\);.*/\1/p' src/sys/fontpack.h); is "$V" "$(sed -n 's/^VERSION = //p' tools/mlfont.py)" "the device and tools/mlfont.py agree on the pack version"
+for f in manjari anek arima notoserif; do [ -s build/fonts/$f.v$V.pfp ] || { echo "malayalam test: build/fonts/$f.v$V.pfp is missing: make mlfonts"; exit 1; }; done
 # a sample book of our own words, a chapter of six paragraphs
 P='കേരളത്തിലെ ജനങ്ങൾ മലയാളം സംസാരിക്കുന്നു. ക്ഷേത്രത്തിൽ നിന്ന് കൊണ്ടുവന്ന പൂക്കൾ അമ്മ മേശപ്പുറത്ത് വെച്ചു. രാവിലെ മുതൽ മഴ പെയ്യുന്നുണ്ടായിരുന്നു.'
-mkdir -p "$T/root/books" "$T/cloud/fonts"; cp build/fonts/*.pfp "$T/cloud/fonts/"
+mkdir -p "$T/root/books" "$T/root/fonts" "$T/cloud/fonts"; cp build/fonts/*.v$V.pfp "$T/cloud/fonts/"; echo old > "$T/root/fonts/notoserif.v0.pfp"
 { printf '\002മഴക്കാലത്തെ ഓർമ്മകൾ\nPerch\n\0011 ഒന്നാം അദ്ധ്യായം\n'; for i in 1 2 3 4 5 6; do printf '%s\n' "$P"; done; } > "$T/root/books/ml.txt"
 M="$SIM -root $T/root -keep -cloud $T/cloud"; OPEN="open:books tap:200,200"
 # the first Malayalam book on a device fetches Noto Serif Malayalam, once, and is set in it
 B=$($M $OPEN book); is "$(field "$B" face)" 107 "a Malayalam book is set in Noto Serif Malayalam once it is fetched"
-is "$(cat "$T/cloud/fonts/fetched.log")" "/v1/fonts/notoserif.pfp" "only the pack wanted is fetched"
-cmp -s "$T/root/fonts/notoserif.pfp" build/fonts/notoserif.pfp || { echo "malayalam test: the pack is kept whole"; exit 1; }
+is "$(cat "$T/cloud/fonts/fetched.log")" "/v1/fonts/notoserif.v$V.pfp" "only the pack wanted is fetched"
+cmp -s "$T/root/fonts/notoserif.v$V.pfp" build/fonts/notoserif.v$V.pfp || { echo "malayalam test: the pack is kept whole"; exit 1; }
+[ ! -e "$T/root/fonts/notoserif.v0.pfp" ] || { echo "malayalam test: a pack of another version is dropped"; exit 1; }
 [ "$(field "$B" page | cut -d/ -f2)" -ge 2 ] || { echo "malayalam test: the chapter is laid out over pages"; exit 1; }
 $M $OPEN book >/dev/null; is "$(wc -l < "$T/cloud/fonts/fetched.log" | tr -d ' ')" 1 "a pack on the device is not fetched again"
+# the Latin typeface is set to Lexend first, in the Latin sample book, so the Malayalam choice is seen to be its own
+cp sim-data/flash/books/welcome.txt "$T/root/books/"; is "$(field "$($M open:books tap:600,200 tap:400,240 tap:680,140 tap:600,312 key:next book)" face)" 6 "Lexend for the Latin book"
+rm "$T/root/books/welcome.txt"
 # the Font list: a tap on Anek Malayalam (the second row) fetches it and chooses it, and the choice is remembered
 is "$(field "$($M $OPEN tap:400,240 tap:680,140 tap:400,232 book)" face)" 103 "the list fetches a typeface and chooses it"
 is "$(field "$($M $OPEN book)" face)" 103 "the Malayalam typeface is remembered"
-mkdir -p "$T/r4/books"; cp sim-data/flash/books/welcome.txt "$T/r4/books/"; cp -R "$T/root/fonts" "$T/root/perch.cfg"* "$T/r4/" 2>/dev/null || true
-is "$(field "$($SIM -root $T/r4 -keep -cloud $T/cloud $OPEN book)" face)" 0 "a Latin book keeps its own typeface"
+cp sim-data/flash/books/welcome.txt "$T/root/books/"; is "$(field "$($M open:books tap:600,200 book)" face)" 6 "the Latin book keeps Lexend"
+rm "$T/root/books/welcome.txt"
 # a pack the service cannot give: the book waits, says why, and a tap asks again
 mkdir -p "$T/r2/books"; cp "$T/root/books/ml.txt" "$T/r2/books/"; M2="$SIM -root $T/r2 -keep -cloud $T/cloud"
 echo 503 > "$T/cloud/fonts-down"; is "$(field "$($M2 $OPEN book)" face)" 106 "no pack: the book is not set"
-[ ! -e "$T/r2/fonts/notoserif.pfp" ] && [ ! -e "$T/r2/fonts/notoserif.pfp.part" ] || { echo "malayalam test: a failed fetch leaves nothing behind"; exit 1; }
+[ ! -e "$T/r2/fonts/notoserif.v$V.pfp" ] && [ ! -e "$T/r2/fonts/notoserif.v$V.pfp.part" ] || { echo "malayalam test: a failed fetch leaves nothing behind"; exit 1; }
 rm "$T/cloud/fonts-down"; is "$(field "$($M2 $OPEN tap:400,240 book)" face)" 107 "a tap on the page asks again"
 # a file that is not a pack is thrown away, not kept as one
-mkdir -p "$T/r3/books" "$T/c3/fonts"; cp "$T/root/books/ml.txt" "$T/r3/books/"; head -c 4096 /dev/urandom > "$T/c3/fonts/notoserif.pfp"
-printf 'PFP1\001\000\000\000\377\377\377\377\377\377\377\377' > "$T/c3/fonts/anek.pfp"
+mkdir -p "$T/r3/books" "$T/c3/fonts"; cp "$T/root/books/ml.txt" "$T/r3/books/"; head -c 4096 /dev/urandom > "$T/c3/fonts/notoserif.v$V.pfp"
 is "$(field "$($SIM -root $T/r3 -keep -cloud $T/c3 $OPEN book)" face)" 106 "a broken pack is not used"
-[ ! -e "$T/r3/fonts/notoserif.pfp" ] || { echo "malayalam test: a broken pack is not kept"; exit 1; }
+[ ! -e "$T/r3/fonts/notoserif.v$V.pfp" ] || { echo "malayalam test: a broken pack is not kept"; exit 1; }
+printf 'PFP1\001\000\000\000\377\377\377\377\377\377\377\377' > "$T/c3/fonts/notoserif.v$V.pfp"   # a header that points outside the file
+is "$(field "$($SIM -root $T/r3 -keep -cloud $T/c3 $OPEN tap:400,240 book)" face)" 106 "nor one whose offsets point outside it"
+# one word far wider than a line, at the large size: laid out over lines, cut only between letters
+mkdir -p "$T/r5/books"; cp -R "$T/root/fonts" "$T/r5/"; W='ക്ഷേത്രത്തിൽനിന്ന്കൊണ്ടുവന്നപൂക്കൾമേശപ്പുറത്ത്വെച്ചുകേരളത്തിലെജനങ്ങൾമലയാളംസംസാരിക്കുന്നുരാവിലെമുതൽമഴപെയ്യുന്നുണ്ടായിരുന്നു'
+{ printf 'Long
+Perch
+1 Long
+'; printf '%s %s
+' "$P" "$W"; } > "$T/r5/books/long.txt"
+B=$($SIM -root $T/r5 -keep -cloud $T/cloud open:books tap:200,200 tap:400,240 tap:710,190 key:next book); is "$(field "$B" face) $(field "$B" size)" "107 2" "a very long word at the large size"
+is "$(field "$B" split)" "" "no line starts inside a letter"
 echo "malayalam: ok"

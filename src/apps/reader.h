@@ -176,8 +176,11 @@ struct Page : Screen {
   }
   // A Malayalam book before its font is here: the page says the font is on its way, or why it is not, and a tap asks again
   void fontWait() {
-    int cy = H() / 2; const char *why = !cloud::on() ? "The font comes from Perch Cloud" : fontpack::failed == 1 ? "No Wi-Fi" : fontpack::failed ? "Couldn't download the font" : nullptr;
-    if (why) { text(F24, W() / 2, cy - 18, why, CENTER); if (cloud::on()) text(F22, W() / 2, cy + 22, "Tap to try again", CENTER); return; }
+    int cy = H() / 2; const char *id = fontpack::ML[book::mlId()].id; fontpack::State s = fontpack::state(id);
+    if (s == fontpack::IDLE && cloud::on()) { fontpack::get(id); s = fontpack::state(id); }   // not asked for yet (or a broken pack was dropped): asked now
+    if (!cloud::on()) { text(F24, W() / 2, cy, "The font comes from Perch Cloud", CENTER); return; }
+    if (s == fontpack::NO_WIFI) { text(F24, W() / 2, cy, "No Wi-Fi", CENTER); return; }   // fetched as soon as it is back
+    if (s == fontpack::FAILED) { text(F24, W() / 2, cy - 18, fontpack::failed == 1 ? "No Wi-Fi" : "Couldn't download the font", CENTER); text(F22, W() / 2, cy + 22, "Tap to try again", CENTER); return; }
     text(F24, W() / 2, cy - 18, "Downloading font\xE2\x80\xA6", CENTER);
     bar(W() / 2 - 80, cy + 22, 160, fontpack::busy && shelf::progress > 0 ? shelf::progress / 25 * 25 : 0);   // in quarters, so the page is drawn again only a few times
   }
@@ -325,7 +328,7 @@ struct Page : Screen {
     return false;
   }
   bool onEvent(const Event &e) override {
-    if (bk.ml && !book::mlReady() && e.type == Ev::Tap && e.y > 56) { if (fontpack::failed) { book::mlUse(); invalidate(); } return true; }   // no font yet: nothing to turn or select
+    if (bk.ml && !book::mlReady() && e.type == Ev::Tap && e.y > 56) { if (fontpack::state(fontpack::ML[book::mlId()].id) == fontpack::FAILED) { book::mlUse(); invalidate(); } return true; }   // no font yet: nothing to turn or select
     if (selecting() && selectEvent(e)) return true;
     if (e.type == Ev::LongPress) {   // hold a word: select it, or the highlight it is part of
       book::Range w = book::wordAt(e.x, e.y); if (w.empty()) return true;
@@ -523,6 +526,14 @@ struct Fonts : Paged {
   void onBack() override { fontpack::dropPreviews(); }
   bool busy() override { return failRow >= 0; }
   void work() override { if (failRow >= 0 && hal::ms() - failAt >= 4000) { failRow = -1; invalidate(); } }   // the size comes back
+  bool onEvent(const Event &e) override {   // a fetch that ended: the font is chosen, or its row says why not
+    if (e.type == Ev::Tick && ml() && fetching >= 0) {
+      const char *id = fontpack::ML[fetching].id; fontpack::State s = fontpack::state(id);
+      if (s == fontpack::HERE) { int i = fetching; fetching = -1; choose(i); return true; }
+      if (s == fontpack::FAILED) { failRow = fetching; failWhy = fontpack::failed; failAt = hal::ms(); fetching = -1; invalidate(); }
+    }
+    return Paged::onEvent(e);
+  }
   void choose(int i) {   // set it, lay the chapter out again at the same place, and go back to the menu
     if (ml()) { cfg.mlFace = i; book::mlUse(false); } else cfg.bookFace = i;
     book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page)); store::saveSettings(); fontpack::dropPreviews(); pop();
@@ -538,6 +549,7 @@ struct Fonts : Paged {
       else {
         text(F24, r.x + 24, nameY, fit(F24, in.name, p ? r.w - 48 : 384));
         if (k == failRow) text(F22, sx, sy, failWhy == 1 ? "No Wi-Fi" : "Couldn't download");
+        else if (fontpack::state(in.id) == fontpack::NO_WIFI) text(F22, sx, sy, "No Wi-Fi");   // fetched once it is back
         else if (fontpack::want == in.id) { bar(sx, sy, 120, fontpack::busy && shelf::progress > 0 ? shelf::progress / 25 * 25 : 0); text(F22, sx + 132, sy, "Downloading\xE2\x80\xA6"); }
         else { text(F22, sx, sy, in.size); icon(IC28, mark, r.y + r.h / 2, IC_DOWNLOAD); }
       }
@@ -546,13 +558,7 @@ struct Fonts : Paged {
   }
   void draw() override {
     clamp(); cv.clear(); statusBar(); navHeader("Font");
-    if (ml()) {   // a fetch that ended since: the font is chosen, or the row says why not
-      if (fetching >= 0 && fontpack::want != fontpack::ML[fetching].id) {
-        if (fontpack::have(fontpack::ML[fetching].id)) { int i = fetching; fetching = -1; choose(i); return; }
-        failRow = fetching; failWhy = fontpack::failed; failAt = hal::ms(); fetching = -1;
-      }
-      drawMl(); return;
-    }
+    if (ml()) { drawMl(); return; }
     int per = perPage(), n = count(), now = book::faceId();
     for (int k = 0; k < per && page * per + k < n; k++) {
       int c = page * per + k; Rect r = slot(k); int cy = r.y + FROW / 2; bool cur = c == now; const Font &f = *book::FACES[c].f[1][cur ? 2 : 0];

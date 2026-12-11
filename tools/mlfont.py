@@ -1,4 +1,6 @@
-# Make the Malayalam font packs the reader downloads: one file per typeface, build/fonts/<id>.pfp.
+# Make the Malayalam font packs the reader downloads: one file per typeface, build/fonts/<id>.v<VERSION>.pfp.
+# VERSION is in the name so a changed pack reaches devices that have the old one: raise it here and in
+# src/sys/fontpack.h together, and a device fetches the new file and drops the old.
 # Usage: python3 tools/mlfont.py [id ...]      (default: every face in FACES)
 #
 # Malayalam is shaped (vowel signs drawn before their consonant, conjuncts, chillus), so the reader draws glyphs, not
@@ -21,6 +23,7 @@ from fontTools.varLib import instancer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONTS = os.path.join(ROOT, "fonts")
 OUT = os.path.join(ROOT, "build", "fonts")
+VERSION = 1
 # id: name, regular file, bold file (the same variable file for both, at weights 400 and 700)
 FACES = {
     "manjari": ("Manjari", "Manjari-Regular.ttf", "Manjari-Bold.ttf"),
@@ -38,9 +41,9 @@ def instance(path, weight):
         f = instancer.instantiateVariableFont(f, axes)
     return f
 
-def shaping(f):   # the tables HarfBuzz shapes with: no outlines, hints or names
+def shaping(f):   # the tables HarfBuzz shapes with, and the names, which carry the copyright and licence; no outlines or hints
     g = TTFont(io.BytesIO(save(f)))
-    for t in ("glyf", "loca", "gvar", "CFF ", "CFF2", "fpgm", "prep", "cvt ", "gasp", "hdmx", "LTSH", "VDMX", "DSIG", "name", "STAT", "meta", "kern", "vhea", "vmtx", "MVAR", "HVAR"):
+    for t in ("glyf", "loca", "gvar", "CFF ", "CFF2", "fpgm", "prep", "cvt ", "gasp", "hdmx", "LTSH", "VDMX", "DSIG", "STAT", "meta", "kern", "vhea", "vmtx", "MVAR", "HVAR"):
         if t in g: del g[t]
     g["post"].formatType = 3.0
     return save(g)
@@ -93,7 +96,7 @@ def build(fid):
         go = put(b"".join(struct.pack("<HHhhHHI", *g) for g in glyphs)); bo = put(bits, 1)
         entries.append(struct.pack("<BBHhhhHIII", heavy, 0, px, ascent, descent, cap, len(glyphs), go, bo, len(bits)))
     data = b"PFP1" + struct.pack("<HH", len(tables), 0) + struct.pack("<IIII", so[0][0], so[0][1], so[1][0], so[1][1]) + b"".join(entries) + bytes(body)
-    os.makedirs(OUT, exist_ok=True); dst = os.path.join(OUT, fid + ".pfp")
+    os.makedirs(OUT, exist_ok=True); dst = os.path.join(OUT, f"{fid}.v{VERSION}.pfp")
     with open(dst, "wb") as o: o.write(data)
     print(f"{dst}: {len(data)} bytes")
 

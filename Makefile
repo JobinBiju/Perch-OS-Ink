@@ -5,7 +5,8 @@ SIM := build/sim
 SRC := $(shell find src -name '*.h' -o -name '*.cpp')
 
 HB := build/harfbuzz.o
-FONTPACKS := $(addprefix build/fonts/,$(addsuffix .pfp,manjari anek arima notoserif))
+PACKV := $(shell sed -n 's/^VERSION = //p' tools/mlfont.py)
+FONTPACKS := $(addprefix build/fonts/,$(addsuffix .v$(PACKV).pfp,manjari anek arima notoserif))
 
 $(HB): lib/harfbuzz/src/harfbuzz_perch.cc
 	@mkdir -p build
@@ -17,7 +18,7 @@ $(SIM): $(SRC) $(HB)
 
 # the Malayalam font packs the reader downloads (tools/mlfont.py); the service hands out these files
 mlfonts: $(FONTPACKS)
-build/fonts/%.pfp: tools/mlfont.py
+build/fonts/%.v$(PACKV).pfp: tools/mlfont.py
 	python3 tools/mlfont.py $*
 
 sim: $(SIM)

@@ -6,19 +6,22 @@
 // sizes and the bold at those and the 40 px of chapter titles. There is no italic: italic is set upright.
 //
 // The packs are not in the firmware. Each is fetched from the service once, the first time it is wanted, to
-// <internal volume>/fonts/<id>.pfp:
-//   GET <url>/v1/fonts/<id>.pfp      the pack, as tools/mlfont.py writes it
+// <internal volume>/fonts/<id>.v<VERSION>.pfp:
+//   GET <url>/v1/fonts/<id>.v<VERSION>.pfp      the pack, as tools/mlfont.py writes it
+// VERSION goes up with a changed pack (here and in tools/mlfont.py): the new file is fetched and the old one dropped.
 // One pack is loaded at a time, the one the open book (or else the library) is set in, whole into PSRAM. A pack is
 // downloaded content: every offset in it is checked before it is used.
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <dirent.h>
 #include <string>
 #include <vector>
 #include <hb/hb.h>
 #include "../gfx/font.h"
 #include "../hal/hal.h"
 #include "shelf.h"
+#include "state.h"
 #include "sync.h"
 
 namespace fontpack {
@@ -27,6 +30,7 @@ struct Info { const char *id, *name, *size; };
 // the Malayalam typefaces, in the order the Font list shows them; `size` is what the list says before one is fetched
 static const Info ML[] = {{"manjari", "Manjari", "0.6 MB"}, {"anek", "Anek Malayalam", "0.5 MB"}, {"arima", "Arima", "0.9 MB"}, {"notoserif", "Noto Serif Malayalam", "0.4 MB"}};
 static constexpr int NML = sizeof ML / sizeof ML[0], ML_DEFAULT = 3;   // Noto Serif Malayalam until another is chosen
+static constexpr int VERSION = 1;
 
 struct Table { bool bold; Font f; };
 struct Pack {
@@ -38,10 +42,10 @@ struct Pack {
   }
 };
 inline Pack pack;          // the one loaded
-inline int chosen = ML_DEFAULT;   // the Malayalam typeface chosen (cfg.mlFace), which the library's titles are drawn in too
+inline int chosen() { return cfg.mlFace < 0 || cfg.mlFace >= NML ? ML_DEFAULT : cfg.mlFace; }   // the library's titles are drawn in it too
 
 inline std::string root() { return std::string(hal::board().storage->root()) + "/fonts"; }   // where packs are kept
-inline std::string path(const char *id) { return root() + "/" + id + ".pfp"; }
+inline std::string path(const char *id) { return root() + "/" + id + ".v" + std::to_string(VERSION) + ".pfp"; }
 inline bool have(const char *id) { FILE *f = fopen(path(id).c_str(), "rb"); if (!f) return false; fclose(f); return true; }
 inline int find(const std::string &id) { for (int i = 0; i < NML; i++) if (id == ML[i].id) return i; return -1; }
 
@@ -84,12 +88,13 @@ inline bool hasMalayalam(const char *s, const char *e = nullptr) {   // U+0D00..
 inline int run(const Font &f, const char *s, const char *e, GlyphFn fn, void *ctx) {
   static hb_buffer_t *buf = nullptr; if (!buf) buf = hb_buffer_create();
   hb_buffer_clear_contents(buf); hb_buffer_add_utf8(buf, s, (int)(e - s), 0, (int)(e - s));
-  hb_buffer_guess_segment_properties(buf);   // Malayalam, or the Latin words and figures a Malayalam book also has
+  if (hasMalayalam(s, e)) hb_buffer_set_script(buf, HB_SCRIPT_MALAYALAM);   // "Ch 1 · <title>" too: a run with any Malayalam is shaped as Malayalam
+  hb_buffer_guess_segment_properties(buf);   // else the Latin words and figures a Malayalam book also has
   hb_shape((hb_font_t *)f.shaper, buf, nullptr, 0);
   unsigned n = 0; const hb_glyph_info_t *gi = hb_buffer_get_glyph_infos(buf, &n); const hb_glyph_position_t *gp = hb_buffer_get_glyph_positions(buf, nullptr);
   int pen = 0;
   for (unsigned i = 0; i < n; i++) {
-    if (fn) fn(ctx, (uint16_t)gi[i].codepoint, (pen + gp[i].x_offset + 32) >> 6, (gp[i].y_offset + 32) >> 6);
+    if (fn && gi[i].codepoint) fn(ctx, (uint16_t)gi[i].codepoint, (pen + gp[i].x_offset + 32) >> 6, (gp[i].y_offset + 32) >> 6);   // glyph 0: a character the font lacks, left out rather than drawn as a box
     pen += gp[i].x_advance;
   }
   return (pen + 32) >> 6;
@@ -107,7 +112,7 @@ inline bool load(const char *id);
 // an interface string with Malayalam in it (a book's title in the library) is drawn in the chosen typeface, if it is here
 inline const Font *alt(const Font &f, const char *s) {
   if (!hasMalayalam(s)) return nullptr;
-  if (pack.id.empty() && (chosen < 0 || chosen >= NML || !load(ML[chosen].id))) { for (int i = 0; i < NML && pack.id.empty(); i++) load(ML[i].id); }   // any pack there is
+  if (pack.id.empty() && !load(ML[chosen()].id)) { for (int i = 0; i < NML && pack.id.empty(); i++) load(ML[i].id); }   // any pack there is
   return font(f.px, false);
 }
 // read the pack `id` into p; false (p empty) when it is missing or not a pack, which is then removed, to be fetched again
@@ -135,14 +140,34 @@ inline void dropPreviews() { for (auto *p : previews) { p->clear(); delete p; } 
 // ---- fetching ----
 inline std::string want;      // the pack to fetch, or ""
 inline bool busy = false;     // fetching it now
-inline int failed = 0;        // the last fetch failed: 1 no answer (no Wi-Fi), 2 the service said no; cleared when one is asked for
+inline std::string failedId;  // the last pack whose fetch failed, and why: 1 no answer, 2 the service said no or sent no pack
+inline int failed = 0;
 inline bool changed = false;  // a pack arrived or failed: the screen showing it draws again
-inline void get(const char *id) { if (have(id) || want == id) return; want = id; failed = 0; }
+// packs of another version, or left half-fetched: gone, so the space is not taken twice
+inline void tidy() {
+  DIR *d = opendir(root().c_str()); if (!d) return; std::vector<std::string> old;
+  while (dirent *e = readdir(d)) {
+    std::string n = e->d_name; if (n == "." || n == "..") continue; bool cur = false;
+    for (int i = 0; i < NML; i++) if (root() + "/" + n == path(ML[i].id)) cur = true;
+    if (!cur) old.push_back(root() + "/" + n);
+  }
+  closedir(d); for (auto &p : old) remove(p.c_str());
+}
+inline void get(const char *id) { if (have(id) || want == id) return; if (want.empty()) tidy(); want = id; if (failedId == id) { failedId.clear(); failed = 0; } }
+// What a pack is doing, for the page and the Font list to say: here, on its way, waiting for Wi-Fi, failed (and why:
+// failed is 1 or 2), or nothing (not asked for)
+enum State { HERE, FETCHING, NO_WIFI, FAILED, IDLE };
+inline State state(const char *id) {
+  if (have(id)) return HERE;
+  if (failedId == id) return FAILED;
+  if (want == id) return st.wifi || busy ? FETCHING : NO_WIFI;
+  return IDLE;
+}
 // one request: the pack wanted, to a .part file renamed when whole and a pack
 inline void service() {
   if (want.empty() || !shelf::fetch || !cloud::on()) return;
   std::string id = want, dst = path(id.c_str()), part = dst + ".part"; mkdir(root().c_str(), 0755);
-  busy = true; shelf::progress = 0; int code = shelf::fetch(cloud::url + "/v1/fonts/" + id + ".pfp", cloud::key, part); busy = false; shelf::progress = -1;
+  busy = true; shelf::progress = 0; int code = shelf::fetch(cloud::url + "/v1/fonts/" + dst.substr(dst.find_last_of('/') + 1), cloud::key, part); busy = false; shelf::progress = -1;
   bool ok = false;
   if (code == 200) {   // whole and a pack, or thrown away
     Pack test; FILE *f = fopen(part.c_str(), "rb");
@@ -152,7 +177,8 @@ inline void service() {
   }
   if (!ok) remove(part.c_str());
   if (want == id) want.clear();
-  failed = ok ? 0 : code <= 0 ? 1 : 2; changed = true;
+  if (ok) { if (failedId == id) failedId.clear(); } else { failedId = id; failed = code <= 0 ? 1 : 2; }
+  changed = true;
 }
 
 }  // namespace fontpack

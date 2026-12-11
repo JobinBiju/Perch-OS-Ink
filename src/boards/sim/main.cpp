@@ -399,7 +399,14 @@ static void run(const char *c, const char *prev) {
     return;
   }
   if (is("book")) {
-    if (book::bk.isOpen()) printf("ch=%d page=%d/%d size=%d face=%d off=%d pct=%d lib=%d\n", book::bk.ch, book::bk.page + 1, book::bk.npages(), book::bk.size, book::bk.family, (int)(book::bk.pageStart(book::bk.page) - book::bk.data.data()), book::bk.percent(), (int)book::lib.size());
+    if (book::bk.isOpen()) {
+      printf("ch=%d page=%d/%d size=%d face=%d off=%d pct=%d lib=%d\n", book::bk.ch, book::bk.page + 1, book::bk.npages(), book::bk.size, book::bk.family, (int)(book::bk.pageStart(book::bk.page) - book::bk.data.data()), book::bk.percent(), (int)book::lib.size());
+      const char *base = book::bk.data.data();
+      for (auto &L : book::bk.lines) if (L.s < L.e && L.s > base) {   // a line that starts inside a Malayalam letter: "split=<offset>"
+        const char *q = L.s - 1; while (q > base && ((uint8_t)*q & 0xC0) == 0x80) q--;
+        const char *n = L.s; uint32_t a = utf8Next(q, L.s), b = utf8Next(n, L.e); if (book::joins(a, b)) printf("split=%d\n", (int)(L.s - base));
+      }
+    }
     else printf("closed lib=%d\n", (int)book::lib.size());
     return;
   }
