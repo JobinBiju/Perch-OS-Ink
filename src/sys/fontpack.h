@@ -30,13 +30,15 @@ struct Info { const char *id, *name, *size; };
 // the Malayalam typefaces, in the order the Font list shows them; `size` is what the list says before one is fetched
 static const Info ML[] = {{"manjari", "Manjari", "0.6 MB"}, {"anek", "Anek Malayalam", "0.5 MB"}, {"arima", "Arima", "0.9 MB"}, {"notoserif", "Noto Serif Malayalam", "0.4 MB"}};
 static constexpr int NML = sizeof ML / sizeof ML[0], ML_DEFAULT = 3;   // Noto Serif Malayalam until another is chosen
-static constexpr int VERSION = 2;   // 2: heavier regulars
+static constexpr int VERSION = 3;   // 2: heavier regulars; 3: wide conjuncts (ജ്ഞ) no longer cut short
 
 struct Table { bool bold; Font f; };
 struct Pack {
   std::string id; std::vector<uint8_t> data; hb_blob_t *blob[2] = {}; hb_face_t *face[2] = {}; std::vector<Table> t;
+  hb_font_t *unit[2] = {}; int upem[2] = {1000, 1000};   // each weight unscaled: positions in font units, for any size
   void clear() {
     for (auto &x : t) if (x.f.shaper) hb_font_destroy((hb_font_t *)x.f.shaper);
+    for (auto &u : unit) { if (u) hb_font_destroy(u); u = nullptr; }
     for (int i = 0; i < 2; i++) { if (face[i]) hb_face_destroy(face[i]); if (blob[i]) hb_blob_destroy(blob[i]); face[i] = nullptr; blob[i] = nullptr; }
     t.clear(); data.clear(); data.shrink_to_fit(); id.clear();
   }
@@ -62,6 +64,8 @@ inline bool parse(Pack &p) {
     if (!len || off > n || len > n - off) return false;
     p.blob[w] = hb_blob_create((const char *)d.data() + off, len, HB_MEMORY_MODE_READONLY, nullptr, nullptr);
     p.face[w] = hb_face_create(p.blob[w], 0); if (!hb_face_get_glyph_count(p.face[w])) return false;
+    int u = (int)hb_face_get_upem(p.face[w]); if (u < 16 || u > 16384) return false;
+    p.upem[w] = u; p.unit[w] = hb_font_create(p.face[w]); hb_font_set_scale(p.unit[w], u, u);
   }
   for (int i = 0; i < count; i++) {
     const uint8_t *e = &d[24 + 24 * i]; bool bold = e[0] != 0; int px = u16(e + 2), glyphs = u16(e + 10);
@@ -69,7 +73,7 @@ inline bool parse(Pack &p) {
     if (px < 8 || px > 96 || !glyphs || go % 4 || go > n || (size_t)glyphs * sizeof(Glyph) > n - go || bo > n || bl > n - bo) return false;
     const Glyph *g = (const Glyph *)(d.data() + go);
     for (int k = 0; k < glyphs; k++) {   // in glyph id order, and every bitmap inside the pack's bitmaps
-      if (g[k].code != k || g[k].w > 4 * px || g[k].h > 4 * px) return false;
+      if (g[k].code != k || g[k].w > 8 * px || g[k].h > 8 * px) return false;
       if ((uint64_t)g[k].off + (uint64_t)(g[k].w + 7) / 8 * g[k].h > bl) return false;
     }
     Table t{bold, {}}; t.f.px = px; t.f.ascent = (int16_t)u16(e + 4); t.f.descent = (int16_t)u16(e + 6); t.f.cap = (int16_t)u16(e + 8);
@@ -86,24 +90,26 @@ inline bool hasMalayalam(const char *s, const char *e = nullptr) {   // U+0D00..
   return false;
 }
 inline uint32_t shapes = 0;   // runs shaped since the start, for the "book" serial command
-inline hb_buffer_t *shapeBuf(const Font &f, const char *s, const char *e) {   // [s, e) shaped in f, in a buffer kept for it
+inline hb_buffer_t *shapeBuf(hb_font_t *font, const char *s, const char *e) {   // [s, e) shaped, in a buffer kept for it
   shapes++;
   static hb_buffer_t *buf = nullptr; if (!buf) buf = hb_buffer_create();
   hb_buffer_clear_contents(buf); hb_buffer_add_utf8(buf, s, (int)(e - s), 0, (int)(e - s));
   if (hasMalayalam(s, e)) hb_buffer_set_script(buf, HB_SCRIPT_MALAYALAM);   // "Ch 1 · <title>" too: a run with any Malayalam is shaped as Malayalam
   hb_buffer_guess_segment_properties(buf);   // else the Latin words and figures a Malayalam book also has
-  hb_shape((hb_font_t *)f.shaper, buf, nullptr, 0);
+  hb_shape(font, buf, nullptr, 0);
   return buf;
 }
-// A long run (a paragraph) shaped once: `fn` gets each glyph's cluster (its byte offset in [s, e)) and advance in
-// 1/64 px, in order. Far quicker than shaping its words one by one: each call to HarfBuzz walks all the font's lookups.
-inline void clusters(const Font &f, const char *s, const char *e, void (*fn)(void *, uint32_t, int32_t), void *ctx) {
-  hb_buffer_t *buf = shapeBuf(f, s, e); unsigned n = 0;
+// A long run (a paragraph) shaped in the loaded pack's regular or bold, in font units (pack.upem[bold] to the em):
+// `fn` gets each glyph, its cluster (byte offset in [s, e)), advance and offsets, in order. A book keeps these for its
+// chapter, so turning a page or changing the text size calls HarfBuzz no more (book::shapeChapter).
+inline void shapeUnits(bool bold, const char *s, const char *e, void (*fn)(void *, uint16_t, uint32_t, int32_t, int32_t, int32_t), void *ctx) {
+  if (!pack.unit[bold]) return;
+  hb_buffer_t *buf = shapeBuf(pack.unit[bold], s, e); unsigned n = 0;
   const hb_glyph_info_t *gi = hb_buffer_get_glyph_infos(buf, &n); const hb_glyph_position_t *gp = hb_buffer_get_glyph_positions(buf, nullptr);
-  for (unsigned i = 0; i < n; i++) fn(ctx, gi[i].cluster, gp[i].x_advance);
+  for (unsigned i = 0; i < n; i++) fn(ctx, (uint16_t)gi[i].codepoint, gi[i].cluster, gp[i].x_advance, gp[i].x_offset, gp[i].y_offset);
 }
 inline int run(const Font &f, const char *s, const char *e, GlyphFn fn, void *ctx) {
-  hb_buffer_t *buf = shapeBuf(f, s, e);
+  hb_buffer_t *buf = shapeBuf((hb_font_t *)f.shaper, s, e);
   unsigned n = 0; const hb_glyph_info_t *gi = hb_buffer_get_glyph_infos(buf, &n); const hb_glyph_position_t *gp = hb_buffer_get_glyph_positions(buf, nullptr);
   int pen = 0;
   for (unsigned i = 0; i < n; i++) {
@@ -134,7 +140,7 @@ inline bool readInto(Pack &p, const char *id) {
   fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
   bool ok = n > 0 && n <= 4 * 1024 * 1024; if (ok) { p.data.resize(n); ok = fread(p.data.data(), 1, n, f) == (size_t)n; } fclose(f);
   if (!ok || !parse(p)) { p.clear(); remove(path(id).c_str()); return false; }
-  fprintf(stderr, "fontpack: %s read in %lu ms (%u bytes)\n", id, (unsigned long)(hal::ms() - t0), (unsigned)p.data.size());   // the serial log, on the Sticky
+  if (hal::ms() - t0 >= 100) fprintf(stderr, "fontpack: %s read in %lu ms (%u bytes)\n", id, (unsigned long)(hal::ms() - t0), (unsigned)p.data.size());   // the serial log, on the Sticky
   p.id = id; return true;
 }
 // make `id` the pack in use; false (and none loaded) when it is not here

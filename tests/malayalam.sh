@@ -41,6 +41,10 @@ is "$(field "$($SIM -root $T/r3 -keep -cloud $T/c3 $OPEN book)" face)" 106 "a br
 [ ! -e "$T/r3/fonts/notoserif.v$V.pfp" ] || { echo "malayalam test: a broken pack is not kept"; exit 1; }
 printf 'PFP1\001\000\000\000\377\377\377\377\377\377\377\377' > "$T/c3/fonts/notoserif.v$V.pfp"   # a header that points outside the file
 is "$(field "$($SIM -root $T/r3 -keep -cloud $T/c3 $OPEN tap:400,240 book)" face)" 106 "nor one whose offsets point outside it"
+# a chapter is shaped once: turning pages and changing the text size call HarfBuzz only for the chrome (a line each)
+mkdir -p "$T/r6/books"; cp -R "$T/root/fonts" "$T/r6/"; { printf '\002Long\nPerch\n\0011 Long\n'; for i in $(seq 1 60); do printf '%s\n' "$P"; done; } > "$T/r6/books/long.txt"
+R6="$SIM -root $T/r6 -cloud $T/cloud"; A=$(field "$($R6 $OPEN book)" shapes); B=$(field "$($R6 $OPEN key:next key:next key:next tap:400,240 tap:600,188 tap:584,434 book)" shapes)
+[ $((B - A)) -le 8 ] || { echo "malayalam test: pages and a new size are drawn from the chapter's glyphs: $A then $B HarfBuzz calls"; exit 1; }
 # one word far wider than a line, at the large size: laid out over lines, cut only between letters
 mkdir -p "$T/r5/books"; cp -R "$T/root/fonts" "$T/r5/"; W='ക്ഷേത്രത്തിൽനിന്ന്കൊണ്ടുവന്നപൂക്കൾമേശപ്പുറത്ത്വെച്ചുകേരളത്തിലെജനങ്ങൾമലയാളംസംസാരിക്കുന്നുരാവിലെമുതൽമഴപെയ്യുന്നുണ്ടായിരുന്നു'
 { printf 'Long

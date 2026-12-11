@@ -23,7 +23,7 @@ from fontTools.varLib import instancer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONTS = os.path.join(ROOT, "fonts")
 OUT = os.path.join(ROOT, "build", "fonts")
-VERSION = 2   # 2: the regular drawn heavier, so thin strokes and joins hold at the small sizes
+VERSION = 3   # 2: the regular drawn heavier, so thin strokes and joins hold at the small sizes; 3: wide conjuncts whole
 # id: name, regular file, bold file (the same variable file for both), the regular's weight and how much ink a pixel
 # needs (of 255). At weight 400 cut at half, Malayalam's thin joins come out a pixel wide in some places and two in
 # others, which reads as holes at 22 and 26 px: the regular is drawn at 500 instead, or for Manjari (a fixed regular)
@@ -71,11 +71,14 @@ def pack(img):
 
 def table(path, n, px, cut=128):
     font, big = ImageFont.truetype(path, px), ImageFont.truetype(path, px * 4)
-    pad = px * 2; base = int(pad * 1.5); glyphs, bits = [], bytearray()
+    # each glyph is drawn on a canvas 3 em to the left of its pen and 5 em to the right (ജ്ഞ is some 2.4 em wide), and
+    # one that touches the edge stops the build rather than go out cut short
+    pad = px * 3; base = px * 3; W = px * 8; glyphs, bits = [], bytearray()
     for gid in range(n):
         ch = chr(PUA + gid); adv = max(0, round(font.getlength(ch)))
-        img = Image.new("L", (px * 16, px * 16), 0); ImageDraw.Draw(img).text((pad * 4, base * 4), ch, font=big, fill=255, anchor="ls")
+        img = Image.new("L", (W * 4, W * 4), 0); ImageDraw.Draw(img).text((pad * 4, base * 4), ch, font=big, fill=255, anchor="ls")
         img = img.reduce(4).point(lambda v: 255 if v >= cut else 0); box = img.getbbox()
+        if box and (box[0] == 0 or box[1] == 0 or box[2] == W or box[3] == W): raise SystemExit(f"glyph {gid} at {px} px reaches the edge of its canvas")
         if not box: glyphs.append((gid, adv, 0, 0, 0, 0, 0)); continue
         glyphs.append((gid, adv, box[0] - pad, base - box[1], box[2] - box[0], box[3] - box[1], len(bits))); bits += pack(img.crop(box))
     ascent, descent = font.getmetrics()

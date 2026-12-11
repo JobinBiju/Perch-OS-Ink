@@ -216,46 +216,65 @@ inline int familyId() { return bk.ml ? 100 + mlId() * 2 + (mlReady() ? 1 : 0) : 
 inline bool isToggle(char c) { return c == 3 || c == 4; }
 inline bool isShy(const char *p, const char *e) { return p + 1 < e && (uint8_t)p[0] == 0xC2 && (uint8_t)p[1] == 0xAD; }
 inline int adv(const Font &f, uint32_t cp) {
-  if (f.shaper) { char u[4]; int n = cp < 0x80 ? (u[0] = (char)cp, 1) : cp < 0x800 ? (u[0] = (char)(0xC0 | cp >> 6), u[1] = (char)(0x80 | (cp & 63)), 2) : (u[0] = (char)(0xE0 | cp >> 12), u[1] = (char)(0x80 | ((cp >> 6) & 63)), u[2] = (char)(0x80 | (cp & 63)), 3); return shapeRun(f, u, u + n, nullptr, nullptr); }
+  if (f.shaper) {   // a space or hyphen, every line: kept for each font, until another pack loads
+    static struct { const Font *f; uint32_t cp, loads; int w; } memo[16]; static int next = 0;
+    for (auto &m : memo) if (m.f == &f && m.cp == cp && m.loads == fontpack::loads) return m.w;
+    char u[4]; int n = cp < 0x80 ? (u[0] = (char)cp, 1) : cp < 0x800 ? (u[0] = (char)(0xC0 | cp >> 6), u[1] = (char)(0x80 | (cp & 63)), 2) : (u[0] = (char)(0xE0 | cp >> 12), u[1] = (char)(0x80 | ((cp >> 6) & 63)), u[2] = (char)(0x80 | (cp & 63)), 3); int w = shapeRun(f, u, u + n, nullptr, nullptr);
+    memo[next] = {&f, cp, fontpack::loads, w}; next = (next + 1) % 16; return w;
+  }
   const Glyph *g = f.find(cp); return g ? g->adv : 0;
 }
-// Widths of shaped runs (a Malayalam book's words), by where they are in the open book and the font they are set in:
-// paginate shapes each paragraph once, whole, and puts its words' widths here, so neither the layout nor drawing a
-// page calls HarfBuzz for every word to measure it. A fixed table in PSRAM; a slot taken by another run is overwritten.
-struct Widths {
-  struct E { const char *p = nullptr; const Font *f = nullptr; uint32_t len = 0; int32_t w = 0; };
-  static constexpr size_t N = 16384; std::vector<E> t; uint32_t loads = 0;
-  size_t slot(const char *p, uint32_t len, const Font *f) const { uint64_t h = (uint64_t)(uintptr_t)p * 0x9E3779B97F4A7C15ull ^ (uint64_t)len * 0xC2B2AE3D27D4EB4Full ^ (uint64_t)(uintptr_t)f * 0x165667B19E3779F9ull; return (size_t)(h >> 32) & (N - 1); }
-  bool get(const char *p, uint32_t len, const Font *f, int &w) { if (loads != fontpack::loads) { clear(); loads = fontpack::loads; } if (t.empty()) return false; const E &x = t[slot(p, len, f)]; if (x.p != p || x.len != len || x.f != f) return false; w = x.w; return true; }
-  void put(const char *p, uint32_t len, const Font *f, int w) { if (t.empty()) t.resize(N); t[slot(p, len, f)] = {p, f, len, w}; }
-  void clear() { t.clear(); t.shrink_to_fit(); }   // a book opened or a pack loaded: the places and fonts mean other things now
-} widths;
-// a paragraph [p, pe) of a shaped book: each run between style marks shaped whole, and each word's width (from space to
-// space) kept in `widths`, as runWidth would measure it
-inline void preShape(const char *p, const char *pe, int size) {
-  uint8_t style = 0;
-  for (const char *s = p; s < pe;) {
-    const char *t = s; while (t < pe && !isToggle(*t)) t++;
-    if (t > s) {
-      const Font &f = face(size, style);
-      if (f.shaper) {
-        struct Acc { const char *s; std::vector<int32_t> adv; } a{s, std::vector<int32_t>(t - s + 1, 0)};
-        fontpack::clusters(f, s, t, [](void *c, uint32_t cl, int32_t x) { Acc &a = *(Acc *)c; if (cl < a.adv.size()) a.adv[cl] += x; }, &a);
-        for (const char *w = s; w < t;) {   // the words: [w, q) between spaces
-          while (w < t && *w == ' ') w++; const char *q = w; int32_t sum = 0;
-          while (q < t && *q != ' ') { sum += a.adv[q - s]; q++; }
-          if (q > w) widths.put(w, (uint32_t)(q - w), &f, (sum + 32) >> 6);
-          w = q;
-        }
-      }
+// A Malayalam chapter shaped once, whole, paragraph by paragraph and in font units (sys/fontpack.h): every text size is
+// the same glyphs scaled, so measuring words for the layout, laying the chapter out again at another size and drawing a
+// page all read these, and HarfBuzz runs only when a chapter is first laid out. `at` is where in the book the glyph's
+// letter starts; each weight's glyphs are in order of it. In PSRAM: some 12 bytes a glyph, a glyph about a letter.
+struct UG { uint32_t at; uint16_t g; int16_t adv, dx, dy; };
+struct ChapterGlyphs { int ch = -1; uint32_t loads = 0; int upem[2] = {1000, 1000}; std::vector<UG> g[2]; } cg;
+inline void shapeChapter() {
+  if (cg.ch == bk.ch && cg.loads == fontpack::loads) return;
+  uint32_t t0 = hal::ms(); cg = ChapterGlyphs(); cg.ch = bk.ch; cg.loads = fontpack::loads; cg.upem[0] = fontpack::pack.upem[0]; cg.upem[1] = fontpack::pack.upem[1];
+  const Chapter &c = bk.chapters[bk.ch]; const char *base = bk.data.data(); cg.g[0].reserve((c.end - c.text) / 2 + 16);
+  struct Ctx { std::vector<UG> *v; uint32_t at; } k{nullptr, 0};
+  for (const char *p = c.text; p < c.end;) {
+    const char *nl = (const char *)memchr(p, '\n', c.end - p), *pe = nl ? nl : c.end; uint8_t style = 0;
+    for (const char *s = p; s < pe;) {   // the runs between style marks: italic is set upright, so only bold is apart
+      const char *t = s; while (t < pe && !isToggle(*t) && *t != 5 && *t != 6) t++;
+      if (t > s) { int b = style & 2 ? 1 : 0; k = {&cg.g[b], (uint32_t)(s - base)};
+        fontpack::shapeUnits(b, s, t, [](void *x, uint16_t g, uint32_t cl, int32_t a, int32_t dx, int32_t dy) { Ctx &k = *(Ctx *)x; k.v->push_back({k.at + cl, g, (int16_t)a, (int16_t)dx, (int16_t)dy}); }, &k); }
+      if (t < pe && isToggle(*t)) style ^= *t == 3 ? 1 : 2;
+      s = t + 1;
     }
-    if (t < pe) style ^= *t == 3 ? 1 : 2;
-    s = t + 1;
+    p = pe + 1;
   }
+  if (hal::ms() - t0 >= 100) fprintf(stderr, "book: chapter %d shaped in %lu ms (%u glyphs)\n", bk.ch + 1, (unsigned long)(hal::ms() - t0), (unsigned)(cg.g[0].size() + cg.g[1].size()));   // the serial log, on the Sticky
+}
+// the glyphs of [p, e) in that weight, when the chapter's glyphs hold it
+inline bool unitRange(const char *p, const char *e, int bold, size_t &i0, size_t &i1) {
+  if (cg.ch != bk.ch || cg.loads != fontpack::loads || p >= e) return false;
+  const Chapter &c = bk.chapters[bk.ch]; if (p < c.text || e > c.end) return false;
+  const std::vector<UG> &v = cg.g[bold]; uint32_t a = (uint32_t)(p - bk.data.data()), b = (uint32_t)(e - bk.data.data());
+  i0 = std::lower_bound(v.begin(), v.end(), a, [](const UG &u, uint32_t x) { return u.at < x; }) - v.begin();
+  i1 = std::lower_bound(v.begin() + i0, v.end(), b, [](const UG &u, uint32_t x) { return u.at < x; }) - v.begin();
+  return i1 > i0 && v[i0].at == a;   // starts on a letter of its own (a cut inside one is shaped afresh)
+}
+inline int scaled(int64_t u, int px, int um) { int64_t n = u * px; return (int)(n >= 0 ? (n + um / 2) / um : -((-n + um / 2) / um)); }
+inline bool unitsWidth(const char *p, const char *e, int bold, int px, int &w) {
+  size_t i0, i1; if (!unitRange(p, e, bold, i0, i1)) return false;
+  int64_t sum = 0; for (size_t i = i0; i < i1; i++) sum += cg.g[bold][i].adv; w = scaled(sum, px, cg.upem[bold]); return true;
+}
+inline bool unitsDraw(Canvas &cv, const Font &f, const char *p, const char *e, int bold, int x, int y, Ink ink) {
+  size_t i0, i1; if (!unitRange(p, e, bold, i0, i1)) return false;
+  int64_t pen = 0; int um = cg.upem[bold];
+  for (size_t i = i0; i < i1; i++) {
+    const UG &u = cg.g[bold][i];
+    if (u.g) cv.put(f, u.g, x + scaled(pen + u.dx, f.px, um), y - scaled(u.dy, f.px, um), ink);   // glyph 0: a letter the font lacks, left out
+    pen += u.adv;
+  }
+  return true;
 }
 inline int runWidth(const char *p, const char *e, int size, int style) {
   const Font &f = face(size, style);
-  if (f.shaper) { int w; if (widths.get(p, (uint32_t)(e - p), &f, w)) return w; w = shapeRun(f, p, e, nullptr, nullptr); widths.put(p, (uint32_t)(e - p), &f, w); return w; }
+  if (f.shaper) { int w; if (unitsWidth(p, e, style & 2 ? 1 : 0, f.px, w)) return w; return shapeRun(f, p, e, nullptr, nullptr); }
   int w = 0;
   uint32_t prev = 0;
   while (p < e) { uint32_t cp = utf8Next(p, e); if (cp == 0xAD) continue; w += adv(f, cp) + (prev ? f.kern(prev, cp) : 0); prev = cp; }
@@ -386,6 +405,7 @@ inline void paginate(const Canvas &cv, int size, int spacing, const char *at = n
   bk.perCol = boxH / bk.lineH; bk.perFirst = alone ? 0 : (boxH - bk.headH) / bk.lineH;
   if (bk.perCol < 1) bk.perCol = 1; if (bk.perFirst < 1 && !alone) bk.perFirst = 1;
   bk.lines.clear(); bk.pages.clear();
+  if (bk.ml && mlReady()) shapeChapter();
   int spaceW = adv(f, ' '), hyphW = adv(f, '-'); std::vector<Frag> fr;
   // pictures due at or before p: each scaled down to the column if it must be, on whole lines, centred when drawn
   size_t pic = 0; const char *base = bk.data.data(); while (pic < bk.pics.size() && base + bk.pics[pic].at < c.text) pic++;
@@ -406,7 +426,7 @@ inline void paginate(const Canvas &cv, int size, int spacing, const char *at = n
     if (pe > p) {   // an article's quotes and list items are set in from the body, with no first-line indent
       uint8_t kind = *p == 5 ? 1 : *p == 6 ? 2 : (pe - p == 5 && !memcmp(p, "* * *", 5)) ? 3 : 0; const char *ps = kind == 1 || kind == 2 ? p + 1 : p;
       int w = bk.textW - (kind == 1 ? 2 * indentPx() : kind == 2 ? indentPx() : 0); size_t n0 = bk.lines.size();
-      if (pe > ps) { if (bk.ml && mlReady()) preShape(ps, pe, bk.size); fragments(fr, ps, pe, bk.size, w); breakParagraph(fr, bk.lines, w, kind ? 0 : indentPx(), spaceW, hyphW); }
+      if (pe > ps) { fragments(fr, ps, pe, bk.size, w); breakParagraph(fr, bk.lines, w, kind ? 0 : indentPx(), spaceW, hyphW); }
       for (size_t i = n0; i < bk.lines.size(); i++) bk.lines[i].kind = kind;
     }
     p = pe + 1;
@@ -485,10 +505,11 @@ inline const char *pastSubtitle() {
   return same ? (nl ? nl + 1 : c.end) : nullptr;
 }
 inline bool open(const Canvas &cv, const std::string &path) {
-  FILE *f = fopen(path.c_str(), "rb"); if (!f) return false;
+  uint32_t t0 = hal::ms(); FILE *f = fopen(path.c_str(), "rb"); if (!f) return false;
   fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
   bk = Book(); art = Article(); bk.path = path; bk.data.resize(n > 0 ? n : 0);
   bool ok = n > 0 && fread(bk.data.data(), 1, n, f) == (size_t)n; fclose(f); if (!ok) { bk = Book(); return false; }
+  uint32_t tRead = hal::ms() - t0;
   const char *p = bk.data.data(), *e = p + n;
   if (*p == 2) {
     const char *nl = (const char *)memchr(p + 1, '\n', e - p - 1); if (nl) { bk.title.assign(p + 1, nl - p - 1); p = nl + 1; }
@@ -501,7 +522,7 @@ inline bool open(const Canvas &cv, const std::string &path) {
     bk.chapters.push_back({p + 1, (int)(nl - p - 1), nl + 1, q ? q : e}); p = q ? q : e;
   }
   if (bk.chapters.empty()) { bk = Book(); return false; }
-  widths.clear(); bk.ml = isMalayalam(bk.data.data(), bk.data.data() + n); mlUse();
+  cg = ChapterGlyphs(); bk.ml = isMalayalam(bk.data.data(), bk.data.data() + n); mlUse();
   loadPics();
   if (isArticle(path)) {   // its second line is "Author \xC2\xB7 Publication"
     art.on = true; size_t d = bk.author.rfind(" \xC2\xB7 ");
@@ -517,7 +538,9 @@ inline bool open(const Canvas &cv, const std::string &path) {
   } else openChapter(cv, 0);
   loadMarks(); loadNotes(); loadTombs();
   if (oneMarkAPlace() || marksGivenIds) { saveMarks(); saveTombs(); store::save(); }   // an id, once given, is kept: a mark must never go out under two
-  savePlace(); notesSync(); return true;
+  savePlace(); notesSync();
+  if (hal::ms() - t0 >= 100) fprintf(stderr, "book: opened in %lu ms (%ld bytes read in %lu ms, layout %lu ms)\n", (unsigned long)(hal::ms() - t0), n, (unsigned long)tRead, (unsigned long)bk.layMs);   // the serial log, on the Sticky
+  return true;
 }
 // ---- cloud sync (sys/sync.h) ----
 inline uint32_t epoch() { uint32_t e = 0; hal::Clock *c = hal::board().clock; return c && c->now(e) ? e : 0; }
@@ -691,6 +714,7 @@ inline void drawLine(Canvas &cv, const Line &L, int x0, int y, const Range &sel)
   if (!sel.empty()) rangeBlock(cv, ps, sel, y, BLACK);     // the selection: ink, the words in paper
   for (auto &pc : ps) {
     Ink ink = !sel.empty() && covers(sel, pc) ? WHITE : BLACK; const Font &f = face(bk.size, pc.st); int x = pc.x;
+    if (f.shaper && pc.p != pc.q && unitsDraw(cv, f, pc.p, pc.q, pc.st & 2 ? 1 : 0, x, by, ink)) continue;   // Malayalam: the chapter's glyphs
     if (f.shaper) { static const char HY[] = "-"; cv.run(f, pc.p == pc.q ? HY : pc.p, pc.p == pc.q ? HY + 1 : pc.q, x, by, ink); continue; }   // Malayalam: shaped, a run at a time
     if (pc.p == pc.q) { cv.put(f, '-', x, by, ink); continue; }
     uint32_t prev = 0;   // kerned within the run, as runWidth measured it
