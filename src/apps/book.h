@@ -184,7 +184,7 @@ struct Book {
   int ch = 0, page = 0, stamp = 0; uint32_t posT = 0; bool moved = false, ml = false;   // ml: a Malayalam book   // posT: when this place was read, for cloud sync; moved: turned since opened or last pushed
   std::vector<Line> lines; std::vector<int> pages;   // the chapter's lines; index of each page's first line
   // geometry of the current layout, px: `cols` columns of `perCol` lines; the chapter's first column starts lower
-  int size = -1, spacing = -1, family = -1, laidW = 0, laidH = 0;
+  int size = -1, spacing = -1, family = -1, laidW = 0, laidH = 0; uint32_t layMs = 0;   // layMs: how long the last layout took
   int textX = 0, textY = 0, textW = 0, colGap = 32, cols = 1, lineH = 0, perCol = 0, perFirst = 0, headH = 0;
 
   bool isOpen() const { return !chapters.empty(); }
@@ -337,6 +337,7 @@ inline int articleEndH(bool tall, bool next) { return tall ? (next ? 380 : 116) 
 inline int headingLines(const Canvas &cv, int w) { std::string t; chapterNum(bk.chapters[bk.ch], t); return (int)wrapTitle(t, titleFace(), w, cv).size(); }
 // lay the current chapter out for the canvas as it is now; keeps the reading position when `at` is given
 inline void paginate(const Canvas &cv, int size, int spacing, const char *at = nullptr) {
+  uint32_t t0 = hal::ms(); struct Timed { uint32_t t0; ~Timed() { bk.layMs = hal::ms() - t0; } } timed{t0};
   static const int LINE[3][3] = {{34, 38, 42}, {40, 46, 52}, {50, 56, 62}};   // [text size][line spacing]
   bk.size = size < 0 ? 0 : size > 2 ? 2 : size; bk.spacing = spacing < 0 ? 0 : spacing > 2 ? 2 : spacing; bk.family = familyId(); bk.laidW = cv.W; bk.laidH = cv.H;
   const Font &f = face(bk.size); bool tall = cv.H > cv.W; int room = tall ? 672 : 360;

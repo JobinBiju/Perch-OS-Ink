@@ -535,6 +535,11 @@ static void command() {
       if (left > 0) Serial.printf("%d min left, ", left);
       Serial.printf("%d cycles, health %d %%, design %d, usb %d, charge pin %d (0 = charging), shown %d %%\n", gauge(0x2A), gauge(0x2E), gauge(0x3C), power.external(), digitalRead(CHG_STATE), power.percent());
     }
+    else if (w == "book") {   // the open book: Malayalam or not, its typeface, how long its chapter took to lay out; the font packs here
+      Serial.printf("book: %s, ml %d, face %d, chapter %d page %d/%d, laid out in %lu ms; pack \"%s\", wanted \"%s\", failed \"%s\" (%d); here:", book::bk.isOpen() ? "open" : "none", book::bk.ml, book::bk.family, book::bk.ch + 1, book::bk.page + 1, book::bk.npages(), (unsigned long)book::bk.layMs, fontpack::pack.id.c_str(), fontpack::want.c_str(), fontpack::failedId.c_str(), fontpack::failed);
+      for (int i = 0; i < fontpack::NML; i++) if (fontpack::have(fontpack::ML[i].id)) Serial.printf(" %s", fontpack::ML[i].id);
+      Serial.println();
+    }
     else if (w == "heap") {   // the internal heap (what TLS needs: some 40 KB, much of it in one piece) and the PSRAM
       Serial.printf("heap: internal %u KB free, largest block %u KB, lowest %u KB; psram %u KB free\n", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >> 10), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >> 10), (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >> 10), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >> 10));
     }
