@@ -45,6 +45,12 @@ is "$(field "$($SIM -root $T/r3 -keep -cloud $T/c3 $OPEN tap:400,240 book)" face
 mkdir -p "$T/r6/books"; cp -R "$T/root/fonts" "$T/r6/"; { printf '\002Long\nPerch\n\0011 Long\n'; for i in $(seq 1 60); do printf '%s\n' "$P"; done; } > "$T/r6/books/long.txt"
 R6="$SIM -root $T/r6 -cloud $T/cloud"; A=$(field "$($R6 $OPEN book)" shapes); B=$(field "$($R6 $OPEN key:next key:next key:next tap:400,240 tap:600,188 tap:584,434 book)" shapes)
 [ $((B - A)) -le 8 ] || { echo "malayalam test: pages and a new size are drawn from the chapter's glyphs: $A then $B HarfBuzz calls"; exit 1; }
+# hyphenation: a long Malayalam word breaks between syllables at a line end, never after a virama or before a vowel
+# sign (the "split" check), and the line ends in a drawn hyphen
+mkdir -p "$T/r7/books"; cp -R "$T/root/fonts" "$T/r7/"; H='ശാസ്ത്രജ്ഞന്മാരുടെ അഭിപ്രായത്തിൽ പ്രപഞ്ചത്തിന്റെ ഉത്ഭവത്തെക്കുറിച്ചുള്ള പഠനങ്ങൾ ഇപ്പോഴും തുടർന്നുകൊണ്ടിരിക്കുകയാണ്. വിദ്യാർത്ഥികൾക്കുവേണ്ടിയുള്ള പുസ്തകങ്ങളിൽ ഈ വിഷയം ലളിതമായി വിശദീകരിക്കപ്പെട്ടിരിക്കുന്നു.'
+{ printf '\002H\nPerch\n\0011 H\n'; for i in 1 2 3; do printf '%s\n' "$H"; done; } > "$T/r7/books/h.txt"
+B=$($SIM -root $T/r7 -cloud $T/cloud rot:1 $OPEN book); is "$(field "$B" split)" "" "no hyphenated line starts inside a letter"
+[ "$(field "$B" hyphens)" -ge 1 ] || { echo "malayalam test: long words break between syllables"; exit 1; }
 # one word far wider than a line, at the large size: laid out over lines, cut only between letters
 mkdir -p "$T/r5/books"; cp -R "$T/root/fonts" "$T/r5/"; W='ക്ഷേത്രത്തിൽനിന്ന്കൊണ്ടുവന്നപൂക്കൾമേശപ്പുറത്ത്വെച്ചുകേരളത്തിലെജനങ്ങൾമലയാളംസംസാരിക്കുന്നുരാവിലെമുതൽമഴപെയ്യുന്നുണ്ടായിരുന്നു'
 { printf 'Long

@@ -333,22 +333,36 @@ inline void pushFrag(std::vector<Frag> &fr, const char *s, const char *e, bool w
   }
   fr.push_back({s, e, w, word, hyph, style});
 }
+// Malayalam hyphenation: a word may break before a letter that starts a syllable (a consonant or a vowel), never inside
+// a conjunct (after a virama or a joiner) nor before a vowel sign, and with at least two letters on either side. With
+// it a Malayalam book is justified as a Latin one is: its words are long, and without breaks its lines were left ragged.
+inline bool mlStarts(uint32_t c) { return (c >= 0xD05 && c <= 0xD14) || (c >= 0xD15 && c <= 0xD3A); }
+inline bool mlEndsSyllable(uint32_t c) { return (c >= 0xD02 && c <= 0xD03) || (c >= 0xD05 && c <= 0xD3A) || (c >= 0xD3E && c <= 0xD4C) || c == 0xD57 || (c >= 0xD7A && c <= 0xD7F); }
 inline void fragments(std::vector<Frag> &fr, const char *p, const char *pe, int size, int maxw) {
-  fr.clear(); bool word = true; uint8_t style = 0; const char *s = p;
+  fr.clear(); bool word = true; uint8_t style = 0; const char *s = p; bool hyph = bk.ml;
   auto flush = [&](const char *e, bool hy) { if (e > s) { pushFrag(fr, s, e, word, hy, style, size, maxw); word = false; } };
+  const char *ws = p; int letters = 0, total = -1; uint32_t prev = 0;   // the word: where it starts, letters into it, letters in all
   while (p < pe) {
     char c = *p;
-    if (c == ' ') { flush(p, false); p++; s = p; word = true; }
-    else if (isToggle(c)) { flush(p, false); style ^= (c == 3 ? 1 : 2); p++; s = p; }
-    else if (isShy(p, pe)) { flush(p, true); p += 2; s = p; }
-    else p++;
+    if (c == ' ') { flush(p, false); p++; s = p; word = true; ws = p; total = -1; continue; }
+    if (isToggle(c)) { flush(p, false); style ^= (c == 3 ? 1 : 2); p++; s = p; continue; }
+    if (isShy(p, pe)) { flush(p, true); p += 2; s = p; continue; }
+    if (hyph && (uint8_t)c >= 0x80) {
+      if (total < 0) { total = 0; letters = 0; prev = 0; for (const char *q = ws; q < pe && *q != ' ' && !isToggle(*q);) { uint32_t u = utf8Next(q, pe); if (mlStarts(u)) total++; } }
+      const char *q = p; uint32_t cp = utf8Next(q, pe);
+      if (mlStarts(cp)) { if (letters >= 2 && total - letters >= 2 && mlEndsSyllable(prev) && p > s) flush(p, true), s = p; letters++; }
+      prev = cp; p = q; continue;
+    }
+    if ((uint8_t)c < 0x80) prev = (uint8_t)c;
+    p++;
   }
   flush(pe, false);
 }
 inline void breakParagraph(const std::vector<Frag> &fr, std::vector<Line> &out, int maxw, int indent, int spaceW, int hyphW) {
   int n = (int)fr.size(); if (!n) return;
-  const long long HYPH_PEN = (long long)(maxw / 7) * (maxw / 7), INF = 1LL << 62;
-  std::vector<long long> cost(n + 1); std::vector<int> nxt(n + 1); cost[n] = 0;
+  int hp = bk.ml ? maxw / 20 : maxw / 7;   // Malayalam's words are long and break between syllables: a break costs less than a loose line
+  const long long HYPH_PEN = (long long)hp * hp, INF = 1LL << 62;
+  std::vector<long long> cost(n + 1); std::vector<int> nxt(n + 1); std::vector<char> hyEnd(n + 1, 0); cost[n] = 0;   // hyEnd: the best line from there ends in a hyphen
   for (int i = n - 1; i >= 0; i--) {
     long long best = INF; int bestJ = i, w = 0, lim = i == 0 ? maxw - indent : maxw;
     for (int j = i; j < n; j++) {
@@ -360,9 +374,10 @@ inline void breakParagraph(const std::vector<Frag> &fr, std::vector<Line> &out, 
       if (!wordEnd && !hy) continue;
       long long slack = lim - lw, c = (j == n - 1 ? 0 : slack * slack) + cost[j + 1];
       if (hy) c += nxt[j + 1] == n - 1 ? 3 * HYPH_PEN : HYPH_PEN;   // like TeX, a hyphen right before the last line costs extra
+      if (hy && j + 1 < n && hyEnd[j + 1]) c += 2 * HYPH_PEN;      // and so does a hyphen on the line after another
       if (c < best) { best = c; bestJ = j; }
     }
-    cost[i] = best; nxt[i] = bestJ;
+    cost[i] = best; nxt[i] = bestJ; hyEnd[i] = nxt[i] + 1 < n && !fr[nxt[i] + 1].word;
   }
   for (int i = 0; i < n; i = nxt[i] + 1) {
     int j = nxt[i]; bool wordEnd = j == n - 1 || fr[j + 1].word;
@@ -678,7 +693,8 @@ inline int layLine(const Line &L, int x0, int y, std::vector<Piece> &out) {   //
   }
   int inset = L.kind == 1 || L.kind == 2 ? indentPx() : 0, tw = bk.textW - (L.kind == 1 ? 2 : 1) * inset;
   int indent = L.kind ? inset : L.first ? indentPx() : 0, slack = tw + (L.kind ? inset : 0) - indent - width - gaps * spaceW;
-  bool just = !bk.ml && L.kind != 3 && !L.last && gaps > 0 && slack > 0 && slack <= (L.kind ? tw / 4 : bk.textW / 3);   // a very loose line reads better ragged
+  bool just = L.kind != 3 && !L.last && gaps > 0 && slack > 0 && slack <= (L.kind ? tw / 4 : bk.textW / 3)   // a very loose line reads better ragged
+              && (!bk.ml || slack <= gaps * spaceW * 3 / 2);   // Malayalam: a space stretched to at most two and a half
   int extra = just ? slack / gaps : 0, rem = just ? slack % gaps : 0, x = x0 + indent + (L.kind == 3 && slack > 0 ? slack / 2 : 0);
   out.clear(); st = L.style;
   for (const char *p = L.s; p < L.e;) {
@@ -715,7 +731,14 @@ inline void drawLine(Canvas &cv, const Line &L, int x0, int y, const Range &sel)
   for (auto &pc : ps) {
     Ink ink = !sel.empty() && covers(sel, pc) ? WHITE : BLACK; const Font &f = face(bk.size, pc.st); int x = pc.x;
     if (f.shaper && pc.p != pc.q && unitsDraw(cv, f, pc.p, pc.q, pc.st & 2 ? 1 : 0, x, by, ink)) continue;   // Malayalam: the chapter's glyphs
-    if (f.shaper) { static const char HY[] = "-"; cv.run(f, pc.p == pc.q ? HY : pc.p, pc.p == pc.q ? HY + 1 : pc.q, x, by, ink); continue; }   // Malayalam: shaped, a run at a time
+    if (f.shaper && pc.p == pc.q) {   // the hyphen at a line's end: its glyph kept for each font, until another pack loads
+      static struct { const Font *f; uint32_t loads; int g; } hy[4]; static int next = 0; int g = -1;
+      for (auto &h : hy) if (h.f == &f && h.loads == fontpack::loads) g = h.g;
+      if (g < 0) { static const char HY[] = "-"; shapeRun(f, HY, HY + 1, [](void *c, uint16_t id, int, int) { *(int *)c = id; }, &g); hy[next] = {&f, fontpack::loads, g < 0 ? 0 : g}; next = (next + 1) % 4; }
+      if (g > 0) cv.put(f, (uint32_t)g, x, by, ink);
+      continue;
+    }
+    if (f.shaper) { cv.run(f, pc.p, pc.q, x, by, ink); continue; }   // Malayalam outside the chapter's glyphs: shaped, a run at a time
     if (pc.p == pc.q) { cv.put(f, '-', x, by, ink); continue; }
     uint32_t prev = 0;   // kerned within the run, as runWidth measured it
     for (const char *p = pc.p; p < pc.q;) { uint32_t cp = utf8Next(p, pc.q); if (cp == 0xAD) continue; if (prev) x += f.kern(prev, cp); x += cv.put(f, cp, x, by, ink); prev = cp; }
