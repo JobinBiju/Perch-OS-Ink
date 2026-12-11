@@ -31,13 +31,14 @@ SPECS += [(f"F{px}B", JAKARTA, px, 700, 32, DIGITS) for px in (116, 128)]   # th
 # both weights; "@slant" after a file leans the upright for a family that has no italic. The order is the order of
 # book::FACES in src/apps/book.h, and of the Font list in the Reading menu. Last, the regular weight and a scale: with
 # no antialiasing the lighter, smaller-bodied designs come out thin beside the others, so they are drawn a little
-# heavier and larger than their nominal size.
+# heavier and larger than their nominal size. "@smooth" after a file draws it antialiased at four times the size and cuts
+# it at half ink, as the display sizes are: for a design whose hairlines and wedge serifs the hinted rasteriser leaves stepped.
 READER = [
     ("RD", LIT, LITI, LIT, LITI, 400, 1),
     ("RS", "SourceSerif4.ttf", "SourceSerif4-Italic.ttf", "SourceSerif4.ttf", "SourceSerif4-Italic.ttf", 460, 1.04),
     ("RL", "Lora.ttf", "Lora-Italic.ttf", "Lora.ttf", "Lora-Italic.ttf", 400, 1),
     ("RN", "Newsreader.ttf", "Newsreader-Italic.ttf", "Newsreader.ttf", "Newsreader-Italic.ttf", 500, 1.1),
-    ("RP", "IBMPlexSerif-Regular.ttf", "IBMPlexSerif-Italic.ttf", "IBMPlexSerif-Bold.ttf", "IBMPlexSerif-BoldItalic.ttf", 400, 1),
+    ("RP", "IBMPlexSerif-Regular.ttf@smooth", "IBMPlexSerif-Italic.ttf@smooth", "IBMPlexSerif-Bold.ttf@smooth", "IBMPlexSerif-BoldItalic.ttf@smooth", 400, 1),
     ("RH", "AtkinsonHyperlegible-Regular.ttf", "AtkinsonHyperlegible-Italic.ttf", "AtkinsonHyperlegible-Bold.ttf", "AtkinsonHyperlegible-BoldItalic.ttf", 400, 1),
     ("RX", "Lexend.ttf", "Lexend.ttf@slant", "Lexend.ttf", "Lexend.ttf@slant", 400, 0.94),
     ("RR", "Roboto.ttf", "Roboto-Italic.ttf", "Roboto.ttf", "Roboto-Italic.ttf", 400, 1),
@@ -113,13 +114,17 @@ def display(font4, ch, px, pad, base):
     return img.reduce(4).point(lambda v: 255 if v >= 128 else 0)
 
 def build(name, file, px, weight, opsz, chars=CHARS, scale=1):
-    slant = file.endswith("@slant"); file = file.split("@")[0]; nominal = px; px = round(px * scale)   # drawn at px, known by its nominal size
+    file, *flags = file.split("@"); slant, smooth = "slant" in flags, "smooth" in flags; nominal = px; px = round(px * scale)   # drawn at px, known by its nominal size
     font = load(file, px, weight, opsz); pad = px * 2; base = int(pad * 1.5); glyphs, bits = [], bytearray()
-    big = load(file, px * 4, weight, opsz) if px >= 72 else None   # display figures: drawn smooth at 4x, then thresholded
+    big = load(file, px * 4, weight, opsz) if px >= 72 else None
+    smooth = load(file, px * 4, weight, opsz) if smooth and not big else None   # display figures: drawn smooth at 4x, then thresholded
     for ch in sorted(set(chars)):
         adv = max(1, round(font.getlength(ch)))
         if ch == " ": adv = max(adv, -(-px * 27 // 100))
         if big: img = display(big, ch, px, pad, base)
+        elif smooth:
+            img = Image.new("L", (px * 16, px * 16), 0); ImageDraw.Draw(img).text((pad * 4, base * 4), ch, font=smooth, fill=255, anchor="ls")
+            img = img.reduce(4).point(lambda v: 255 if v >= 128 else 0)
         else:
             img = Image.new("L", (px * 4, px * 4), 0); d = ImageDraw.Draw(img); d.fontmode = "1"
             d.text((pad, base), ch, font=font, fill=255, anchor="ls")
