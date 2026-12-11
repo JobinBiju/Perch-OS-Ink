@@ -38,7 +38,7 @@ namespace book {
 struct Face { const char *name; const Font *f[3][4]; const Font *title; };
 #define PERCH_FACE(NAME, P) {NAME, {{&P##22, &P##22I, &P##22B, &P##22Z}, {&P##26, &P##26I, &P##26B, &P##26Z}, {&P##32, &P##32I, &P##32B, &P##32Z}}, &P##40B}
 static const Face FACES[] = {PERCH_FACE("Literata", RD), PERCH_FACE("Source Serif 4", RS), PERCH_FACE("Lora", RL), PERCH_FACE("Newsreader", RN),
-                             PERCH_FACE("Alegreya Sans", RA), PERCH_FACE("Atkinson Hyperlegible", RH), PERCH_FACE("Lexend", RX), PERCH_FACE("Roboto", RR)};
+                             PERCH_FACE("IBM Plex Serif", RP), PERCH_FACE("Atkinson Hyperlegible", RH), PERCH_FACE("Lexend", RX), PERCH_FACE("Roboto", RR)};
 #undef PERCH_FACE
 static constexpr int NFACES = sizeof FACES / sizeof FACES[0];
 inline int faceId() { return cfg.bookFace < 0 || cfg.bookFace >= NFACES ? 0 : cfg.bookFace; }

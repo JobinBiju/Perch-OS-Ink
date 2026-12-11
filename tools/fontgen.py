@@ -37,7 +37,7 @@ READER = [
     ("RS", "SourceSerif4.ttf", "SourceSerif4-Italic.ttf", "SourceSerif4.ttf", "SourceSerif4-Italic.ttf", 460, 1.04),
     ("RL", "Lora.ttf", "Lora-Italic.ttf", "Lora.ttf", "Lora-Italic.ttf", 400, 1),
     ("RN", "Newsreader.ttf", "Newsreader-Italic.ttf", "Newsreader.ttf", "Newsreader-Italic.ttf", 500, 1.1),
-    ("RA", "AlegreyaSans-Medium.ttf", "AlegreyaSans-MediumItalic.ttf", "AlegreyaSans-Bold.ttf", "AlegreyaSans-BoldItalic.ttf", 400, 1.12),
+    ("RP", "IBMPlexSerif-Regular.ttf", "IBMPlexSerif-Italic.ttf", "IBMPlexSerif-Bold.ttf", "IBMPlexSerif-BoldItalic.ttf", 400, 1),
     ("RH", "AtkinsonHyperlegible-Regular.ttf", "AtkinsonHyperlegible-Italic.ttf", "AtkinsonHyperlegible-Bold.ttf", "AtkinsonHyperlegible-BoldItalic.ttf", 400, 1),
     ("RX", "Lexend.ttf", "Lexend.ttf@slant", "Lexend.ttf", "Lexend.ttf@slant", 400, 0.94),
     ("RR", "Roboto.ttf", "Roboto-Italic.ttf", "Roboto.ttf", "Roboto-Italic.ttf", 400, 1),
