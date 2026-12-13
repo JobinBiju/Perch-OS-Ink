@@ -36,6 +36,7 @@
 #include "../../apps/games_solitaire.h"
 #include "../../apps/splash.h"
 #include "jpeg.h"
+#include "luts.h"
 #include <miniz.h>   // the inflater in the chip's ROM
 #include "../../apps/sleep.h"
 #include "net.h"
@@ -64,7 +65,11 @@ struct StickyPanel : hal::Panel {
   // The drive voltages are never set here: the factory waveform is loaded first, without drawing, and they stay as
   // that leaves them. Shorter drive means weaker contrast and more ghosting.
   bool lutOn = true, lutSwap = false, lutText = true, lutAdd = true;   // lutAdd: only for updates that add dark and erase nothing (erasing left ghosts even at 200 ms)
-   int lutFrames = 12, lutPasses = 1, lutWhite = 0; uint8_t lutRate = 0x8F;   // lutWhite: more frames for pixels going light only (seen: 12 frames draw dark well but leave what they erase as a grey ghost)
+   int lutFrames = 12, lutPasses = 1, lutWhite = 0; uint8_t lutRate = 0x8F;
+  // A trial, off until "lut page 1" is typed and forgotten at a restart: a new page (a Text update) drawn with the FreeInk
+  // SDK's one-pass text waveform for this panel (luts.h) in place of the factory partial one. Every pixel is driven to
+  // its target, so the whole frame is sent. "lut volts 1" also sends the drive voltages that table was tuned with.
+  bool lutPage = false, lutVolts = false;   // lutWhite: more frames for pixels going light only (seen: 12 frames draw dark well but leave what they erase as a grey ghost)
   void loadLut() {
     uint8_t t[105] = {0};   // five rows of voltage choices (kept dark, dark to light, light to dark, kept light, common), ten timing groups, five frame rates
     t[10] = lutSwap ? 0x40 : 0xA0; t[20] = lutSwap ? 0xA0 : 0x40;   // first group: both driven in its first phase (10 the low source voltage, 01 the high one), going light also in its second
@@ -76,7 +81,7 @@ struct StickyPanel : hal::Panel {
   void disturbed() { awake = false; ramValid = false; }
   int oldY0 = 0, oldY1 = Canvas::PH;   // rows whose "shown" copy in the controller is out of date: those of the update before
   bool primed = false;   // a factory partial update has run since the controller was last set up
-  uint32_t lastMs = 0, lastAt = 0; bool awake = false;   // awake: set up for partial updates with its drive voltages left on
+  uint32_t lastMs = 0, lastAt = 0, spent = 0; bool awake = false;   // spent: all the time refreshes have taken, for the touch timings   // awake: set up for partial updates with its drive voltages left on
   void (*idle)() = nullptr;   // called while the glass is busy, so the board can keep listening for touches
   void (*bus)() = nullptr;    // called before anything is sent: the microSD card must be off the shared wires first
 
@@ -116,7 +121,7 @@ struct StickyPanel : hal::Panel {
     digitalWrite(EPD_RST, LOW); delay(10); digitalWrite(EPD_RST, HIGH); delay(10); wait(5000); return true;
   }
   void refresh(const uint8_t *fb, Rect area, hal::Refresh mode) override {
-    uint32_t t0 = millis(); digitalWrite(EPD_EN, HIGH); bits(fb, next, 1); uint32_t t1 = millis(); bool custom = false;
+    uint32_t t0 = millis(); digitalWrite(EPD_EN, HIGH); bits(fb, next, 1); uint32_t t1 = millis(); bool custom = false, page = false;
     if (mode == hal::Refresh::Grey) {
       // The four-grey waveform reads its two planes the other way up from the mono ones: 0 is the light end. (Sent as
       // they stand, covers and picture pages came out as negatives.) The mono plane is put back for the next update.
@@ -126,6 +131,13 @@ struct StickyPanel : hal::Panel {
     } else if (mode == hal::Refresh::Full) {
       init(0x01, true); plane(0x26, next); plane(0x24, next);
       cd(0x22, {0xF7});   // (supplying the room's temperature, as partial updates do, makes no difference to how long this takes: 1.7 s either way)
+    } else if (lutPage && mode == hal::Refresh::Text && optAwake) {   // the trial: a page in one pass of the text waveform
+      page = true;
+      if (!awake) { init(0x80, false); awake = true; }
+      factoryVolts();
+      for (int k = 0; k < N; k++) low[k] = next[k] & ~glass[k];   // white that was dark: driven white; white that stays white: held
+      plane(0x24, next); plane(0x26, low); textLut();
+      ramValid = false; primed = false;   // the second plane holds codes now, not the frame shown, and the table is ours
     } else {   // a partial update leaves the controller awake and its voltages up, which saves most of a second on the next one
       custom = lutOn && optAwake && (mode == hal::Refresh::Fast || lutText);
       if (custom && lutAdd) {   // only when nothing is erased: no pixel that is dark on the glass is light in the new frame (0 is dark)
@@ -158,8 +170,8 @@ struct StickyPanel : hal::Panel {
     uint32_t t2 = millis(); cmd(0x20); wait(20000);
     if (custom) for (int k = 1; k < lutPasses; k++) { cd(0x22, {0xCC}); cmd(0x20); wait(20000); }   // the same pixels again
     if (mode == hal::Refresh::Grey || mode == hal::Refresh::Full || !optAwake) { awake = false; ramValid = false; }   // those updates end with the voltages off
-    memcpy(glass, next, N); lastMs = millis() - t0; lastAt = millis();
-    Serial.printf("panel: %s refresh, %lu ms (%lu preparing, %lu sending, %lu drawing)\n", mode == hal::Refresh::Grey ? "grey" : mode == hal::Refresh::Full ? "full" : custom ? "custom" : mode == hal::Refresh::Text ? "partial" : "fast", (unsigned long)lastMs, (unsigned long)(t1 - t0), (unsigned long)(t2 - t1), (unsigned long)(millis() - t2));
+    memcpy(glass, next, N); lastMs = millis() - t0; lastAt = millis(); spent += lastMs;
+    Serial.printf("panel: %s refresh, %lu ms (%lu preparing, %lu sending, %lu drawing)\n", mode == hal::Refresh::Grey ? "grey" : mode == hal::Refresh::Full ? "full" : page ? "text" : custom ? "custom" : mode == hal::Refresh::Text ? "partial" : "fast", (unsigned long)lastMs, (unsigned long)(t1 - t0), (unsigned long)(t2 - t1), (unsigned long)(millis() - t2));
   }
   // how long the partial waveform for a given temperature runs, without changing the picture (both frames the same)
   uint32_t timeWave(int temp) {
@@ -169,6 +181,22 @@ struct StickyPanel : hal::Panel {
   // how long our own waveform runs, without changing the picture: a factory update first, so the voltages are set
   uint32_t timeLut() {
     timeWave(fastTemp >= 0 ? fastTemp : roomTemp >= 0 ? roomTemp : 25); loadLut(); cd(0x22, {0xCC}); uint32_t t0 = millis(); cmd(0x20); wait(20000); lastAt = millis(); return millis() - t0;
+  }
+  // the factory partial waveform for the room's temperature loaded without drawing: it sets the drive voltages a table of ours runs at
+  void factoryVolts() {
+    int t = fastTemp >= 0 ? fastTemp : optTemp ? roomTemp : -1;
+    if (t >= 0) { cd(0x1A, {(uint8_t)t, 0x00}); cd(0x22, {0x99}); } else cd(0x22, {0xB9});
+    cmd(0x20); wait(5000);
+  }
+  void textLut() {
+    const uint8_t *L = luts::stickyText; cmd(0x32); data(L, 105);
+    if (lutVolts) { cd(0x03, {L[105]}); cd(0x04, {L[106], L[107], L[108]}); cd(0x2C, {L[109]}); }
+    cd(0x22, {0xCC});
+  }
+  // how long the text waveform runs: the picture is kept (its dark driven dark again, its white held)
+  uint32_t timeText() {
+    timeWave(fastTemp >= 0 ? fastTemp : roomTemp >= 0 ? roomTemp : 25); memset(low, 0, N); plane(0x24, glass); plane(0x26, low); textLut();
+    uint32_t t0 = millis(); cmd(0x20); wait(20000); lastAt = millis(); ramValid = false; primed = false; return millis() - t0;
   }
   // voltages off and the controller asleep, once nothing has been drawn for a few seconds
   void rest() { if (!awake) return; cd(0x22, {0x83}); cmd(0x20); wait(5000); awake = false; ramValid = false; }
@@ -422,7 +450,11 @@ static void cardTest(const char *when) {
   File a = SD.open("/atest.txt", FILE_WRITE); int aw = a ? (int)a.print("perch") : -1; if (a) a.close();
   Serial.printf("card test %s: fopen w %s (errno %d), read \"%s\" (errno %d), root %s: %s, SD.open write %d, type %d, miso %d, %lu ms\n", when, wr >= 0 ? "ok" : "FAILED", e1, buf, e2, d ? "listed" : "NOT OPENED", names.c_str(), aw, (int)SD.cardType(), digitalRead(EPD_MISO), (unsigned long)(millis() - t0));
 }
-static void files() { if (sticky.card) cardVol.mount(); }   // the card, for whatever is about to touch files
+// Taps and presses that arrived while the panel was busy: each drawn in turn (the default), or all handled and the
+// screen drawn once ("coalesce 1", a trial, forgotten at a restart).
+static bool coalesce = false;
+static uint32_t filesMs = 0;   // time spent bringing the card up, for the touch timings
+static void files() { if (sticky.card && !cardVol.up) { uint32_t t = millis(); cardVol.mount(); filesMs += millis() - t; } }   // the card, for whatever is about to touch files
 static home::Home homeScreen;
 static settings::Settings settingsScreen;
 static ui::Input input;
@@ -492,10 +524,14 @@ static void command() {
       else if (n == "frames") panel.lutFrames = x < 1 ? 1 : x > 40 ? 40 : x;
       else if (n == "white") panel.lutWhite = x < 0 ? 0 : x > 60 ? 60 : x;
       else if (n == "passes") panel.lutPasses = x < 1 ? 1 : x > 4 ? 4 : x;
+      else if (n == "page") panel.lutPage = x; else if (n == "volts") panel.lutVolts = x;
+      else if (n == "texttime") { Serial.printf("lut: the text waveform runs %lu ms\n", (unsigned long)panel.timeText()); ui::refresher.forceFull = true; ui::invalidate(); }
       else if (n == "swap") panel.lutSwap = x; else if (n == "text") panel.lutText = x; else if (n == "add") panel.lutAdd = x; else if (n == "rate") panel.lutRate = (uint8_t)x;
-      Serial.printf("lut: %s, %d frames (+%d going light) x %d passes, swap %d, page turns too %d, additions only %d, rate 0x%02X\n", panel.lutOn ? "on" : "off", panel.lutFrames, panel.lutWhite, panel.lutPasses, panel.lutSwap, panel.lutText, panel.lutAdd, panel.lutRate);
+      Serial.printf("lut: %s, %d frames (+%d going light) x %d passes, swap %d, page turns too %d, additions only %d, rate 0x%02X; text waveform for pages %d, its voltages %d\n", panel.lutOn ? "on" : "off", panel.lutFrames, panel.lutWhite, panel.lutPasses, panel.lutSwap, panel.lutText, panel.lutAdd, panel.lutRate, panel.lutPage, panel.lutVolts);
     }
     else if (w == "card") cardTest("on request");
+    else if (w == "spi") { int m = atoi(arg(i).c_str()); if (m >= 4 && m <= 40) panel.spi = SPISettings((uint32_t)m * 1000000, MSBFIRST, SPI_MODE0); Serial.printf("spi: the panel at %d MHz until a restart\n", m); ui::refresher.forceFull = true; ui::invalidate(); }   // a trial: was 20 MHz's corruption the card's doing?
+    else if (w == "coalesce") { coalesce = atoi(arg(i).c_str()); Serial.printf("coalesce: %d\n", coalesce); }
     else if (w == "key") { std::string k = arg(i); ui::dispatch({ui::Ev::Key, 0, 0, (uint8_t)(k == "up" ? hal::ACT_PREV : k == "down" ? hal::ACT_NEXT : hal::ACT_SELECT)}); lastActive = millis(); }   // a button press, for testing
     else if (w == "portal") ui::push(&info::portalScreen);   // open Settings > Portal, for testing the setup page
     else if (w == "time") { uint32_t e = 0; bool ok = rtc.now(e); readStatus(); Serial.printf("time: clock chip %lu (%s), system %lu, shown %02d:%02d\n", (unsigned long)e, ok ? "running" : "NOT SET", (unsigned long)time(nullptr), st.hour, st.min); }
@@ -679,32 +715,41 @@ void setup() {
 // Touches, buttons and the redraw they cause. The loop runs it every pass, and the network service runs it while a
 // request is in flight (net::pump), so a page turns during a ten-second request as it does at any other time.
 // A touch that takes long to answer, in the log: how long, and how much of it laying a book out and shaping Malayalam
-static void slowPass(uint32_t t0, uint32_t shapes0, uint32_t lay0) {
-  uint32_t ms = millis() - t0; if (ms < 700) return;   // a partial refresh alone is some 575 ms
-  Serial.printf("slow: a touch took %lu ms (%u runs shaped%s; heap %u KB, largest %u KB)\n", (unsigned long)ms, (unsigned)(fontpack::shapes - shapes0),
-                book::bk.layMs != lay0 ? (", layout " + std::to_string(book::bk.layMs) + " ms").c_str() : "", (unsigned)(ESP.getFreeHeap() >> 10), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >> 10));
+// What a pass of touches spent its time on: handling them, bringing the card up, drawing screens, and the panel.
+static uint32_t dispMs = 0, flushMs = 0; static int flushes = 0, events = 0;
+static void disp(const ui::Event &e) { uint32_t t = millis(); ui::dispatch(e); dispMs += millis() - t; events++; }
+static void flushNow() { if (!ui::invalid) return; uint32_t t = millis(); ui::flush(); flushMs += millis() - t; flushes++; }
+struct PassStart { uint32_t t, shapes, lay, files, disp, flush, panel; int flushes, events; };
+static PassStart passStart(uint32_t now) { return {now, fontpack::shapes, book::bk.layMs, filesMs, dispMs, flushMs, panel.spent, flushes, events}; }
+static void slowPass(const PassStart &a) {
+  uint32_t ms = millis() - a.t; if (ms < 700) return;   // a partial refresh alone is some 575 ms
+  uint32_t pan = panel.spent - a.panel, fl = flushMs - a.flush;
+  Serial.printf("slow: a touch took %lu ms (%u runs shaped%s; heap %u KB, largest %u KB)\n", (unsigned long)ms, (unsigned)(fontpack::shapes - a.shapes),
+                book::bk.layMs != a.lay ? (", layout " + std::to_string(book::bk.layMs) + " ms").c_str() : "", (unsigned)(ESP.getFreeHeap() >> 10), (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >> 10));
+  Serial.printf("slow: %d events, %d draws; card %lu ms, handling %lu, drawing %lu, panel %lu, the rest %lu\n", events - a.events, flushes - a.flushes, (unsigned long)(filesMs - a.files),
+                (unsigned long)(dispMs - a.disp), (unsigned long)(fl > pan ? fl - pan : 0), (unsigned long)pan, (unsigned long)(ms - (filesMs - a.files) - (dispMs - a.disp) - (fl > pan ? fl : pan)));
 }
 static void uiStep() {
-  ui::Event e; uint32_t now = millis(); uint32_t shapes0 = fontpack::shapes, lay0 = book::bk.layMs; bool touched = false; Sample got[48]; int n; Sample cur; KeyEdge edge[16]; int nk; uint8_t k;
+  ui::Event e; uint32_t now = millis(); PassStart start = passStart(now); bool touched = false; Sample got[48]; int n; Sample cur; KeyEdge edge[16]; int nk; uint8_t k;
   xSemaphoreTake(touchLock, portMAX_DELAY);
   n = nWaiting; memcpy(got, waiting, n * sizeof(Sample)); nWaiting = 0; cur = finger;
   nk = nKeyWaiting; memcpy(edge, keyWaiting, nk * sizeof(KeyEdge)); nKeyWaiting = 0; k = keyNow;
   xSemaphoreGive(touchLock);
   touched = n || nk;
   if (n || cur.down || nk || k || Serial.available()) { lastUser = lastActive = now; if (slow) { slow = false; setCpuFrequencyMhz(240); } files(); }   // full speed, and the card, as soon as something happens
-  for (int i = 0; i < n; i++) if (input.touch(cv, got[i].down, got[i].x, got[i].y, got[i].t, e)) { files(); ui::dispatch(e); ui::flush(); }   // what was touched since the last pass, one event (and its redraw) at a time
-  if (input.touch(cv, cur.down, cur.x, cur.y, now, e)) { files(); ui::dispatch(e); }   // and the finger as it is now, for a hold
+  for (int i = 0; i < n; i++) if (input.touch(cv, got[i].down, got[i].x, got[i].y, got[i].t, e)) { files(); disp(e); if (!coalesce) flushNow(); }   // what was touched since the last pass, one event (and its redraw) at a time
+  if (input.touch(cv, cur.down, cur.x, cur.y, now, e)) { files(); disp(e); }   // and the finger as it is now, for a hold
   static uint8_t fed = 0;
   for (int i = 0; i < nk; i++) {   // each press and release since the last pass, at the time it happened
     uint8_t m = edge[i].mask; Serial.printf("keys: %s%s%s (%lu ms ago)\n", m & hal::ACT_PREV ? "Up " : "", m & hal::ACT_NEXT ? "Down " : "", m & hal::ACT_SELECT ? "OK" : m ? "" : "released", (unsigned long)(now - edge[i].t));
-    if (!m && fed && input.keys(fed, edge[i].t, e)) { files(); ui::dispatch(e); ui::flush(); }   // held long before it was let go: a long press, though the loop was away for all of it
-    if (input.keys(m, edge[i].t, e)) { files(); ui::dispatch(e); ui::flush(); }
+    if (!m && fed && input.keys(fed, edge[i].t, e)) { files(); disp(e); if (!coalesce) flushNow(); }   // held long before it was let go: a long press, though the loop was away for all of it
+    if (input.keys(m, edge[i].t, e)) { files(); disp(e); if (!coalesce) flushNow(); }
     fed = m;
   }
-  if (input.keys(k, now, e)) { files(); ui::dispatch(e); }   // and as they are now, for a long press
+  if (input.keys(k, now, e)) { files(); disp(e); }   // and as they are now, for a long press
   if (ui::invalid) files();   // a screen about to be drawn may read covers or pictures
-  ui::flush();
-  if (touched) slowPass(now, shapes0, lay0);
+  flushNow();
+  if (touched) slowPass(start);
 }
 
 // one short turn (about 40 ms) of preparing manga pages, once nobody has touched for a moment; the loop runs it, and so
