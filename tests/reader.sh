@@ -168,12 +168,16 @@ printf 'PI' > "$T/pic/books/welcome.img"; $PIC $OPEN key:next expect:text
 printf 'not a pack at all' > "$T/pic/books/welcome.img"; $PIC $OPEN key:next expect:text
 # typefaces: the Reading menu names the one in use beside TEXT SIZE (680,140 in landscape); the list is two columns of
 # four rows from y 112, 80 px each. Choosing one lays the chapter out again at the same place and is remembered.
-A="$($SIM $OPEN key:next key:next key:next book)"; B="$($SIM $OPEN key:next key:next key:next tap:400,240 tap:680,140 tap:600,232 key:next book)"   # Atkinson Hyperlegible
+A="$($SIM $OPEN key:next key:next key:next book)"; B="$($SIM $OPEN key:next key:next key:next tap:400,240 tap:680,140 tap:600,152 key:next book)"   # Atkinson Hyperlegible
 # the page that holds the old page's first words: it starts at or before them, and well past the chapter's start
 [ "$(field "$B" off)" -le "$(field "$A" off)" ] && [ "$(field "$B" off)" -gt 300 ] || { echo "reader test: a new typeface keeps the place: was $(field "$A" off), now $(field "$B" off)"; exit 1; }
 is "$(field "$($SIM $OPEN book)" face)" 0 "Literata is the default typeface"
-is "$(field "$($SIM $OPEN tap:400,240 tap:680,140 tap:600,312 key:next book)" face)" 6 "the list sets the typeface (Lexend)"
-is "$(field "$($SIM -root $T/base -keep $OPEN tap:400,240 tap:680,140 tap:600,312 key:next key:select $OPEN book)" face)" 6 "the typeface is remembered"
+is "$(field "$($SIM $OPEN tap:400,240 tap:680,140 tap:600,232 key:next book)" face)" 5 "the list sets the typeface (Lexend)"
+is "$(field "$($SIM -root $T/base -keep $OPEN tap:400,240 tap:680,140 tap:600,232 key:next key:select $OPEN book)" face)" 5 "the typeface is remembered"
+# a choice saved while there were eight typefaces carries over: Lexend was 6, Roboto (gone) 7 -> Atkinson Hyperlegible
+mkdir -p "$T/old/books"; cp sim-data/flash/books/welcome.txt "$T/old/books/"
+echo "bookface 6" > "$T/old/perch.cfg"; is "$(field "$($SIM -root $T/old -keep $OPEN book)" face)" 5 "an old Lexend stays Lexend"
+echo "bookface 7" > "$T/old/perch.cfg"; is "$(field "$($SIM -root $T/old -keep $OPEN book)" face)" 4 "an old Roboto becomes Atkinson Hyperlegible"
 rm -f "$T/base/perch.cfg"
 # the cloud shelf (-cloud: <dir>/shelf holds the files and index.json the list): books arrive when the library is opened
 mkdir -p "$T/sh/books" "$T/shc/shelf"; SB=sim-data/flash/books; SH="$SIM -root $T/sh -keep -cloud $T/shc"

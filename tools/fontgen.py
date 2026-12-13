@@ -34,14 +34,12 @@ SPECS += [(f"F{px}B", JAKARTA, px, 700, 32, DIGITS) for px in (116, 128)]   # th
 # heavier and larger than their nominal size. "@smooth" after a file draws it antialiased at four times the size and cuts
 # it at half ink, as the display sizes are: for a design whose hairlines and wedge serifs the hinted rasteriser leaves stepped.
 READER = [
-    ("RD", LIT, LITI, LIT, LITI, 400, 1),
+    ("RD", LIT + "@smooth@grey", LITI + "@smooth@grey", LIT + "@smooth@grey", LITI + "@smooth@grey", 400, 1),
     ("RS", "SourceSerif4.ttf", "SourceSerif4-Italic.ttf", "SourceSerif4.ttf", "SourceSerif4-Italic.ttf", 460, 1.04),
-    ("RL", "Lora.ttf", "Lora-Italic.ttf", "Lora.ttf", "Lora-Italic.ttf", 400, 1),
     ("RN", "Newsreader.ttf", "Newsreader-Italic.ttf", "Newsreader.ttf", "Newsreader-Italic.ttf", 500, 1.1),
     ("RP", "IBMPlexSerif-Regular.ttf@smooth@grey", "IBMPlexSerif-Italic.ttf@smooth@grey", "IBMPlexSerif-Bold.ttf@smooth@grey", "IBMPlexSerif-BoldItalic.ttf@smooth@grey", 400, 1),
-    ("RH", "AtkinsonHyperlegible-Regular.ttf", "AtkinsonHyperlegible-Italic.ttf", "AtkinsonHyperlegible-Bold.ttf", "AtkinsonHyperlegible-BoldItalic.ttf", 400, 1),
+    ("RH", "AtkinsonHyperlegible-Regular.ttf@smooth@grey", "AtkinsonHyperlegible-Italic.ttf@smooth@grey", "AtkinsonHyperlegible-Bold.ttf@smooth@grey", "AtkinsonHyperlegible-BoldItalic.ttf@smooth@grey", 400, 1),
     ("RX", "Lexend.ttf", "Lexend.ttf@slant", "Lexend.ttf", "Lexend.ttf@slant", 400, 0.94),
-    ("RR", "Roboto.ttf", "Roboto-Italic.ttf", "Roboto.ttf", "Roboto-Italic.ttf", 400, 1),
 ]
 for pre, reg, ital, bold, boldital, wreg, scale in READER:
     for px in (22, 26, 32):   # reader text: small, medium, large

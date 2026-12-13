@@ -1,7 +1,7 @@
 #!/bin/sh
 # Malayalam books, checked in the simulator against the stand-in Worker (-cloud: <dir>/fonts holds the font packs
 # that `make mlfonts` builds, and a file "fonts-down" holding a code answers every pack request with it).
-# The book report's face is 100 + 2 x the Malayalam typeface + 1 when its pack is loaded; a Latin book's is 0..7.
+# The book report's face is 100 + 2 x the Malayalam typeface + 1 when its pack is loaded; a Latin book's is 0..5.
 # Usage: sh tests/malayalam.sh build/sim
 SIM=${1:-build/sim}
 set -e
@@ -23,12 +23,12 @@ cmp -s "$T/root/fonts/notoserif.v$V.pfp" build/fonts/notoserif.v$V.pfp || { echo
 [ "$(field "$B" page | cut -d/ -f2)" -ge 2 ] || { echo "malayalam test: the chapter is laid out over pages"; exit 1; }
 $M $OPEN book >/dev/null; is "$(wc -l < "$T/cloud/fonts/fetched.log" | tr -d ' ')" 1 "a pack on the device is not fetched again"
 # the Latin typeface is set to Lexend first, in the Latin sample book, so the Malayalam choice is seen to be its own
-cp sim-data/flash/books/welcome.txt "$T/root/books/"; is "$(field "$($M open:books tap:600,200 tap:400,240 tap:680,140 tap:600,312 key:next book)" face)" 6 "Lexend for the Latin book"
+cp sim-data/flash/books/welcome.txt "$T/root/books/"; is "$(field "$($M open:books tap:600,200 tap:400,240 tap:680,140 tap:600,232 key:next book)" face)" 5 "Lexend for the Latin book"
 rm "$T/root/books/welcome.txt"
 # the Font list: a tap on Anek Malayalam (the second row) fetches it and chooses it, and the choice is remembered
 is "$(field "$($M $OPEN tap:400,240 tap:680,140 tap:400,232 book)" face)" 103 "the list fetches a typeface and chooses it"
 is "$(field "$($M $OPEN book)" face)" 103 "the Malayalam typeface is remembered"
-cp sim-data/flash/books/welcome.txt "$T/root/books/"; is "$(field "$($M open:books tap:600,200 book)" face)" 6 "the Latin book keeps Lexend"
+cp sim-data/flash/books/welcome.txt "$T/root/books/"; is "$(field "$($M open:books tap:600,200 book)" face)" 5 "the Latin book keeps Lexend"
 rm "$T/root/books/welcome.txt"
 # a pack the service cannot give: the book waits, says why, and a tap asks again
 mkdir -p "$T/r2/books"; cp "$T/root/books/ml.txt" "$T/r2/books/"; M2="$SIM -root $T/r2 -keep -cloud $T/cloud"
