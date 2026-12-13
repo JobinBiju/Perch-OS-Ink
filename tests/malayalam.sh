@@ -8,11 +8,11 @@ set -e
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 is() { [ "$1" = "$2" ] || { echo "malayalam test: $3: expected \"$2\", got \"$1\""; exit 1; }; }
 field() { echo "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | tail -1; }
-V=$(sed -n 's/.*int VERSION = \([0-9]*\);.*/\1/p' src/sys/fontpack.h); is "$V" "$(sed -n 's/^VERSION = \([0-9]*\).*/\1/p' tools/mlfont.py)" "the device and tools/mlfont.py agree on the pack version"
-for f in manjari anek arima notoserif; do [ -s build/fonts/$f.v$V.pfp ] || { echo "malayalam test: build/fonts/$f.v$V.pfp is missing: make mlfonts"; exit 1; }; done
+V=$(python3 tools/mlfont.py --names | tr ' ' '\n' | sed -n 's/^notoserif\.v\([0-9]*\)\.pfp$/\1/p'); is "$V" "$(sed -n 's/.*"notoserif", "[^"]*", "[^"]*", \([0-9]*\)}.*/\1/p' src/sys/fontpack.h)" "the device and tools/mlfont.py agree on Noto Serif Malayalam's pack version"
+for f in $(python3 tools/mlfont.py --names); do [ -s build/fonts/$f ] || { echo "malayalam test: build/fonts/$f is missing: make mlfonts"; exit 1; }; done
 # a sample book of our own words, a chapter of six paragraphs
 P='കേരളത്തിലെ ജനങ്ങൾ മലയാളം സംസാരിക്കുന്നു. ക്ഷേത്രത്തിൽ നിന്ന് കൊണ്ടുവന്ന പൂക്കൾ അമ്മ മേശപ്പുറത്ത് വെച്ചു. രാവിലെ മുതൽ മഴ പെയ്യുന്നുണ്ടായിരുന്നു.'
-mkdir -p "$T/root/books" "$T/root/fonts" "$T/cloud/fonts"; cp build/fonts/*.v$V.pfp "$T/cloud/fonts/"; echo old > "$T/root/fonts/notoserif.v0.pfp"
+mkdir -p "$T/root/books" "$T/root/fonts" "$T/cloud/fonts"; for f in $(python3 tools/mlfont.py --names); do cp build/fonts/$f "$T/cloud/fonts/"; done; echo old > "$T/root/fonts/notoserif.v0.pfp"
 { printf '\002മഴക്കാലത്തെ ഓർമ്മകൾ\nPerch\n\0011 ഒന്നാം അദ്ധ്യായം\n'; for i in 1 2 3 4 5 6; do printf '%s\n' "$P"; done; } > "$T/root/books/ml.txt"
 M="$SIM -root $T/root -keep -cloud $T/cloud"; OPEN="open:books tap:200,200"
 # the first Malayalam book on a device fetches Noto Serif Malayalam, once, and is set in it

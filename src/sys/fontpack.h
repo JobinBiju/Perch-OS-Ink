@@ -6,9 +6,9 @@
 // sizes and the bold at those and the 40 px of chapter titles. There is no italic: italic is set upright.
 //
 // The packs are not in the firmware. Each is fetched from the service once, the first time it is wanted, to
-// <internal volume>/fonts/<id>.v<VERSION>.pfp:
-//   GET <url>/v1/fonts/<id>.v<VERSION>.pfp      the pack, as tools/mlfont.py writes it
-// VERSION goes up with a changed pack (here and in tools/mlfont.py): the new file is fetched and the old one dropped.
+// <internal volume>/fonts/<id>.v<version>.pfp:
+//   GET <url>/v1/fonts/<id>.v<version>.pfp      the pack, as tools/mlfont.py writes it
+// A face's version (ML[].v) goes up with a changed pack (here and in tools/mlfont.py): the new file is fetched and the old one dropped.
 // One pack is loaded at a time, the one the open book (or else the library) is set in, whole into PSRAM. A pack is
 // downloaded content: every offset in it is checked before it is used.
 #include <stdio.h>
@@ -26,11 +26,11 @@
 
 namespace fontpack {
 
-struct Info { const char *id, *name, *size; };
+struct Info { const char *id, *name, *size; int v; };   // v: the pack's version, in its file name
 // the Malayalam typefaces, in the order the Font list shows them; `size` is what the list says before one is fetched
-static const Info ML[] = {{"manjari", "Manjari", "0.6 MB"}, {"anek", "Anek Malayalam", "0.5 MB"}, {"arima", "Arima", "0.9 MB"}, {"notoserif", "Noto Serif Malayalam", "0.4 MB"}};
+// versions (as in tools/mlfont.py): 2, heavier regulars; 3, wide conjuncts (ജ്ഞ) no longer cut short; 4, grey letter edges
+static const Info ML[] = {{"manjari", "Manjari", "0.6 MB", 3}, {"anek", "Anek Malayalam", "0.5 MB", 3}, {"arima", "Arima", "0.9 MB", 3}, {"notoserif", "Noto Serif Malayalam", "0.7 MB", 4}};
 static constexpr int NML = sizeof ML / sizeof ML[0], ML_DEFAULT = 3;   // Noto Serif Malayalam until another is chosen
-static constexpr int VERSION = 3;   // 2: heavier regulars; 3: wide conjuncts (ജ്ഞ) no longer cut short
 
 struct Table { bool bold; Font f; };
 struct Pack {
@@ -47,7 +47,8 @@ inline Pack pack;          // the one loaded
 inline int chosen() { return cfg.mlFace < 0 || cfg.mlFace >= NML ? ML_DEFAULT : cfg.mlFace; }   // the library's titles are drawn in it too
 
 inline std::string root() { return std::string(hal::board().storage->root()) + "/fonts"; }   // where packs are kept
-inline std::string path(const char *id) { return root() + "/" + id + ".v" + std::to_string(VERSION) + ".pfp"; }
+inline int find(const std::string &id);
+inline std::string path(const char *id) { int i = find(id); return root() + "/" + id + ".v" + std::to_string(i < 0 ? 0 : ML[i].v) + ".pfp"; }
 inline bool have(const char *id) { FILE *f = fopen(path(id).c_str(), "rb"); if (!f) return false; fclose(f); return true; }
 inline int find(const std::string &id) { for (int i = 0; i < NML; i++) if (id == ML[i].id) return i; return -1; }
 
@@ -69,15 +70,15 @@ inline bool parse(Pack &p) {
   }
   for (int i = 0; i < count; i++) {
     const uint8_t *e = &d[24 + 24 * i]; bool bold = e[0] != 0; int px = u16(e + 2), glyphs = u16(e + 10);
-    uint32_t go = u32(e + 12), bo = u32(e + 16), bl = u32(e + 20);
-    if (px < 8 || px > 96 || !glyphs || go % 4 || go > n || (size_t)glyphs * sizeof(Glyph) > n - go || bo > n || bl > n - bo) return false;
+    uint32_t go = u32(e + 12), bo = u32(e + 16), bl = u32(e + 20); bool edges = e[1] & 1;   // edges: a mask as long as the bitmaps follows them
+    if (px < 8 || px > 96 || !glyphs || go % 4 || go > n || (size_t)glyphs * sizeof(Glyph) > n - go || bo > n || (uint64_t)bl * (edges ? 2 : 1) > n - bo) return false;
     const Glyph *g = (const Glyph *)(d.data() + go);
     for (int k = 0; k < glyphs; k++) {   // in glyph id order, and every bitmap inside the pack's bitmaps
       if (g[k].code != k || g[k].w > 8 * px || g[k].h > 8 * px) return false;
       if ((uint64_t)g[k].off + (uint64_t)(g[k].w + 7) / 8 * g[k].h > bl) return false;
     }
     Table t{bold, {}}; t.f.px = px; t.f.ascent = (int16_t)u16(e + 4); t.f.descent = (int16_t)u16(e + 6); t.f.cap = (int16_t)u16(e + 8);
-    t.f.n = glyphs; t.f.g = g; t.f.bits = d.data() + bo;
+    t.f.n = glyphs; t.f.g = g; t.f.bits = d.data() + bo; if (edges) t.f.grey = d.data() + bo + bl;
     hb_font_t *hf = hb_font_create(p.face[bold]); hb_font_set_scale(hf, px * 64, px * 64); t.f.shaper = hf;   // positions come out in 1/64 px
     p.t.push_back(t);
   }
