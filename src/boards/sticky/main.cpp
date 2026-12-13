@@ -48,7 +48,10 @@ using namespace pin;
 struct StickyPanel : hal::Panel {
   static constexpr int ROW = Canvas::PW / 8, N = ROW * Canvas::PH;
   uint8_t *glass = nullptr, *next = nullptr, *low = nullptr;   // 1 bit a pixel as sent: what is shown, the new frame, the low grey bit
-  SPISettings spi{10000000, MSBFIRST, SPI_MODE0};   // 20 MHz corrupted the picture on this board: speckles, and old text left behind
+  // 20 MHz once corrupted the picture on this board (speckles, old text left behind), while the microSD card still took
+  // in stray bytes from these wires and switched its supply beside the panel. With the card kept off the bus while the
+  // panel talks, 20 MHz came out clean (sending a frame: 90 ms -> 51). "spi <MHz>" changes it, remembered.
+  SPISettings spi{20000000, MSBFIRST, SPI_MODE0};
   // The controller picks its partial waveform by temperature: 718 ms at 0 C down to 470 ms from 25 C up (timed on a
   // device). Its own reading chose slower ones than the room called for, so the board's room sensor supplies it.
   int roomTemp = -1, fastTemp = -1;   // degrees from the room sensor; a fixed value for experiments (the "fast" serial line)
@@ -65,11 +68,12 @@ struct StickyPanel : hal::Panel {
   // The drive voltages are never set here: the factory waveform is loaded first, without drawing, and they stay as
   // that leaves them. Shorter drive means weaker contrast and more ghosting.
   bool lutOn = true, lutSwap = false, lutText = true, lutAdd = true;   // lutAdd: only for updates that add dark and erase nothing (erasing left ghosts even at 200 ms)
-   int lutFrames = 12, lutPasses = 1, lutWhite = 0; uint8_t lutRate = 0x8F;
-  // A trial, off until "lut page 1" is typed and forgotten at a restart: a new page (a Text update) drawn with the FreeInk
-  // SDK's one-pass text waveform for this panel (luts.h) in place of the factory partial one. Every pixel is driven to
-  // its target, so the whole frame is sent. "lut volts 1" also sends the drive voltages that table was tuned with.
-  bool lutPage = false, lutVolts = false;   // lutWhite: more frames for pixels going light only (seen: 12 frames draw dark well but leave what they erase as a grey ghost)
+   int lutFrames = 12, lutPasses = 1, lutWhite = 0; uint8_t lutRate = 0x8F;   // lutWhite: more frames for pixels going light only (seen: 12 frames draw dark well but leave what they erase as a grey ghost)
+  // A new page (a Text update) is drawn with the FreeInk SDK's one-pass text waveform for this panel (luts.h) in place
+  // of the factory partial one: 456 ms against 472 on a device, and judged better on the glass (blacker, cleaner). Every
+  // pixel is driven to its target, so the whole frame is sent. "lut page 0" goes back, remembered; "lut volts 1" (until
+  // a restart) also sends the drive voltages that table was tuned with.
+  bool lutPage = true, lutVolts = false;
   void loadLut() {
     uint8_t t[105] = {0};   // five rows of voltage choices (kept dark, dark to light, light to dark, kept light, common), ten timing groups, five frame rates
     t[10] = lutSwap ? 0x40 : 0xA0; t[20] = lutSwap ? 0xA0 : 0x40;   // first group: both driven in its first phase (10 the low source voltage, 01 the high one), going light also in its second
@@ -450,9 +454,9 @@ static void cardTest(const char *when) {
   File a = SD.open("/atest.txt", FILE_WRITE); int aw = a ? (int)a.print("perch") : -1; if (a) a.close();
   Serial.printf("card test %s: fopen w %s (errno %d), read \"%s\" (errno %d), root %s: %s, SD.open write %d, type %d, miso %d, %lu ms\n", when, wr >= 0 ? "ok" : "FAILED", e1, buf, e2, d ? "listed" : "NOT OPENED", names.c_str(), aw, (int)SD.cardType(), digitalRead(EPD_MISO), (unsigned long)(millis() - t0));
 }
-// Taps and presses that arrived while the panel was busy: each drawn in turn (the default), or all handled and the
-// screen drawn once ("coalesce 1", a trial, forgotten at a restart).
-static bool coalesce = false;
+// Taps and presses that arrived while the panel was busy: all handled, then the screen drawn once (two quick page
+// turns are one refresh, not two in a row). "coalesce 0" draws each in turn, remembered.
+static bool coalesce = true;
 static uint32_t filesMs = 0;   // time spent bringing the card up, for the touch timings
 static void files() { if (sticky.card && !cardVol.up) { uint32_t t = millis(); cardVol.mount(); filesMs += millis() - t; } }   // the card, for whatever is about to touch files
 static home::Home homeScreen;
@@ -524,14 +528,14 @@ static void command() {
       else if (n == "frames") panel.lutFrames = x < 1 ? 1 : x > 40 ? 40 : x;
       else if (n == "white") panel.lutWhite = x < 0 ? 0 : x > 60 ? 60 : x;
       else if (n == "passes") panel.lutPasses = x < 1 ? 1 : x > 4 ? 4 : x;
-      else if (n == "page") panel.lutPage = x; else if (n == "volts") panel.lutVolts = x;
+      else if (n == "page") { panel.lutPage = x; store::set("lutpage", x ? "1" : "0"); store::save(); } else if (n == "volts") panel.lutVolts = x;
       else if (n == "texttime") { Serial.printf("lut: the text waveform runs %lu ms\n", (unsigned long)panel.timeText()); ui::refresher.forceFull = true; ui::invalidate(); }
       else if (n == "swap") panel.lutSwap = x; else if (n == "text") panel.lutText = x; else if (n == "add") panel.lutAdd = x; else if (n == "rate") panel.lutRate = (uint8_t)x;
       Serial.printf("lut: %s, %d frames (+%d going light) x %d passes, swap %d, page turns too %d, additions only %d, rate 0x%02X; text waveform for pages %d, its voltages %d\n", panel.lutOn ? "on" : "off", panel.lutFrames, panel.lutWhite, panel.lutPasses, panel.lutSwap, panel.lutText, panel.lutAdd, panel.lutRate, panel.lutPage, panel.lutVolts);
     }
     else if (w == "card") cardTest("on request");
-    else if (w == "spi") { int m = atoi(arg(i).c_str()); if (m >= 4 && m <= 40) panel.spi = SPISettings((uint32_t)m * 1000000, MSBFIRST, SPI_MODE0); Serial.printf("spi: the panel at %d MHz until a restart\n", m); ui::refresher.forceFull = true; ui::invalidate(); }   // a trial: was 20 MHz's corruption the card's doing?
-    else if (w == "coalesce") { coalesce = atoi(arg(i).c_str()); Serial.printf("coalesce: %d\n", coalesce); }
+    else if (w == "spi") { int m = atoi(arg(i).c_str()); if (m >= 4 && m <= 40) { panel.spi = SPISettings((uint32_t)m * 1000000, MSBFIRST, SPI_MODE0); store::set("spimhz", std::to_string(m)); store::save(); } Serial.printf("spi: the panel at %d MHz\n", m); ui::refresher.forceFull = true; ui::invalidate(); }
+    else if (w == "coalesce") { coalesce = atoi(arg(i).c_str()); store::set("coalesce", coalesce ? "1" : "0"); store::save(); Serial.printf("coalesce: %d\n", coalesce); }
     else if (w == "key") { std::string k = arg(i); ui::dispatch({ui::Ev::Key, 0, 0, (uint8_t)(k == "up" ? hal::ACT_PREV : k == "down" ? hal::ACT_NEXT : hal::ACT_SELECT)}); lastActive = millis(); }   // a button press, for testing
     else if (w == "portal") ui::push(&info::portalScreen);   // open Settings > Portal, for testing the setup page
     else if (w == "time") { uint32_t e = 0; bool ok = rtc.now(e); readStatus(); Serial.printf("time: clock chip %lu (%s), system %lu, shown %02d:%02d\n", (unsigned long)e, ok ? "running" : "NOT SET", (unsigned long)time(nullptr), st.hour, st.min); }
@@ -681,7 +685,9 @@ void setup() {
   uint32_t t0 = millis(); bool fs = flashVol.mount(); Serial.printf("flash: %s in %lu ms, %u KB free\n", fs ? "mounted" : "FAILED", (unsigned long)(millis() - t0), fs ? (unsigned)((LittleFS.totalBytes() - LittleFS.usedBytes()) >> 10) : 0);
   if (cardVol.mount()) sticky.card = &cardVol;   // a second library, and where new books go
   if (fs) { firstBooks(); store::begin("/flash"); store::loadSettings(); pairing::load(); cloud::load(); book::loadLast(); }
-  if (fs) { panel.fastTemp = atoi(store::get("fasttemp", "-1").c_str()); panel.optAwake = store::get("optawake", "1") == "1"; panel.lutOn = store::get("lut", "1") == "1"; panel.optTemp = store::get("opttemp", "1") == "1"; panel.optRows = store::get("optrows", "1") == "1"; panel.optBooster = store::get("optbooster", "1") == "1"; }
+  if (fs) { panel.fastTemp = atoi(store::get("fasttemp", "-1").c_str()); panel.optAwake = store::get("optawake", "1") == "1"; panel.lutOn = store::get("lut", "1") == "1"; panel.optTemp = store::get("opttemp", "1") == "1"; panel.optRows = store::get("optrows", "1") == "1"; panel.optBooster = store::get("optbooster", "1") == "1";
+            panel.lutPage = store::get("lutpage", "1") == "1"; int mhz = atoi(store::get("spimhz", "20").c_str()); if (mhz >= 4 && mhz <= 40) panel.spi = SPISettings((uint32_t)mhz * 1000000, MSBFIRST, SPI_MODE0);
+            coalesce = store::get("coalesce", "1") == "1"; }
   if (fs && sticky.card) {   // the free space as last counted, if that was within a day
     uint32_t e = 0; rtc.now(e); uint32_t at = strtoul(store::get("cardat", "0").c_str(), nullptr, 10);
     if (at && e && e - at < 86400) { cardVol.used = (uint64_t)strtoul(store::get("cardused", "0").c_str(), nullptr, 10) << 10; cardVol.counted = true; }
