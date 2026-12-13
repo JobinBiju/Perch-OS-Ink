@@ -48,6 +48,9 @@ using namespace pin;
 struct StickyPanel : hal::Panel {
   static constexpr int ROW = Canvas::PW / 8, N = ROW * Canvas::PH;
   uint8_t *glass = nullptr, *next = nullptr, *low = nullptr;   // 1 bit a pixel as sent: what is shown, the new frame, the low grey bit
+  // Letter edges (gfx/canvas.h glyph()) are drawn grey by the text waveform. greyOn marks the pixels left grey on the
+  // glass, which `glass` counts as dark; the next mono update drives each of them, whatever its target.
+  uint8_t *greyOn = nullptr; bool anyGrey = false;
   // 20 MHz once corrupted the picture on this board (speckles, old text left behind), while the microSD card still took
   // in stray bytes from these wires and switched its supply beside the panel. With the card kept off the bus while the
   // panel talks, 20 MHz came out clean (sending a frame: 90 ms -> 51). "spi <MHz>" changes it, remembered.
@@ -118,7 +121,7 @@ struct StickyPanel : hal::Panel {
     }
   }
   bool begin() override {
-    glass = (uint8_t *)ps_malloc(N); next = (uint8_t *)ps_malloc(N); low = (uint8_t *)ps_malloc(N); if (!glass || !next || !low) return false;
+    glass = (uint8_t *)ps_malloc(N); next = (uint8_t *)ps_malloc(N); low = (uint8_t *)ps_malloc(N); greyOn = (uint8_t *)ps_malloc(N); if (!glass || !next || !low || !greyOn) return false;
     for (int b = 0; b < 2; b++) for (int v = 0; v < 256; v++) { uint8_t o = 0; for (int k = 0; k < 4; k++) if ((v >> (k * 2 + b)) & 1) o |= 8 >> k; pick[b][v] = o; }
     memset(glass, 0xFF, N); pinMode(EPD_BUSY, INPUT); pinMode(EPD_DC, OUTPUT); pinMode(EPD_RST, OUTPUT); digitalWrite(EPD_RST, HIGH);
     pinMode(EPD_EN, OUTPUT); digitalWrite(EPD_EN, HIGH); delay(20);
@@ -135,14 +138,30 @@ struct StickyPanel : hal::Panel {
     } else if (mode == hal::Refresh::Full) {
       init(0x01, true); plane(0x26, next); plane(0x24, next);
       cd(0x22, {0xF7});   // (supplying the room's temperature, as partial updates do, makes no difference to how long this takes: 1.7 s either way)
-    } else if (lutPage && mode == hal::Refresh::Text && optAwake) {   // the trial: a page in one pass of the text waveform
+    } else if (lutPage && optAwake && mode == hal::Refresh::Text) {   // a page in one pass of the text waveform
       page = true;
       if (!awake) { init(0x80, false); awake = true; }
       factoryVolts();
-      for (int k = 0; k < N; k++) low[k] = next[k] & ~glass[k];   // white that was dark: driven white; white that stays white: held
+      // Each pixel's code: black 00; an edge (level 1 or 2) grey 01; white that stays white held, 10; white that was
+      // dark (or grey) driven white, 11. `next` becomes the white plane, which is also what the glass is taken to show.
+      bits(fb, low, 0); bool any = false;
+      for (int k = 0; k < N; k++) {
+        uint8_t gr = next[k] ^ low[k], hi = next[k] & ~gr;
+        uint8_t white = anyGrey ? glass[k] & ~greyOn[k] : glass[k];   // grey on the glass is not white to hold
+        low[k] = gr | (hi & ~white); next[k] = hi; greyOn[k] = gr; any |= gr != 0;
+      }
+      anyGrey = any;
       plane(0x24, next); plane(0x26, low); textLut();
       ramValid = false; primed = false;   // the second plane holds codes now, not the frame shown, and the table is ours
     } else {   // a partial update leaves the controller awake and its voltages up, which saves most of a second on the next one
+      if (anyGrey) {   // grey on the glass: an edge that is an edge still is left as it is (shown = new); any other is
+        bits(fb, low, 0); bool any = false;   // counted as the opposite of where it goes, so it is driven there
+        for (int k = 0; k < N; k++) {
+          uint8_t g = greyOn[k], still = g & (next[k] ^ low[k]), gone = g & ~still;
+          glass[k] = (glass[k] & ~g) | (next[k] & still) | (~next[k] & gone); greyOn[k] = still; any |= still != 0;
+        }
+        anyGrey = any; ramValid = false;   // the shown plane changed anywhere: sent whole
+      }
       custom = lutOn && optAwake && (mode == hal::Refresh::Fast || lutText);
       if (custom && lutAdd) {   // only when nothing is erased: no pixel that is dark on the glass is light in the new frame (0 is dark)
         const uint32_t *g = (const uint32_t *)glass, *q = (const uint32_t *)next; uint32_t lit = 0;
@@ -174,6 +193,7 @@ struct StickyPanel : hal::Panel {
     uint32_t t2 = millis(); cmd(0x20); wait(20000);
     if (custom) for (int k = 1; k < lutPasses; k++) { cd(0x22, {0xCC}); cmd(0x20); wait(20000); }   // the same pixels again
     if (mode == hal::Refresh::Grey || mode == hal::Refresh::Full || !optAwake) { awake = false; ramValid = false; }   // those updates end with the voltages off
+    if (mode == hal::Refresh::Grey || mode == hal::Refresh::Full) anyGrey = false;   // every pixel driven to its level
     memcpy(glass, next, N); lastMs = millis() - t0; lastAt = millis(); spent += lastMs;
     Serial.printf("panel: %s refresh, %lu ms (%lu preparing, %lu sending, %lu drawing)\n", mode == hal::Refresh::Grey ? "grey" : mode == hal::Refresh::Full ? "full" : page ? "text" : custom ? "custom" : mode == hal::Refresh::Text ? "partial" : "fast", (unsigned long)lastMs, (unsigned long)(t1 - t0), (unsigned long)(t2 - t1), (unsigned long)(millis() - t2));
   }

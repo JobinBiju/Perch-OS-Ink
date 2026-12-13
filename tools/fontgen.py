@@ -38,7 +38,7 @@ READER = [
     ("RS", "SourceSerif4.ttf", "SourceSerif4-Italic.ttf", "SourceSerif4.ttf", "SourceSerif4-Italic.ttf", 460, 1.04),
     ("RL", "Lora.ttf", "Lora-Italic.ttf", "Lora.ttf", "Lora-Italic.ttf", 400, 1),
     ("RN", "Newsreader.ttf", "Newsreader-Italic.ttf", "Newsreader.ttf", "Newsreader-Italic.ttf", 500, 1.1),
-    ("RP", "IBMPlexSerif-Regular.ttf@smooth", "IBMPlexSerif-Italic.ttf@smooth", "IBMPlexSerif-Bold.ttf@smooth", "IBMPlexSerif-BoldItalic.ttf@smooth", 400, 1),
+    ("RP", "IBMPlexSerif-Regular.ttf@smooth@grey", "IBMPlexSerif-Italic.ttf@smooth@grey", "IBMPlexSerif-Bold.ttf@smooth@grey", "IBMPlexSerif-BoldItalic.ttf@smooth@grey", 400, 1),
     ("RH", "AtkinsonHyperlegible-Regular.ttf", "AtkinsonHyperlegible-Italic.ttf", "AtkinsonHyperlegible-Bold.ttf", "AtkinsonHyperlegible-BoldItalic.ttf", 400, 1),
     ("RX", "Lexend.ttf", "Lexend.ttf@slant", "Lexend.ttf", "Lexend.ttf@slant", 400, 0.94),
     ("RR", "Roboto.ttf", "Roboto-Italic.ttf", "Roboto.ttf", "Roboto-Italic.ttf", 400, 1),
@@ -64,12 +64,12 @@ def load(file, px, weight, opsz, engine=ImageFont.Layout.BASIC):
         font.set_variation_by_axes([weight if a["name"] == b"Weight" else max(a["minimum"], min(a["maximum"], opsz)) if a["name"] == b"Optical size" else a["default"] for a in axes])
     return font
 
-def pack(img):
+def pack(img, lo=128, hi=256):   # a bit for each pixel whose value is in [lo, hi)
     w, h = img.size; px = img.load(); out = bytearray()
     for y in range(h):
         for x0 in range(0, w, 8):
             b = 0
-            for i in range(8): b = (b << 1) | (1 if x0 + i < w and px[x0 + i, y] >= 128 else 0)
+            for i in range(8): b = (b << 1) | (1 if x0 + i < w and lo <= px[x0 + i, y] < hi else 0)
             out.append(b)
     return bytes(out)
 
@@ -87,19 +87,24 @@ def kerns(file, px, weight, opsz, chars):
             if k: out.append((ord(a), ord(b), max(-127, min(127, k))))
     return sorted(out)
 
-def emit(name, px, ascent, descent, cap, glyphs, bits, note, kp=()):
+def emit(name, px, ascent, descent, cap, glyphs, bits, note, kp=(), grey=None):
     L = [f"// {note}: {len(glyphs)} glyphs, {len(bits)} bitmap bytes", f"static const Glyph {name}_g[] = {{"]
     for i in range(0, len(glyphs), 6): L.append("  " + "".join("{%d,%d,%d,%d,%d,%d,%d}," % g for g in glyphs[i:i + 6]))
     L += ["};", f"static const uint8_t {name}_b[] = {{"]
     for i in range(0, len(bits), 40): L.append("  " + ",".join(str(b) for b in bits[i:i + 40]) + ",")
     L += ["};"]
+    if grey is not None:   # the edge mask: same layout and offsets as the bitmap
+        L.append(f"static const uint8_t {name}_a[] = {{")
+        for i in range(0, len(grey), 40): L.append("  " + ",".join(str(b) for b in grey[i:i + 40]) + ",")
+        L += ["};"]
+    tail = f", nullptr, {name}_a" if grey is not None else ""
     if kp:
         L.append(f"static const Kern {name}_k[] = {{")
         for i in range(0, len(kp), 10): L.append("  " + "".join("{%d,%d,%d}," % k for k in kp[i:i + 10]))
-        L += ["};", f"static const Font {name} = {{{px}, {ascent}, {descent}, {cap}, {len(glyphs)}, {name}_g, {name}_b, {len(kp)}, {name}_k}};\n"]
-    else: L.append(f"static const Font {name} = {{{px}, {ascent}, {descent}, {cap}, {len(glyphs)}, {name}_g, {name}_b}};\n")
+        L += ["};", f"static const Font {name} = {{{px}, {ascent}, {descent}, {cap}, {len(glyphs)}, {name}_g, {name}_b, {len(kp)}, {name}_k{tail}}};\n"]
+    else: L.append(f"static const Font {name} = {{{px}, {ascent}, {descent}, {cap}, {len(glyphs)}, {name}_g, {name}_b{(", 0, nullptr" + tail) if tail else ""}}};\n")
     print(f"{name:6s} {note:44s} {len(glyphs):3d} glyphs  {len(bits):7d} bytes  {len(kp):4d} kerns")
-    return L, len(bits) + len(glyphs) * 16 + len(kp) * 6
+    return L, len(bits) * (2 if grey is not None else 1) + len(glyphs) * 16 + len(kp) * 6
 
 # Display sizes (72 px and up) are drawn antialiased at four times the size, reduced and cut at half ink, which keeps
 # curves and diagonals even where the hinted 1-bit rasteriser leaves notches and stairs; the colon becomes two round dots.
@@ -113,9 +118,13 @@ def display(font4, ch, px, pad, base):
         for a, b in spans: cy = box[1] + (a + b) / 2; d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=255)
     return img.reduce(4).point(lambda v: 255 if v >= 128 else 0)
 
+# "@grey" (with "@smooth"): a second mask of the pixels a quarter to a half covered, drawn grey on the panels that can
+# (the Sticky's one-pass text waveform). Elsewhere they are paper, and the letter is exactly the "@smooth" one.
+GREY_LO = 64
+
 def build(name, file, px, weight, opsz, chars=CHARS, scale=1):
-    file, *flags = file.split("@"); slant, smooth = "slant" in flags, "smooth" in flags; nominal = px; px = round(px * scale)   # drawn at px, known by its nominal size
-    font = load(file, px, weight, opsz); pad = px * 2; base = int(pad * 1.5); glyphs, bits = [], bytearray()
+    file, *flags = file.split("@"); slant, smooth, edges = "slant" in flags, "smooth" in flags, "grey" in flags; nominal = px; px = round(px * scale)   # drawn at px, known by its nominal size
+    font = load(file, px, weight, opsz); pad = px * 2; base = int(pad * 1.5); glyphs, bits, grey = [], bytearray(), bytearray() if edges else None
     big = load(file, px * 4, weight, opsz) if px >= 72 else None
     smooth = load(file, px * 4, weight, opsz) if smooth and not big else None   # display figures: drawn smooth at 4x, then thresholded
     for ch in sorted(set(chars)):
@@ -124,18 +133,20 @@ def build(name, file, px, weight, opsz, chars=CHARS, scale=1):
         if big: img = display(big, ch, px, pad, base)
         elif smooth:
             img = Image.new("L", (px * 16, px * 16), 0); ImageDraw.Draw(img).text((pad * 4, base * 4), ch, font=smooth, fill=255, anchor="ls")
-            img = img.reduce(4).point(lambda v: 255 if v >= 128 else 0)
+            img = img.reduce(4)
+            if not edges: img = img.point(lambda v: 255 if v >= 128 else 0)   # "@grey" keeps the levels: ink from half, an edge from GREY_LO
         else:
             img = Image.new("L", (px * 4, px * 4), 0); d = ImageDraw.Draw(img); d.fontmode = "1"
             d.text((pad, base), ch, font=font, fill=255, anchor="ls")
             if slant: img = img.transform(img.size, Image.AFFINE, (1, 0.19, -0.19 * base, 0, 1, 0), Image.NEAREST)   # lean about the baseline
-        box = img.getbbox()
+        box = (img.point(lambda v: 255 if v >= GREY_LO else 0) if edges else img).getbbox()
         if not box: glyphs.append((ord(ch), adv, 0, 0, 0, 0, 0)); continue
         glyphs.append((ord(ch), adv, box[0] - pad, base - box[1], box[2] - box[0], box[3] - box[1], len(bits))); bits += pack(img.crop(box))
+        if edges: grey += pack(img.crop(box), GREY_LO, 128)
     by = {g[0]: g for g in glyphs}; ascent, descent = font.getmetrics()   # the line box CSS centres text in
     cap = by[ord("H")][3] if ord("H") in by else by[ord("0")][3]
     kp = kerns(file, px, weight, opsz, chars) if len(chars) > len(DIGITS) else []
-    return emit(name, nominal, ascent, descent, cap, glyphs, bits, f"{file} {px} px weight {weight}", kp)
+    return emit(name, nominal, ascent, descent, cap, glyphs, bits, f"{file} {px} px weight {weight}" + (" grey edges" if edges else ""), kp, grey)
 
 def build_icons(px, stroke, only):
     glyphs, bits = [], bytearray()

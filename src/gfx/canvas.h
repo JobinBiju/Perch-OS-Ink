@@ -2,7 +2,8 @@
 // The frame every screen draws into: 800 x 480, 2 bits per pixel (4 greys), kept in the panel's own orientation.
 // Rotation is done here, so a panel driver always receives the frame as the glass is wired.
 // In mono mode (the default, used by screens that want fast partial refresh) only black and white are stored and grey
-// inks are drawn as dither patterns. In grey mode the two greys are real levels. Text and icons are always 1-bit.
+// inks are drawn as dither patterns. In grey mode the two greys are real levels. Text and icons are 1-bit, except the
+// edge pixels of a face that has them (Font::grey; see glyph()).
 #include <math.h>
 #include <string.h>
 #include "font.h"
@@ -152,8 +153,21 @@ private:
   // how far row j (0 = outermost) of a corner of radius r is cut in from the side
   static int inset(int r, int j) { if (j >= r) return 0; float d = r - j - 0.5f; return r - (int)(sqrtf(r * (float)r - d * d) + 0.5f); }
 
+  // A face with edges (Font::grey) puts its edge pixels in as the grey next to the paper, never dithered, even in mono:
+  // LIGHT keeps the top bit of white, so a mono refresh shows them as paper and only a panel that reads both bits
+  // (the Sticky's text waveform) draws them grey. On a dark background they are DARK, which inverts to the same.
   void glyph(const Font &f, const Glyph &g, int x, int y, Ink c) {
-    int stride = (g.w + 7) / 8; const uint8_t *p = f.bits + g.off;
-    for (int j = 0; j < g.h; j++, p += stride) for (int i = 0; i < g.w; i++) if (p[i >> 3] & (0x80 >> (i & 7))) set(x + i, y + j, c);
+    int stride = (g.w + 7) / 8; const uint8_t *p = f.bits + g.off, *q = f.grey ? f.grey + g.off : nullptr;
+    Ink e = c == BLACK ? LIGHT : c == WHITE ? DARK : c;
+    for (int j = 0; j < g.h; j++, p += stride) for (int i = 0; i < g.w; i++) {
+      uint8_t m = 0x80 >> (i & 7);
+      if (p[i >> 3] & m) set(x + i, y + j, c);
+      else if (q && (q[j * stride + (i >> 3)] & m)) edge(x + i, y + j, e);
+    }
+  }
+  void edge(int x, int y, Ink c) {
+    if (x < cx0 || y < cy0 || x >= cx1 || y >= cy1) return;
+    int px, py; toPanel(x, y, px, py); uint8_t &b = fb[(py * PW + px) >> 2]; int sh = (3 - (px & 3)) * 2;
+    b = (b & ~(3 << sh)) | (c << sh);
   }
 };

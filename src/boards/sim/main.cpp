@@ -108,10 +108,12 @@ struct SimPanel : hal::Panel {
   int held = 0, count = 0; const char *last = "none"; bool log = false;
   bool begin() override { memset(glass, 3, sizeof glass); return true; }
   void sleep() override {}
+  // As the Sticky: a new page goes out in its one-pass text waveform, which shows letter edges (the two middle levels)
+  // as its one grey. A mono update shows two levels, but leaves grey alone where an edge stays an edge.
   void refresh(const uint8_t *fb, Rect a, hal::Refresh mode) override {
     for (int y = a.y; y < a.y + a.h; y++) for (int x = a.x; x < a.x + a.w; x++) {
-      int v = (fb[(y * Canvas::PW + x) >> 2] >> ((3 - (x & 3)) * 2)) & 3;
-      glass[y * Canvas::PW + x] = mode == hal::Refresh::Grey ? v : v >= 2 ? 3 : 0;   // a mono waveform shows two levels only
+      int v = (fb[(y * Canvas::PW + x) >> 2] >> ((3 - (x & 3)) * 2)) & 3; uint8_t &g = glass[y * Canvas::PW + x]; bool edge = v == 1 || v == 2;
+      g = mode == hal::Refresh::Grey ? v : edge && (mode == hal::Refresh::Text || (mode == hal::Refresh::Fast && g == 2)) ? 2 : v >= 2 ? 3 : 0;
     }
     last = MODE[(int)mode]; count++;
     if (log) printf("refresh %d: %s %dx%d at %d,%d\n", count, last, a.w, a.h, a.x, a.y);
