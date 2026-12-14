@@ -4,7 +4,7 @@
 # fast partial refresh. Sizes are in pixels, as in the design boards. Fonts are named F<px><weight>:
 # no letter = 400, M = 500, S = 600, B = 700, X = 800. Reader faces are RD<px> with I, B, Z (bold italic).
 # Icons are drawn from the SVGs at each size and stroke width the design uses: IC<px>.
-import glob, os, re
+import glob, os, re, struct, sys
 from PIL import Image, ImageDraw, ImageFont
 import svgicon
 
@@ -33,18 +33,25 @@ SPECS += [(f"F{px}B", JAKARTA, px, 700, 32, DIGITS) for px in (116, 128)]   # th
 # no antialiasing the lighter, smaller-bodied designs come out thin beside the others, so they are drawn a little
 # heavier and larger than their nominal size. "@smooth" after a file draws it antialiased at four times the size and cuts
 # it at half ink, as the display sizes are: for a design whose hairlines and wedge serifs the hinted rasteriser leaves stepped.
+# The last field is a font pack's id for a face that is not built in: it is written to build/fonts/<id>.v<LATIN_V>.pfp
+# (write_pack) and downloaded when chosen, as the Malayalam faces are (src/sys/fontpack.h).
 READER = [
-    ("RD", LIT + "@smooth@grey", LITI + "@smooth@grey", LIT + "@smooth@grey", LITI + "@smooth@grey", 400, 1),
-    ("RS", "SourceSerif4.ttf", "SourceSerif4-Italic.ttf", "SourceSerif4.ttf", "SourceSerif4-Italic.ttf", 460, 1.04),
-    ("RN", "Newsreader.ttf", "Newsreader-Italic.ttf", "Newsreader.ttf", "Newsreader-Italic.ttf", 500, 1.1),
-    ("RP", "IBMPlexSerif-Regular.ttf@smooth@grey", "IBMPlexSerif-Italic.ttf@smooth@grey", "IBMPlexSerif-Bold.ttf@smooth@grey", "IBMPlexSerif-BoldItalic.ttf@smooth@grey", 400, 1),
-    ("RH", "AtkinsonHyperlegible-Regular.ttf@smooth@grey", "AtkinsonHyperlegible-Italic.ttf@smooth@grey", "AtkinsonHyperlegible-Bold.ttf@smooth@grey", "AtkinsonHyperlegible-BoldItalic.ttf@smooth@grey", 400, 1),
-    ("RX", "Lexend.ttf", "Lexend.ttf@slant", "Lexend.ttf", "Lexend.ttf@slant", 400, 0.94),
+    ("RD", LIT + "@smooth@grey", LITI + "@smooth@grey", LIT + "@smooth@grey", LITI + "@smooth@grey", 400, 1, None),
+    ("RS", "SourceSerif4.ttf", "SourceSerif4-Italic.ttf", "SourceSerif4.ttf", "SourceSerif4-Italic.ttf", 460, 1.04, "sourceserif"),
+    ("RN", "Newsreader.ttf", "Newsreader-Italic.ttf", "Newsreader.ttf", "Newsreader-Italic.ttf", 500, 1.1, "newsreader"),
+    ("RP", "IBMPlexSerif-Regular.ttf@smooth@grey", "IBMPlexSerif-Italic.ttf@smooth@grey", "IBMPlexSerif-Bold.ttf@smooth@grey", "IBMPlexSerif-BoldItalic.ttf@smooth@grey", 400, 1, None),
+    ("RH", "AtkinsonHyperlegible-Regular.ttf@smooth@grey", "AtkinsonHyperlegible-Italic.ttf@smooth@grey", "AtkinsonHyperlegible-Bold.ttf@smooth@grey", "AtkinsonHyperlegible-BoldItalic.ttf@smooth@grey", 400, 1, "atkinson"),
+    ("RX", "Lexend.ttf", "Lexend.ttf@slant", "Lexend.ttf", "Lexend.ttf@slant", 400, 0.94, None),
 ]
-for pre, reg, ital, bold, boldital, wreg, scale in READER:
+LATIN_V = 1   # the Latin packs' version, in their names; raise it with a change to them (and in fontpack.h's LATIN)
+PACKS = {}    # id: [(style, spec)]; style 0 regular, 1 italic, 2 bold, 3 bold italic
+for pre, reg, ital, bold, boldital, wreg, scale, pid in READER:
+    specs = []
     for px in (22, 26, 32):   # reader text: small, medium, large
-        SPECS += [(f"{pre}{px}", reg, px, wreg, 12, CHARS, scale), (f"{pre}{px}I", ital, px, wreg, 12, CHARS, scale), (f"{pre}{px}B", bold, px, 700, 12, CHARS, scale), (f"{pre}{px}Z", boldital, px, 700, 12, CHARS, scale)]
-    SPECS.append((f"{pre}40B", bold, 40, 700, 12, CHARS, scale))   # chapter titles
+        specs += [(0, (f"{pre}{px}", reg, px, wreg, 12, CHARS, scale)), (1, (f"{pre}{px}I", ital, px, wreg, 12, CHARS, scale)), (2, (f"{pre}{px}B", bold, px, 700, 12, CHARS, scale)), (3, (f"{pre}{px}Z", boldital, px, 700, 12, CHARS, scale))]
+    specs.append((2, (f"{pre}40B", bold, 40, 700, 12, CHARS, scale)))   # chapter titles
+    if pid: PACKS[pid] = specs
+    else: SPECS += [sp for _, sp in specs]
 
 # icon sizes and the stroke width (in the 24-unit drawing) the design gives each; None = every icon
 WEATHER = ["sun", "cloud-sun", "cloud", "cloud-fog", "cloud-drizzle", "cloud-rain", "cloud-snow", "cloud-lightning", "moon"]
@@ -120,7 +127,7 @@ def display(font4, ch, px, pad, base):
 # (the Sticky's one-pass text waveform). Elsewhere they are paper, and the letter is exactly the "@smooth" one.
 GREY_LO = 64
 
-def build(name, file, px, weight, opsz, chars=CHARS, scale=1):
+def render(name, file, px, weight, opsz, chars=CHARS, scale=1):
     file, *flags = file.split("@"); slant, smooth, edges = "slant" in flags, "smooth" in flags, "grey" in flags; nominal = px; px = round(px * scale)   # drawn at px, known by its nominal size
     font = load(file, px, weight, opsz); pad = px * 2; base = int(pad * 1.5); glyphs, bits, grey = [], bytearray(), bytearray() if edges else None
     big = load(file, px * 4, weight, opsz) if px >= 72 else None
@@ -144,7 +151,33 @@ def build(name, file, px, weight, opsz, chars=CHARS, scale=1):
     by = {g[0]: g for g in glyphs}; ascent, descent = font.getmetrics()   # the line box CSS centres text in
     cap = by[ord("H")][3] if ord("H") in by else by[ord("0")][3]
     kp = kerns(file, px, weight, opsz, chars) if len(chars) > len(DIGITS) else []
-    return emit(name, nominal, ascent, descent, cap, glyphs, bits, f"{file} {px} px weight {weight}" + (" grey edges" if edges else ""), kp, grey)
+    return name, nominal, ascent, descent, cap, glyphs, bits, f"{file} {px} px weight {weight}" + (" grey edges" if edges else ""), kp, grey
+
+def build(*spec): return emit(*render(*spec))
+
+# A Latin font pack: the fonts of one reading face as they would be built in, for the device to read in whole.
+#   "PFP1", count (uint16), 1 (uint16: Latin; a Malayalam pack has 0 here), 16 bytes of zero
+#   count entries of 32 bytes: style (uint8: 0 regular, 1 italic, 2 bold, 3 bold italic), flags (uint8: 1, an edge
+#     mask follows the bitmaps), px (uint16), ascent, descent, cap (int16), glyphs, kerning pairs (uint16), offsets of
+#     the glyph table, the bitmaps, their length, the kerning table (uint32), 2 bytes of zero
+#   glyph tables: struct Glyph (src/gfx/font.h), 16 bytes each, sorted by codepoint, 4-byte aligned; kerning tables:
+#     struct Kern, 6 bytes each (a, b, k, a zero), sorted by a then b. All little-endian.
+def pack_name(pid): return f"{pid}.v{LATIN_V}.pfp"
+def write_pack(pid, specs):
+    tables = [(style, render(*spec)) for style, spec in specs]
+    head = 24 + 32 * len(tables); body = bytearray(); entries = []
+    def put(b, align=4):
+        while (head + len(body)) % align: body.append(0)
+        o = head + len(body); body.extend(b); return o
+    for style, (name, px, ascent, descent, cap, glyphs, bits, note, kp, grey) in tables:
+        go = put(b"".join(struct.pack("<HHhhHHI", *g) for g in glyphs))
+        ko = put(b"".join(struct.pack("<HHbx", *k) for k in kp), 2)
+        bo = put(bytes(bits) + bytes(grey or b""), 1)
+        entries.append(struct.pack("<BBHhhhHHIIIIxx", style, 1 if grey is not None else 0, px, ascent, descent, cap, len(glyphs), len(kp), go, bo, len(bits), ko))
+    data = b"PFP1" + struct.pack("<HH", len(tables), 1) + bytes(16) + b"".join(entries) + bytes(body)
+    os.makedirs(os.path.join(ROOT, "build", "fonts"), exist_ok=True); dst = os.path.join(ROOT, "build", "fonts", pack_name(pid))
+    with open(dst, "wb") as o: o.write(data)
+    print(f"{dst}: {len(data)} bytes")
 
 def build_icons(px, stroke, only):
     glyphs, bits = [], bytearray()
@@ -168,4 +201,8 @@ def main():
     with open(os.path.join(ROOT, "src", "gfx", "fonts_data.h"), "w") as f: f.write("\n".join(lines))
     print(f"total {total} bytes -> src/gfx/fonts_data.h")
 
-if __name__ == "__main__": main()
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--names"]: print(" ".join(pack_name(p) for p in PACKS))   # for the Makefile
+    elif sys.argv[1:] == ["--packs"]:
+        for pid, specs in PACKS.items(): write_pack(pid, specs)
+    else: main()

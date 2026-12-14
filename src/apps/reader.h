@@ -522,13 +522,19 @@ struct Fonts : Paged {
   int dotsY() override { return H() - 17; }
   Rect slot(int k) override { int cw = W() / cols(); return {(k / perCol()) * cw, CONTENT_Y + (k % perCol()) * rowH(), cw, rowH()}; }
   int fetching = -1, failRow = -1, failWhy = 0; uint32_t failAt = 0;   // the row being fetched; the row whose fetch failed, why and when
+  const char *packOf(int i) const { return ml() ? fontpack::ML[i].id : book::FACES[i].pack; }   // row i's pack, or null for a built-in face
+  // a Latin face's name in itself at 26 px (bold for the one in use), or null for a pack face that is not here
+  const Font *own(int c, bool bold) {
+    const book::Face &F = book::FACES[c]; if (!F.pack) return F.f[1][bold ? 2 : 0];
+    const fontpack::Pack *pk = fontpack::have(F.pack) ? fontpack::preview(F.pack) : nullptr; return pk ? fontpack::latinIn(*pk, bold ? 2 : 0, 26) : nullptr;
+  }
   void enter() override { focus = -1; page = 0; fetching = failRow = -1; }
   void onBack() override { fontpack::dropPreviews(); }
   bool busy() override { return failRow >= 0; }
   void work() override { if (failRow >= 0 && hal::ms() - failAt >= 4000) { failRow = -1; invalidate(); } }   // the size comes back
   bool onEvent(const Event &e) override {   // a fetch that ended: the font is chosen, or its row says why not
-    if (e.type == Ev::Tick && ml() && fetching >= 0) {
-      const char *id = fontpack::ML[fetching].id; fontpack::State s = fontpack::state(id);
+    if (e.type == Ev::Tick && fetching >= 0) {
+      const char *id = packOf(fetching); fontpack::State s = fontpack::state(id);
       if (s == fontpack::HERE) { int i = fetching; fetching = -1; choose(i); return true; }
       if (s == fontpack::FAILED) { failRow = fetching; failWhy = fontpack::failed; failAt = hal::ms(); fetching = -1; invalidate(); }
     }
@@ -561,17 +567,29 @@ struct Fonts : Paged {
     if (ml()) { drawMl(); return; }
     int per = perPage(), n = count(), now = book::faceId();
     for (int k = 0; k < per && page * per + k < n; k++) {
-      int c = page * per + k; Rect r = slot(k); int cy = r.y + FROW / 2; bool cur = c == now; const Font &f = *book::FACES[c].f[1][cur ? 2 : 0];
+      int c = page * per + k; Rect r = slot(k); int cy = r.y + FROW / 2; const Font *o = own(c, c == now); bool cur = c == now && o;
       if (cur) { fill(r.x, r.y, r.w, r.h); icon(IC28, r.x + r.w - 24 - 14, cy, IC_CHECK, WHITE); }
-      text(f, r.x + 24, cy, fit(f, book::FACES[c].name, r.w - 48 - (cur ? 40 : 0)), LEFT, cur ? WHITE : BLACK);
+      if (o) text(*o, r.x + 24, cy, fit(*o, book::FACES[c].name, r.w - 48 - (cur ? 40 : 0)), LEFT, cur ? WHITE : BLACK);
+      else packRow(c, r);
       bool lastInCol = k % perCol() == perCol() - 1 || c == n - 1, nextCur = c + 1 == now && !lastInCol;
       if (!cur && !lastInCol && !nextCur) rule(r.x + 24, r.y + FROW - 1, r.w - 48);
     }
     if (cols() == 2) fill(W() / 2, CONTENT_Y + 16, 1, perCol() * FROW - 32);
     drawPaging();
   }
+  // a pack face that is not here: its name, and its size and the download mark, or how its fetch is going
+  void packRow(int c, const Rect &r) {
+    const char *id = book::FACES[c].pack; int cy = r.y + FROW / 2, mark = r.x + r.w - 24 - 14;
+    text(F24, r.x + 24, cy - 14, fit(F24, book::FACES[c].name, r.w - 48 - 40));
+    int sy = cy + 16;
+    if (c == failRow) text(F20, r.x + 24, sy, failWhy == 1 ? "No Wi-Fi" : "Couldn't download");
+    else if (fontpack::state(id) == fontpack::NO_WIFI) text(F20, r.x + 24, sy, "No Wi-Fi");
+    else if (fontpack::want == id) { bar(r.x + 24, sy, 120, fontpack::busy && shelf::progress > 0 ? shelf::progress / 25 * 25 : 0); text(F20, r.x + 24 + 132, sy, "Downloading\xE2\x80\xA6"); }
+    else { const fontpack::Info *in = fontpack::info(id); text(F20, r.x + 24, sy, in ? in->size : ""); icon(IC28, mark, cy, IC_DOWNLOAD); }
+  }
   void activate(int i) override {
-    if (ml() && !fontpack::have(fontpack::ML[i].id)) { fontpack::get(fontpack::ML[i].id); fetching = i; if (failRow == i) failRow = -1; invalidate(); return; }   // fetched first, then chosen
+    const char *id = packOf(i);
+    if (id && !fontpack::have(id)) { fontpack::get(id); fetching = i; if (failRow == i) failRow = -1; invalidate(); return; }   // fetched first, then chosen
     choose(i);
   }
 } fontsScreen;

@@ -425,6 +425,9 @@ uint32_t hal::ms() { return millis(); }
 uint32_t hal::entropy() { return esp_random(); }
 
 // the sample book, put on a new device's flash
+extern const uint8_t noto0[] asm("_binary_build_fonts_notoserif_v4_pfp_start"), noto1[] asm("_binary_build_fonts_notoserif_v4_pfp_end");
+// the font packs the firmware carries (platformio.ini embed_files): Noto Serif Malayalam, so a Malayalam book opens with nothing to fetch
+static const uint8_t *builtinPack(const char *file, size_t &n) { if (!strcmp(file, "notoserif.v4.pfp")) { n = noto1 - noto0; return noto0; } return nullptr; }
 extern const uint8_t wtxt0[] asm("_binary_sim_data_flash_books_welcome_txt_start"), wtxt1[] asm("_binary_sim_data_flash_books_welcome_txt_end");
 extern const uint8_t wcov0[] asm("_binary_sim_data_flash_books_welcome_cov_start"), wcov1[] asm("_binary_sim_data_flash_books_welcome_cov_end");
 extern const uint8_t wcvl0[] asm("_binary_sim_data_flash_books_welcome_cvl_start"), wcvl1[] asm("_binary_sim_data_flash_books_welcome_cvl_end");
@@ -691,6 +694,7 @@ bool testSPIRAM(void) { return true; }   // the core's start-up test of all 8 MB
 static void *tlsCalloc(size_t n, size_t size) { void *p = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); return p ? p : heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
 
 void setup() {
+  fontpack::builtin = builtinPack;
   power.begin(); uint32_t began = millis();
   Serial.setRxBufferSize(2048);   // room for a whole Spotify sign-in line while the screen is busy
   Serial.begin(115200);

@@ -558,7 +558,16 @@ static void run(const char *c, const char *prev) {
   ui::flush();
 }
 
+// As the Sticky's firmware carries Noto Serif Malayalam, the simulator reads it from build/fonts/ (made by
+// tools/mlfont.py; run from the repository, as the tests are)
+static const uint8_t *builtinPack(const char *file, size_t &n) {
+  static std::vector<uint8_t> noto; static bool tried = false; n = 0;
+  if (strcmp(file, "notoserif.v4.pfp")) return nullptr;
+  if (!tried) { tried = true; if (FILE *f = fopen("build/fonts/notoserif.v4.pfp", "rb")) { fseek(f, 0, SEEK_END); long len = ftell(f); fseek(f, 0, SEEK_SET); noto.resize(len > 0 ? len : 0); if (fread(noto.data(), 1, noto.size(), f) != noto.size()) noto.clear(); fclose(f); } }
+  n = noto.size(); return n ? noto.data() : nullptr;
+}
 int main(int argc, char **argv) {
+  fontpack::builtin = builtinPack;
   int first = 1; bool keep = false; const char *serve = nullptr; flash.dir = "sim-data/flash";
   for (; first < argc && argv[first][0] == '-'; first++) {
     if (!strcmp(argv[first], "-keep")) keep = true;

@@ -177,7 +177,9 @@ is "$(field "$($SIM -root $T/base -keep $OPEN tap:400,240 tap:680,140 tap:600,23
 # a choice saved while there were eight typefaces carries over: Lexend was 6, Roboto (gone) 7 -> Atkinson Hyperlegible
 mkdir -p "$T/old/books"; cp sim-data/flash/books/welcome.txt "$T/old/books/"
 echo "bookface 6" > "$T/old/perch.cfg"; is "$(field "$($SIM -root $T/old -keep $OPEN book)" face)" 5 "an old Lexend stays Lexend"
-echo "bookface 7" > "$T/old/perch.cfg"; is "$(field "$($SIM -root $T/old -keep $OPEN book)" face)" 4 "an old Roboto becomes Atkinson Hyperlegible"
+# (Atkinson Hyperlegible is a font pack: a stand-in service has it, and the book is set in it once it is fetched)
+mkdir -p "$T/oldc/fonts"; cp build/fonts/atkinson.v1.pfp "$T/oldc/fonts/"
+echo "bookface 7" > "$T/old/perch.cfg"; is "$(field "$($SIM -root $T/old -keep -cloud $T/oldc $OPEN book)" face)" 4 "an old Roboto becomes Atkinson Hyperlegible"
 rm -f "$T/base/perch.cfg"
 # the cloud shelf (-cloud: <dir>/shelf holds the files and index.json the list): books arrive when the library is opened
 mkdir -p "$T/sh/books" "$T/shc/shelf"; SB=sim-data/flash/books; SH="$SIM -root $T/sh -keep -cloud $T/shc"

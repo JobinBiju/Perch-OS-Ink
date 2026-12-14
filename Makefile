@@ -6,6 +6,7 @@ SRC := $(shell find src -name '*.h' -o -name '*.cpp')
 
 HB := build/harfbuzz.o
 FONTPACKS := $(addprefix build/fonts/,$(shell python3 tools/mlfont.py --names))
+LATINPACKS := $(addprefix build/fonts/,$(shell python3 tools/fontgen.py --names))
 
 $(HB): lib/harfbuzz/src/harfbuzz_perch.cc
 	@mkdir -p build
@@ -15,8 +16,12 @@ $(SIM): $(SRC) $(HB)
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Ilib/harfbuzz/src -o $@ src/boards/sim/main.cpp $(HB) -lz
 
-# the Malayalam font packs the reader downloads (tools/mlfont.py); the service hands out these files
-mlfonts: $(FONTPACKS)
+# the font packs: Malayalam (tools/mlfont.py) and the Latin reading faces that are not built in (tools/fontgen.py);
+# the service hands out these files, and the firmware carries notoserif's
+mlfonts: $(FONTPACKS) $(LATINPACKS)
+build/fonts/latin.stamp: tools/fontgen.py
+	python3 tools/fontgen.py --packs && touch $@
+$(LATINPACKS): build/fonts/latin.stamp ;
 build/fonts/%.pfp: tools/mlfont.py
 	python3 tools/mlfont.py $(firstword $(subst ., ,$*))
 
@@ -36,7 +41,7 @@ shots: $(SIM)
 	$(SIM) tap:700,150 shot:sim-out/weather-landscape.png key:select tap:530,360 shot:sim-out/spotify-landscape.png key:select tap:700,360 tap:400,152 shot:sim-out/wifi-landscape.png tap:600,364 shot:sim-out/keyboard-landscape.png
 	$(SIM) -card sim-data/flash rot:1 tap:350,610 shot:sim-out/weather-portrait.png key:select tap:130,730 shot:sim-out/spotify-portrait.png key:select open:settings tap:240,152 shot:sim-out/wifi-portrait.png key:select tap:240,232 shot:sim-out/location-portrait.png key:select key:next tap:240,312 shot:sim-out/battery-portrait.png key:select tap:240,392 shot:sim-out/storage-portrait.png key:select tap:240,472 shot:sim-out/portal-portrait.png key:select tap:240,552 shot:sim-out/about-portrait.png
 
-test: $(SIM) $(FONTPACKS)
+test: $(SIM) $(FONTPACKS) $(LATINPACKS)
 	sh tests/refresh.sh $(SIM)
 	sh tests/reader.sh $(SIM)
 	sh tests/screens.sh $(SIM)

@@ -33,14 +33,17 @@
 
 namespace book {
 
-// The reader's typefaces, in the order tools/fontgen.py makes them and the Reading menu lists them: each in three text
-// sizes and four styles, with a bold 40 px for chapter titles. cfg.bookFace picks one; Lexend has no italic of its
-// own, so its italics are the upright leaned.
-struct Face { const char *name; const Font *f[3][4]; const Font *title; };
-#define PERCH_FACE(NAME, P) {NAME, {{&P##22, &P##22I, &P##22B, &P##22Z}, {&P##26, &P##26I, &P##26B, &P##26Z}, {&P##32, &P##32I, &P##32B, &P##32Z}}, &P##40B}
-static const Face FACES[] = {PERCH_FACE("Literata", RD), PERCH_FACE("Source Serif 4", RS), PERCH_FACE("Newsreader", RN),
-                             PERCH_FACE("IBM Plex Serif", RP), PERCH_FACE("Atkinson Hyperlegible", RH), PERCH_FACE("Lexend", RX)};
+// The reader's typefaces, in the order the Reading menu lists them: each in three text sizes and four styles, with a
+// bold 40 px for chapter titles. cfg.bookFace picks one; Lexend has no italic of its own, so its italics are the upright
+// leaned. Three are built in (tools/fontgen.py); the others are font packs (`pack`, sys/fontpack.h LATIN), fetched
+// the first time one is chosen. Until it is here a book is set in Literata.
+struct Face { const char *name; const char *pack; const Font *f[3][4]; const Font *title; };
+#define PERCH_FACE(NAME, P) {NAME, nullptr, {{&P##22, &P##22I, &P##22B, &P##22Z}, {&P##26, &P##26I, &P##26B, &P##26Z}, {&P##32, &P##32I, &P##32B, &P##32Z}}, &P##40B}
+#define PERCH_PACK(NAME, ID) {NAME, ID, {}, nullptr}
+static const Face FACES[] = {PERCH_FACE("Literata", RD), PERCH_PACK("Source Serif 4", "sourceserif"), PERCH_PACK("Newsreader", "newsreader"),
+                             PERCH_FACE("IBM Plex Serif", RP), PERCH_PACK("Atkinson Hyperlegible", "atkinson"), PERCH_FACE("Lexend", RX)};
 #undef PERCH_FACE
+#undef PERCH_PACK
 static constexpr int NFACES = sizeof FACES / sizeof FACES[0];
 inline int faceId() { return cfg.bookFace < 0 || cfg.bookFace >= NFACES ? 0 : cfg.bookFace; }
 // A Malayalam book (most of its letters are) is set in one of the font packs instead (sys/fontpack.h), chosen apart
@@ -49,11 +52,31 @@ inline int mlId() { return cfg.mlFace < 0 || cfg.mlFace >= fontpack::NML ? fontp
 inline const Font *mlFont(int px, bool bold);   // the open Malayalam book's font at px, or null: below
 static const int TEXT_PX[3] = {22, 26, 32};
 // the chosen typeface by text size (0..2) and style bits (1 italic, 2 bold)
+// a pack face's font, loading the pack when it is here and asking for it once when it is not (a failed fetch is asked
+// again only from the Font list); null until it is here
+inline const Font *packFont(const char *id, int style, int px) {
+  if (fontpack::latin.id == id) return fontpack::latinIn(fontpack::latin, style, px);
+  static std::string missing; static uint32_t lookedAt = 0, seen = 0;   // a pack not here is looked for once a second (or when one arrives), not for every line drawn
+  if (missing == id && hal::ms() - lookedAt < 1000 && seen == fontpack::arrivals) return nullptr;
+  if (fontpack::loadLatin(id)) { missing.clear(); return fontpack::latinIn(fontpack::latin, style, px); }
+  missing = id; lookedAt = hal::ms(); seen = fontpack::arrivals;
+  if (fontpack::state(id) == fontpack::IDLE) fontpack::get(id);
+  return nullptr;
+}
+// the face a book is set in: the chosen one, or Literata while a chosen pack is not here
+inline int setIn() { const Face &F = FACES[faceId()]; return !F.pack || packFont(F.pack, 0, TEXT_PX[1]) ? faceId() : 0; }
 inline const Font &face(int size, int style = 0) {
   int s = size < 0 ? 0 : size > 2 ? 2 : size; if (const Font *m = mlFont(TEXT_PX[s], style & 2)) return *m;
-  return *FACES[faceId()].f[s][style & 3];
+  const Face &F = FACES[faceId()];
+  if (F.pack) { if (const Font *l = packFont(F.pack, style & 3, TEXT_PX[s])) return *l; return *FACES[0].f[s][style & 3]; }
+  return *F.f[s][style & 3];
 }
-inline const Font &titleFace() { if (const Font *m = mlFont(40, true)) return *m; return *FACES[faceId()].title; }
+inline const Font &titleFace() {
+  if (const Font *m = mlFont(40, true)) return *m;
+  const Face &F = FACES[faceId()];
+  if (F.pack) { if (const Font *l = packFont(F.pack, 2, 40)) return *l; return *FACES[0].title; }
+  return *F.title;
+}
 
 // ---- library ----
 struct Entry { std::string path, title, author, folder; int pct = 0, stamp = 0; };   // folder: "" when the book is in books/ itself   // stamp: open order, 0 = never opened
@@ -210,8 +233,8 @@ inline bool mlReady() { return bk.ml && fontpack::pack.id == fontpack::ML[mlId()
 inline const Font *mlFont(int px, bool bold) { return mlReady() ? fontpack::font(px, bold) : nullptr; }
 // load the chosen pack for a Malayalam book, and when it is not here ask for it (`ask`); true when it is ready
 inline bool mlUse(bool ask = true) { if (!bk.ml) return false; const char *id = fontpack::ML[mlId()].id; if (fontpack::load(id)) return true; if (ask) fontpack::get(id); return false; }
-// what the layout was made for: the Latin typeface, or the Malayalam one and whether it was there yet
-inline int familyId() { return bk.ml ? 100 + mlId() * 2 + (mlReady() ? 1 : 0) : faceId(); }
+// what the layout was made for: the Latin typeface it is set in, or the Malayalam one and whether it was there yet
+inline int familyId() { return bk.ml ? 100 + mlId() * 2 + (mlReady() ? 1 : 0) : setIn(); }   // a pack arriving lays the book out again
 
 inline bool isToggle(char c) { return c == 3 || c == 4; }
 inline bool isShy(const char *p, const char *e) { return p + 1 < e && (uint8_t)p[0] == 0xC2 && (uint8_t)p[1] == 0xAD; }
