@@ -194,6 +194,9 @@ struct StickyPanel : hal::Panel {
     if (custom) for (int k = 1; k < lutPasses; k++) { cd(0x22, {0xCC}); cmd(0x20); wait(20000); }   // the same pixels again
     if (mode == hal::Refresh::Grey || mode == hal::Refresh::Full || !optAwake) { awake = false; ramValid = false; }   // those updates end with the voltages off
     if (mode == hal::Refresh::Grey || mode == hal::Refresh::Full) anyGrey = false;   // every pixel driven to its level
+    // The factory full waveform shows two levels, so a page's letter edges came out as paper and the page looked
+    // rough until its next update (seen on a device): a full refresh of a frame with edges is followed by a text pass.
+    if (mode == hal::Refresh::Full && lutPage && optAwake && edges(fb)) refresh(fb, area, hal::Refresh::Text);
     memcpy(glass, next, N); lastMs = millis() - t0; lastAt = millis(); spent += lastMs;
     Serial.printf("panel: %s refresh, %lu ms (%lu preparing, %lu sending, %lu drawing)\n", mode == hal::Refresh::Grey ? "grey" : mode == hal::Refresh::Full ? "full" : page ? "text" : custom ? "custom" : mode == hal::Refresh::Text ? "partial" : "fast", (unsigned long)lastMs, (unsigned long)(t1 - t0), (unsigned long)(t2 - t1), (unsigned long)(millis() - t2));
   }
@@ -206,6 +209,7 @@ struct StickyPanel : hal::Panel {
   uint32_t timeLut() {
     timeWave(fastTemp >= 0 ? fastTemp : roomTemp >= 0 ? roomTemp : 25); loadLut(); cd(0x22, {0xCC}); uint32_t t0 = millis(); cmd(0x20); wait(20000); lastAt = millis(); return millis() - t0;
   }
+  static bool edges(const uint8_t *fb) { for (int i = 0; i < Canvas::FB; i++) { uint8_t b = fb[i]; if ((b ^ (b >> 1)) & 0x55) return true; } return false; }   // a pixel of level 1 or 2
   // the factory partial waveform for the room's temperature loaded without drawing: it sets the drive voltages a table of ours runs at
   void factoryVolts() {
     int t = fastTemp >= 0 ? fastTemp : optTemp ? roomTemp : -1;
