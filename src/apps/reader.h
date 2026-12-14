@@ -151,7 +151,7 @@ Screen *menu();   // the Reading menu, defined below
 struct Page : Screen {
   static void relay() {   // turned, or restyled from the menu: lay the chapter out again
     if (bk.isOpen() && bk.ml && !book::mlReady()) book::mlUse(false);   // its font may have arrived
-    if (bk.isOpen() && (bk.laidW != cv.W || bk.laidH != cv.H || bk.size != cfg.bookFont || bk.spacing != cfg.bookSpacing || bk.family != book::familyId())) book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page));
+    if (bk.isOpen() && (bk.laidW != cv.W || bk.laidH != cv.H || bk.size != cfg.bookFont || bk.spacing != cfg.bookSpacing || bk.gap != cfg.bookGap || bk.family != book::familyId())) book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page));
   }
   bool grey() const override { relay(); return bk.isOpen() && bk.pagePic(); }   // a page with a picture is drawn in the panel's four greys, so it refreshes in full
   void draw() override {
@@ -594,39 +594,61 @@ struct Fonts : Paged {
   }
 } fontsScreen;
 
-// ---- Reading menu: the book, typeface, text size, line spacing, chapters, continue ----
+// ---- Reading menu: the book, then a row each for the typeface, text size, weight, line height and paragraph gap,
+// then Chapters, Notes and Continue reading. As designed on Design v2 ("Reading menu"), one screen in both orientations.
+// A stepper changes the setting at once; the book is laid out again only when it is next needed (Page::relay): back on
+// the page, or before Chapters, Notes or Go to, which read its pages.
 struct Menu : Screen {
-  struct Geo { Rect cover, size, spacing, chapters, marks, go, progress; int cap1, cap2; };
-  // the typeface, named at the right of the TEXT SIZE caption; a tap there opens the list
-  Rect fontRect(const Geo &g) const { return {g.size.x + g.size.w / 2, g.cap1 - 28, g.size.w / 2, g.size.y - g.cap1 + 24}; }
+  enum { ROW_FONT, ROW_SIZE, ROW_WEIGHT, ROW_LINE, ROW_GAP, ROWS };
+  struct Geo { Rect cover, rows, chapters, marks, go, progress; int rowH, minusX, valueX, plusX, nameR, chevX; };
   Geo geo() const {
-    if (portrait()) return {{24, 140, 112, 168}, {24, 376, 432, 64}, {24, 492, 432, 64}, {24, 584, 208, 80}, {248, 584, 208, 80}, {24, 696, 432, 80}, {152, 224, 312, 96}, 356, 472};
-    return {{24, 136, 104, 156}, {392, 160, 384, 56}, {392, 260, 384, 56}, {392, 332, 184, 60}, {592, 332, 184, 60}, {392, 404, 384, 60}, {16, 392, 352, 72}, 140, 240};
+    if (portrait()) return {{24, 120, 112, 168}, {24, 300, 432, 60}, {24, 616, 208, 72}, {248, 616, 208, 72}, {24, 704, 432, 72}, {152, 236, 312, 56}, 60, 310, 372, 434, 416, 442};
+    return {{24, 136, 88, 132}, {392, 112, 384, 56}, {392, 404, 184, 60}, {592, 404, 184, 60}, {24, 404, 336, 60}, {16, 308, 352, 56}, 56, 630, 692, 754, 736, 762};
+  }
+  Rect row(const Geo &g, int i) const { return {g.rows.x, g.rows.y + i * g.rowH, g.rows.w, g.rowH}; }
+  // a stepper's value as shown, and its range: text size by its px, weight and line height from 1, the gap from 0
+  static int &setting(int i) { return i == ROW_SIZE ? cfg.bookFont : i == ROW_WEIGHT ? cfg.bookWeight : i == ROW_LINE ? cfg.bookSpacing : cfg.bookGap; }
+  static int top(int i) { return i == ROW_SIZE || i == ROW_WEIGHT ? 2 : i == ROW_LINE ? 4 : 3; }
+  static int shown(int i) { int v = setting(i); return i == ROW_SIZE ? book::TEXT_PX[v < 0 ? 0 : v > 2 ? 2 : v] : i == ROW_GAP ? v : v + 1; }
+  // a round − or + button 44 px across; at the end of its range a ring of dots
+  static void stepButton(int cx, int cy, bool plus, bool on) {
+    if (on) outline(cx - 22, cy - 22, 44, 44, 22);
+    else for (int k = 0; k < 22; k++) { float a = k * 6.2831853f / 22; cv.fillRect(cx + (int)lroundf(21 * cosf(a)) - 1, cy + (int)lroundf(21 * sinf(a)) - 1, 2, 2, BLACK); }
+    cv.fillRect(cx - 9, cy - 1, 18, 3, BLACK); if (plus) cv.fillRect(cx - 1, cy - 9, 3, 18, BLACK);
   }
   void draw() override {
-    static const char *const SIZES[] = {"Small", "Medium", "Large"}, *const SPACE[] = {"Tight", "Normal", "Loose"};
+    static const char *const LABEL[] = {"Font", "Text size", "Weight", "Line height", "Paragraph gap"};
     Geo g = geo(); bool p = portrait(); char b[16]; std::string lines[3];
     cv.clear(); statusBar(); navHeader("Reading");
     cover(g.cover, bk.title, F28B, bk.path); snprintf(b, sizeof b, "%d%%", bk.percent());
-    if (p) {   // title, author and progress beside the cover, centred on it
-      int x = 160, w = W() - x - 24, n = wrap(F28B, bk.title, w, 3, lines), h = n * 36 + 6 + 30 + 12 + 28, y = g.cover.y + g.cover.h / 2 - h / 2;
-      for (int i = 0; i < n; i++, y += 36) text(F28B, x, y + 18, lines[i]);
-      y += 6; text(F24, x, y + 15, fit(F24, bk.author, w)); y += 30 + 12;
-      int pw = text(F22S, x + w - 22, y + 14, b, RIGHT); icon(IC24, x + w - 8, y + 14, IC_CHEVRON_RIGHT); bar(x, y + 14, w - pw - 12 - 22, bk.percent());   // tap: Go to
-    } else {   // under the cover, in the left column
-      int x = 24, w = 336, y = g.cover.y + g.cover.h + 16, n = wrap(F28B, bk.title, w, 2, lines);
-      for (int i = 0; i < n; i++, y += 36) text(F28B, x, y + 18, lines[i]);
-      y += 6; text(F22, x, y + 14, fit(F22, bk.author, w)); y += 28 + 16;
-      if (y + 28 <= H() - 8) { int pw = text(F22S, x + w - 22, y + 14, b, RIGHT); icon(IC24, x + w - 8, y + 14, IC_CHEVRON_RIGHT); bar(x, y + 14, w - pw - 12 - 22, bk.percent()); }
+    if (p) {   // title, author and progress beside the cover
+      int n = wrap(F28B, bk.title, W() - 160 - 24, 2, lines);
+      for (int i = 0; i < n; i++) text(F28B, 160, 141 + i * 36, lines[i]);
+      text(F24, 160, 218, fit(F24, bk.author, W() - 160 - 24));
+      bar(160, 263, 194, bk.percent()); text(F22S, 366, 263, b); icon(IC28, 442, 263, IC_CHEVRON_RIGHT);   // tap: Go to
+    } else {   // title and author beside the cover, progress under it
+      int n = wrap(F24S, bk.title, 228, 2, lines);
+      for (int i = 0; i < n; i++) text(F24S, 132, 170 + i * 30, lines[i]);
+      text(F22, 132, 235, fit(F22, bk.author, 228));
+      bar(24, 336, 234, bk.percent()); text(F22S, 270, 336, b); icon(IC28, 346, 336, IC_CHEVRON_RIGHT);
     }
-    { int x = g.size.x + g.size.w; icon(IC24, x - 10, g.cap1, IC_CHEVRON_RIGHT); text(F22S, x - 26, g.cap1, fit(F22S, bk.ml ? fontpack::ML[book::mlId()].name : book::FACES[book::faceId()].name, g.size.w / 2 - 26), RIGHT); }
-    caption(g.size.x, g.cap1, "TEXT SIZE"); segmented(g.size, SIZES, 3, cfg.bookFont, p ? F24 : F22, p ? F24S : F22S);
-    caption(g.spacing.x, g.cap2, "LINE SPACING"); segmented(g.spacing, SPACE, 3, cfg.bookSpacing, p ? F24 : F22, p ? F24S : F22S);
+    for (int i = 0; i < ROWS; i++) {
+      Rect r = row(g, i); int cy = r.y + r.h / 2;
+      text(F24, r.x, cy, LABEL[i]);
+      if (i == ROW_FONT) {
+        const char *name = bk.ml ? fontpack::ML[book::mlId()].name : book::FACES[book::faceId()].name;
+        text(F24S, g.nameR, cy, fit(F24S, name, g.nameR - r.x - 120), RIGHT); icon(IC28, g.chevX, cy, IC_CHEVRON_RIGHT);
+      } else {
+        int v = setting(i); snprintf(b, sizeof b, "%d", shown(i));
+        stepButton(g.minusX, cy, false, v > 0); text(F24S, g.valueX, cy, b, CENTER); stepButton(g.plusX, cy, true, v < top(i));
+      }
+      if (i < ROWS - 1) rule(r.x, r.y + r.h - 1, r.w);
+    }
     // two cards: Chapters with the current chapter's number, Notes with how many there are
     auto half = [&](const Rect &r, const char *label, int n) {
       card(r); int cy = r.y + r.h / 2; char nb[8]; snprintf(nb, sizeof nb, "%d", n);
-      int bw = std::max(32, width(F20B, nb) + 16); fillRound(r.x + r.w - 14 - bw, cy - 16, bw, 32, 16);
-      text(F20B, r.x + r.w - 14 - bw / 2, cy, nb, CENTER, WHITE); text(p ? F24 : F22, r.x + 16, cy, label);
+      int bw = std::max(32, width(F20B, nb) + 16); fillRound(r.x + r.w - 16 - bw, cy - 16, bw, 32, 16);
+      text(F20B, r.x + r.w - 16 - bw / 2, cy, nb, CENTER, WHITE); text(F24, r.x + 18, cy, label);
     };
     std::string ct; int cn = book::chapterNum(bk.chapters[bk.ch], ct);
     half(g.chapters, "Chapters", cn ? cn : bk.ch + 1); half(g.marks, "Notes", (int)(book::marks.size() + book::notes.size()));
@@ -635,17 +657,21 @@ struct Menu : Screen {
   bool onEvent(const Event &e) override {
     if (e.type == Ev::Key && e.arg == hal::ACT_NEXT) { pop(); return true; }   // Next from the menu goes back to reading
     if (e.type != Ev::Tap || e.y < CONTENT_Y) return false;
-    Geo g = geo(); int s;
-    if ((s = segmentAt(g.size, 3, e.x, e.y)) >= 0) cfg.bookFont = s;
-    else if ((s = segmentAt(g.spacing, 3, e.x, e.y)) >= 0) cfg.bookSpacing = s;
-    else if (inside(fontRect(g), e.x, e.y)) { push(&fontsScreen); return true; }
-    else if (inside(g.chapters, e.x, e.y)) { push(&chaptersScreen); return true; }
-    else if (inside(g.marks, e.x, e.y)) { push(&notesScreen); return true; }
-    else if (inside(g.progress, e.x, e.y)) { push(&goToScreen); return true; }
-    else if (inside(g.go, e.x, e.y) || inside(g.cover, e.x, e.y)) { pop(); return true; }
-    else return true;
-    book::paginate(cv, cfg.bookFont, cfg.bookSpacing, bk.pageStart(bk.page));   // the place and percent stay true to the new layout
-    store::saveSettings(); invalidate(); return true;
+    Geo g = geo();
+    for (int i = 0; i < ROWS; i++) {
+      Rect r = row(g, i); if (e.y < r.y || e.y >= r.y + r.h || e.x < r.x - 8 || e.x >= r.x + r.w + 8) continue;
+      if (i == ROW_FONT) { push(&fontsScreen); return true; }
+      int &v = setting(i), was = v;   // the − and + targets: 60 px wide round each button, the row's height
+      if (e.x >= g.minusX - 30 && e.x < g.minusX + 30 && v > 0) v--;
+      else if (e.x >= g.plusX - 30 && e.x < g.plusX + 30 && v < top(i)) v++;
+      if (v != was) { store::saveSettings(); invalidate(); }
+      return true;
+    }
+    if (inside(g.chapters, e.x, e.y)) { Page::relay(); push(&chaptersScreen); return true; }
+    if (inside(g.marks, e.x, e.y)) { Page::relay(); push(&notesScreen); return true; }
+    if (inside(g.progress, e.x, e.y)) { Page::relay(); push(&goToScreen); return true; }
+    if (inside(g.go, e.x, e.y) || inside(g.cover, e.x, e.y)) { pop(); return true; }
+    return true;
   }
 } menuScreen;
 Screen *menu() { return &menuScreen; }

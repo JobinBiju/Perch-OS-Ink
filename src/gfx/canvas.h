@@ -19,6 +19,9 @@ public:
   uint8_t *fb = nullptr;                     // packed, row-major, leftmost pixel in the top two bits
   int W = PW, H = PH, rot = 0;               // logical size; rot 0..3 = quarter turns clockwise
   bool mono = true;
+  // Text weight, for a book's text (book::drawPage sets it while it draws the lines): 0 as drawn; 1 a face's grey edges
+  // inked, or for a face without them each stroke a pixel wider; 2 both, or a pixel wider and a pixel taller.
+  uint8_t weight = 0;
 
   // A frame is 96 KB, more than a microcontroller keeps in its internal RAM: a board built with PERCH_ATTACH_FRAMES
   // hands each canvas its memory (attach) once its PSRAM is up; elsewhere a canvas makes its own.
@@ -159,15 +162,19 @@ private:
   void glyph(const Font &f, const Glyph &g, int x, int y, Ink c) {
     int stride = (g.w + 7) / 8; const uint8_t *p = f.bits + g.off, *q = f.grey ? f.grey + g.off : nullptr;
     Ink e = c == BLACK ? LIGHT : c == WHITE ? DARK : c;
+    bool inkEdges = weight && q, wide = weight == 2 || (weight == 1 && !q), tall = weight == 2 && !q;
+    if (inkEdges) e = c;
     for (int j = 0; j < g.h; j++, p += stride) for (int i = 0; i < g.w; i++) {
       uint8_t m = 0x80 >> (i & 7);
-      if (p[i >> 3] & m) set(x + i, y + j, c);
-      else if (q && (q[j * stride + (i >> 3)] & m)) edge(x + i, y + j, e);
+      if (p[i >> 3] & m) { set(x + i, y + j, c); if (wide) set(x + i + 1, y + j, c); if (tall) set(x + i, y + j + 1, c); }
+      else if (q && (q[j * stride + (i >> 3)] & m)) { if (inkEdges) set(x + i, y + j, c); else edge(x + i, y + j, e, c); }
     }
   }
-  void edge(int x, int y, Ink c) {
+  // an edge pixel, unless the stroke (ink c) is already there: a wider stroke drawn first is not undone
+  void edge(int x, int y, Ink e, Ink c) {
     if (x < cx0 || y < cy0 || x >= cx1 || y >= cy1) return;
-    int px, py; toPanel(x, y, px, py); uint8_t &b = fb[(py * PW + px) >> 2]; int sh = (3 - (px & 3)) * 2;
-    b = (b & ~(3 << sh)) | (c << sh);
+    int px, py; toPanel(x, y, px, py); if (rawGet(px, py) == c) return;
+    uint8_t &b = fb[(py * PW + px) >> 2]; int sh = (3 - (px & 3)) * 2;
+    b = (b & ~(3 << sh)) | (e << sh);
   }
 };

@@ -16,7 +16,8 @@ struct Settings {
   bool fahrenheit = false;
   bool wifiOn = true, bluetooth = true, airplane = false;   // radios, switched from the control centre
   bool tiltTurn = false;    // tilt to turn pages, on boards with an IMU
-  int bookFont = 1, bookSpacing = 1;   // reader text size and line spacing, 0..2
+  int bookFont = 1, bookSpacing = 2;   // reader text size 0..2 (22, 26, 32 px) and line height 0..4 (shown 1..5)
+  int bookWeight = 0, bookGap = 0;     // reader text weight 0..2 (shown 1..3) and the gap between paragraphs 0..3
   int bookFace = 0;                    // reader typeface, an index into book::FACES
   int mlFace = 3;                      // a Malayalam book's typeface, an index into fontpack::ML (Noto Serif Malayalam)
   int librarySort = 0;                 // the library's order, a book::Sort

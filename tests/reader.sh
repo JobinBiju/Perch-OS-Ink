@@ -1,7 +1,7 @@
 #!/bin/sh
 # The reader, checked in the simulator with the sample book. Usage: sh tests/reader.sh build/sim
 # Coordinates are pixels, landscape: the Books tile is at 530,150; the first Library card at 200,200.
-# Reading menu: Large text 720,188; Chapters 480,360; Bookmarks 680,360; the progress line (Go to) 200,420; Continue reading 580,430.
+# Reading menu (landscape): Font row 600,140; text size − 630,196 and + 754,196; weight + 754,252; line height − 630,308 and + 754,308; gap + 754,364; Chapters 480,434; Notes 680,434; the progress line (Go to) 200,336; Continue reading 192,434.
 # Page: right third 700,240; left third 100,240; middle 400,240. Home's continue card is at 200,400.
 SIM=${1:-build/sim}
 set -e
@@ -30,9 +30,9 @@ is "$($SIM $OPEN swipe:left book)" "$A" "swipe left = next"
 is "$($SIM $OPEN key:next key:next tap:100,240 book)" "$A" "tap left = previous"
 is "$($SIM $OPEN key:next key:next swipe:right book)" "$A" "swipe right = previous"
 # as on the LCD Perch: the middle opens the Reading menu over the page, and Continue closes it again
-is "$($SIM $OPEN key:next tap:400,240 tap:580,430 book)" "$A" "the menu closes onto the same page"
+is "$($SIM $OPEN key:next tap:400,240 tap:192,434 book)" "$A" "the menu closes onto the same page"
 # the chapter name at the top opens the Reading menu too
-is "$($SIM $OPEN key:next tap:60,28 tap:580,430 book)" "$A" "the chapter name opens the menu over the page"
+is "$($SIM $OPEN key:next tap:60,28 tap:192,434 book)" "$A" "the chapter name opens the menu over the page"
 # a swipe from the left edge and Select leave for the Library, which reopens the book at the same place
 for back in swipe:back key:select; do is "$($SIM $OPEN key:next $back tap:200,200 book)" "$A" "$back returns to the Library"; done
 
@@ -42,12 +42,12 @@ is "$(field "$($SIM $OPEN $N book)" ch)" 2 "reading to the end lands in the last
 $SIM $OPEN $N key:next expect:none
 
 # the chapter list (third row of its first column) opens that chapter on the page
-is "$(field "$($SIM $OPEN tap:400,240 tap:480,360 tap:200,270 book)" ch)" 2 "chapter list opens chapter 3"
-is "$(field "$($SIM $OPEN tap:400,240 tap:480,360 tap:200,270 key:prev book)" ch)" 1 "prev from a chapter's first page"
+is "$(field "$($SIM $OPEN tap:400,240 tap:480,434 tap:200,270 book)" ch)" 2 "chapter list opens chapter 3"
+is "$(field "$($SIM $OPEN tap:400,240 tap:480,434 tap:200,270 key:prev book)" ch)" 1 "prev from a chapter's first page"
 
 # changing the text size or turning the device keeps the place: the same text is still on the page
 B=$(field "$($SIM $OPEN key:next key:next book)" off)
-for change in "tap:400,240 tap:720,188 tap:580,430" "rot:1"; do
+for change in "tap:400,240 tap:754,196 tap:192,434" "rot:1"; do
   S=$($SIM $OPEN key:next key:next $change book); P=$(field "$S" off); S2=$($SIM $OPEN key:next key:next $change key:next book)
   [ "$P" -le "$B" ] && { [ "$(field "$S2" off)" -gt "$B" ] || [ "$(field "$S" ch)" != "$(field "$S2" ch)" ]; } || { echo "reader test: place lost after $change ($P, $B)"; exit 1; }
 done
@@ -58,7 +58,7 @@ S1=$($SIM -root "$T/flash" -keep $OPEN key:next key:next key:next key:select boo
 is "$(field "$($SIM -root "$T/flash" -keep $OPEN book)" off)" "$(field "$S1" off)" "reopened from the Library at the saved place"
 is "$(field "$($SIM -root "$T/flash" -keep tap:200,400 book)" off)" "$(field "$S1" off)" "Home's continue card opens the saved place"
 # so do the reader's settings: Large text chosen in one run is still chosen in the next
-$SIM -root "$T/flash" -keep $OPEN tap:400,240 tap:720,188
+$SIM -root "$T/flash" -keep $OPEN tap:400,240 tap:754,196
 grep -q '^bookfont 2$' "$T/flash/perch.cfg" || { echo "reader test: text size not saved"; exit 1; }
 is "$(field "$($SIM -root "$T/flash" -keep $OPEN book)" size)" 2 "saved text size is used after a restart"
 
@@ -80,8 +80,8 @@ $SIM $BM $OPEN tap:700,28 expect:fast >/dev/null
 grep -q '^m[0-9a-f]* 0 ' "$T/bm/perch.cfg" || { echo "reader test: a held page is bookmarked"; exit 1; }
 # the Notes list jumps to one and closes onto the page; the bin removes it
 P1=$($SIM $BM $OPEN book)
-is "$($SIM $BM $OPEN key:next key:next tap:400,240 tap:680,360 tap:200,260 book)" "$P1" "a bookmark opens its page"
-$SIM $BM $OPEN tap:400,240 tap:680,360 tap:370,208 >/dev/null
+is "$($SIM $BM $OPEN key:next key:next tap:400,240 tap:680,434 tap:200,260 book)" "$P1" "a bookmark opens its page"
+$SIM $BM $OPEN tap:400,240 tap:680,434 tap:370,208 >/dev/null
 ! grep -q '^m' "$T/bm/perch.cfg" || { echo "reader test: the bin removes a bookmark"; exit 1; }
 $SIM $BM $OPEN tap:700,28 tap:700,28 >/dev/null; ! grep -q '^m' "$T/bm/perch.cfg" || { echo "reader test: tapping again removes it"; exit 1; }
 
@@ -99,7 +99,7 @@ $SIM $HL $OPEN long:60,220 tap:600,428 >/dev/null
 ! grep -q '^h' "$T/hl/perch.cfg" || { echo "reader test: Remove takes the highlight away"; exit 1; }
 grep -q '^==========$' "$T/hl/clippings.txt" || { echo "reader test: the clipping stays"; exit 1; }
 # Go to: +10 five times from the start, then Go, lands within the page holding 50%
-G=$(field "$($SIM $OPEN tap:400,240 tap:200,420 tap:690,172 tap:690,172 tap:690,172 tap:690,172 tap:690,172 tap:600,412 book)" pct)
+G=$(field "$($SIM $OPEN tap:400,240 tap:200,336 tap:690,172 tap:690,172 tap:690,172 tap:690,172 tap:690,172 tap:600,412 book)" pct)
 [ "$G" -ge 30 ] && [ "$G" -le 50 ] || { echo "reader test: go to 50% landed at $G%"; exit 1; }
 
 # bookmarks and highlights sync between devices through the same service: two devices, one -cloud folder
@@ -166,6 +166,27 @@ is "$(field "$($PIC -keep $OPEN key:next key:select tap:200,200 book)" page | cu
 # a pack that is cut short or not a pack is ignored: the book reads as text
 printf 'PI' > "$T/pic/books/welcome.img"; $PIC $OPEN key:next expect:text
 printf 'not a pack at all' > "$T/pic/books/welcome.img"; $PIC $OPEN key:next expect:text
+# the Reading menu's steppers: line height lays the page out again and is kept; weight draws the same layout heavier;
+# a − at the end of its range does nothing; Tight, Normal and Loose saved before are line heights 1, 3 and 5
+mkdir -p "$T/st/books"; cp sim-data/flash/books/welcome.txt "$T/st/books/"; ST="$SIM -root $T/st -keep"
+A=$($ST $OPEN key:next shot:$T/w1.png book); B=$($ST $OPEN tap:400,240 tap:754,308 tap:192,434 book)
+[ "$(field "$A" off)" != "$(field "$B" off)" ] || { echo "reader test: a taller line height lays the page out again"; exit 1; }
+grep -q '^lineh 3$' "$T/st/perch.cfg" || { echo "reader test: the line height is saved"; exit 1; }
+mkdir -p "$T/wt/books"; cp sim-data/flash/books/welcome.txt "$T/wt/books/"; WT="$SIM -root $T/wt -keep"
+A=$($WT $OPEN key:next shot:$T/w1.png book)
+is "$($WT $OPEN tap:400,240 tap:754,252 tap:192,434 key:next shot:$T/w2.png book)" "$A" "weight keeps the layout"
+! cmp -s "$T/w1.png" "$T/w2.png" || { echo "reader test: a heavier weight is drawn heavier"; exit 1; }
+$WT $OPEN tap:400,240 tap:630,252 tap:630,252 tap:192,434 >/dev/null; grep -q '^weight 0$' "$T/wt/perch.cfg" || { echo "reader test: − stops at weight 1"; exit 1; }
+mkdir -p "$T/sp/books"; cp sim-data/flash/books/welcome.txt "$T/sp/books/"; echo "booksp 0" > "$T/sp/perch.cfg"
+is "$($SIM -root $T/sp -keep $OPEN key:next book)" "$($ST $OPEN tap:400,240 tap:630,308 tap:630,308 tap:630,308 tap:630,308 tap:192,434 key:next book)" "Tight saved before is line height 1"
+
+# paragraph gap: space before each paragraph spreads the chapter over more pages; back to 0 it is laid out as before
+mkdir -p "$T/gp/books"; cp sim-data/flash/books/welcome.txt "$T/gp/books/"; GP="$SIM -root $T/gp -keep"
+N0=$(field "$($GP $OPEN key:next book)" off); N3=$(field "$($GP $OPEN tap:400,240 tap:754,364 tap:754,364 tap:754,364 tap:192,434 key:next book)" off)
+[ "$N3" -lt "$N0" ] || { echo "reader test: with a paragraph gap a page holds less ($N0, then $N3)"; exit 1; }
+grep -q '^pgap 3$' "$T/gp/perch.cfg" || { echo "reader test: the paragraph gap is saved"; exit 1; }
+is "$(field "$($GP $OPEN tap:400,240 tap:630,364 tap:630,364 tap:630,364 tap:192,434 key:next book)" off)" "$N0" "gap 0 is laid out as before"
+
 # typefaces: the Reading menu names the one in use beside TEXT SIZE (680,140 in landscape); the list is two columns of
 # four rows from y 112, 80 px each. Choosing one lays the chapter out again at the same place and is remembered.
 A="$($SIM $OPEN key:next key:next key:next book)"; B="$($SIM $OPEN key:next key:next key:next tap:400,240 tap:680,140 tap:600,152 key:next book)"   # Atkinson Hyperlegible

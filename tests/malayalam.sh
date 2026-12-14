@@ -62,7 +62,7 @@ cp "$T/root/books/ml.txt" "$T/l/books/"; echo "mlface 1" >> "$T/l/perch.cfg"
 is "$(field "$($SIM -root $T/l -keep -cloud $T/cloud open:books tap:600,200 book)" face)" 103 "a Malayalam book beside a Latin pack is set in its own"
 # a chapter is shaped once: turning pages and changing the text size call HarfBuzz only for the chrome (a line each)
 mkdir -p "$T/r6/books"; cp -R "$T/root/fonts" "$T/r6/"; { printf '\002Long\nPerch\n\0011 Long\n'; for i in $(seq 1 60); do printf '%s\n' "$P"; done; } > "$T/r6/books/long.txt"
-R6="$SIM -root $T/r6 -cloud $T/cloud"; A=$(field "$($R6 $OPEN book)" shapes); B=$(field "$($R6 $OPEN key:next key:next key:next tap:400,240 tap:600,188 tap:584,434 book)" shapes)
+R6="$SIM -root $T/r6 -cloud $T/cloud"; A=$(field "$($R6 $OPEN book)" shapes); B=$(field "$($R6 $OPEN key:next key:next key:next tap:400,240 tap:754,196 tap:192,434 book)" shapes)
 [ $((B - A)) -le 8 ] || { echo "malayalam test: pages and a new size are drawn from the chapter's glyphs: $A then $B HarfBuzz calls"; exit 1; }
 # hyphenation: a long Malayalam word breaks between syllables at a line end, never after a virama or before a vowel
 # sign (the "split" check), and the line ends in a drawn hyphen
@@ -77,6 +77,6 @@ Perch
 1 Long
 '; printf '%s %s
 ' "$P" "$W"; } > "$T/r5/books/long.txt"
-B=$($SIM -root $T/r5 -keep -cloud $T/cloud open:books tap:200,200 tap:400,240 tap:710,190 key:next book); is "$(field "$B" face) $(field "$B" size)" "107 2" "a very long word at the large size"
+B=$($SIM -root $T/r5 -keep -cloud $T/cloud open:books tap:200,200 tap:400,240 tap:754,196 key:next book); is "$(field "$B" face) $(field "$B" size)" "107 2" "a very long word at the large size"
 is "$(field "$B" split)" "" "no line starts inside a letter"
 echo "malayalam: ok"

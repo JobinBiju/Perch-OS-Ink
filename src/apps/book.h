@@ -199,6 +199,7 @@ struct Line {
   const char *s, *e; bool hyph, last, first; uint8_t style;   // hyph: ends in a drawn '-'; first/last of its paragraph; style at its start
   int16_t pic = -1, span = 0, pw = 0, ph = 0;   // a picture's lines: which one, and on its first line how many lines it takes and its size as drawn
   uint8_t kind = 0;   // its paragraph: 0 body, 1 a quote (the paragraph starts with \x05), 2 a list item (\x06), 3 centred (a rule, "* * *"), 4 room kept for an article's end card (span on its first line)
+  uint8_t col = 0; int16_t y = 0;   // where paginate put it: the column of its page, and px down from that column's top
 };
 struct Pic { uint32_t at; int w, h; uint32_t off, len; };   // at: offset in the book's text; off, len: its pixels in the pack
 
@@ -207,7 +208,7 @@ struct Book {
   int ch = 0, page = 0, stamp = 0; uint32_t posT = 0; bool moved = false, ml = false;   // ml: a Malayalam book   // posT: when this place was read, for cloud sync; moved: turned since opened or last pushed
   std::vector<Line> lines; std::vector<int> pages;   // the chapter's lines; index of each page's first line
   // geometry of the current layout, px: `cols` columns of `perCol` lines; the chapter's first column starts lower
-  int size = -1, spacing = -1, family = -1, laidW = 0, laidH = 0; uint32_t layMs = 0;   // layMs: how long the last layout took
+  int size = -1, spacing = -1, gap = -1, family = -1, laidW = 0, laidH = 0; uint32_t layMs = 0;   // layMs: how long the last layout took
   int textX = 0, textY = 0, textW = 0, colGap = 32, cols = 1, lineH = 0, perCol = 0, perFirst = 0, headH = 0;
 
   bool isOpen() const { return !chapters.empty(); }
@@ -430,8 +431,9 @@ inline int headingLines(const Canvas &cv, int w) { std::string t; chapterNum(bk.
 // lay the current chapter out for the canvas as it is now; keeps the reading position when `at` is given
 inline void paginate(const Canvas &cv, int size, int spacing, const char *at = nullptr) {
   uint32_t t0 = hal::ms(); struct Timed { uint32_t t0; ~Timed() { bk.layMs = hal::ms() - t0; } } timed{t0};
-  static const int LINE[3][3] = {{34, 38, 42}, {40, 46, 52}, {50, 56, 62}};   // [text size][line spacing]
-  bk.size = size < 0 ? 0 : size > 2 ? 2 : size; bk.spacing = spacing < 0 ? 0 : spacing > 2 ? 2 : spacing; bk.family = familyId(); bk.laidW = cv.W; bk.laidH = cv.H;
+  // [text size][line height]: the first, middle and last are the Tight, Normal and Loose there were before
+  static const int LINE[3][5] = {{34, 36, 38, 40, 42}, {40, 43, 46, 49, 52}, {50, 53, 56, 59, 62}};
+  bk.size = size < 0 ? 0 : size > 2 ? 2 : size; bk.spacing = spacing < 0 ? 0 : spacing > 4 ? 4 : spacing; bk.family = familyId(); bk.laidW = cv.W; bk.laidH = cv.H;
   const Font &f = face(bk.size); bool tall = cv.H > cv.W; int room = tall ? 672 : 360;
   bk.lineH = LINE[bk.size][bk.spacing]; bk.cols = tall ? 1 : 2; bk.textX = 32;
   int boxH = room / bk.lineH * bk.lineH; bk.textY = tall ? 48 + (704 - boxH) / 2 : 56 + (360 - boxH) / 2;
@@ -443,19 +445,34 @@ inline void paginate(const Canvas &cv, int size, int spacing, const char *at = n
   bk.perCol = boxH / bk.lineH; bk.perFirst = alone ? 0 : (boxH - bk.headH) / bk.lineH;
   if (bk.perCol < 1) bk.perCol = 1; if (bk.perFirst < 1 && !alone) bk.perFirst = 1;
   bk.lines.clear(); bk.pages.clear();
+  // Placing lines: each goes under the one before in its column, after a gap when it starts a paragraph (cfg.bookGap,
+  // a third of a line a step; none at a column's top), and to the next column, or page, when it would not fit.
+  bk.gap = cfg.bookGap < 0 ? 0 : cfg.bookGap > 3 ? 3 : cfg.bookGap; int gapPx = bk.gap * bk.lineH / 3;
+  struct Cursor { int col = 0, used = 0, cap = 0; size_t placed = 0; } at0; Cursor &cur = at0;
+  cur.cap = bk.perFirst * bk.lineH; bk.pages.push_back(0);
+  auto nextCol = [&](size_t i) { cur.used = 0; cur.cap = bk.perCol * bk.lineH; if (++cur.col == bk.cols) { cur.col = 0; bk.pages.push_back((int)i); } };
+  auto place = [&]() {   // the lines added since the last call
+    for (; cur.placed < bk.lines.size(); cur.placed++) {
+      Line &L = bk.lines[cur.placed]; int g = L.first && L.pic < 0 && L.kind != 4 && cur.used > 0 ? gapPx : 0;
+      if (cur.used + g + bk.lineH > cur.cap) { nextCol(cur.placed); g = 0; if (cur.used + bk.lineH > cur.cap) nextCol(cur.placed); }   // (a first column with no room at all: on to the next)
+      L.col = (uint8_t)cur.col; L.y = (int16_t)(cur.used + g); cur.used += g + bk.lineH;
+    }
+  };
+  auto roomLines = [&]() { place(); return (cur.cap - cur.used) / bk.lineH; };   // whole lines left in the column
   if (bk.ml && mlReady()) shapeChapter();
   int spaceW = adv(f, ' '), hyphW = adv(f, '-'); std::vector<Frag> fr;
   // pictures due at or before p: each scaled down to the column if it must be, on whole lines, centred when drawn
   size_t pic = 0; const char *base = bk.data.data(); while (pic < bk.pics.size() && base + bk.pics[pic].at < c.text) pic++;
   auto pictures = [&](const char *p) {
     for (; pic < bk.pics.size() && base + bk.pics[pic].at <= p; pic++) {
-      const Pic &pc = bk.pics[pic]; int n = (int)bk.lines.size(), cap = n < bk.perFirst ? bk.perFirst : bk.perCol, pos = n < bk.perFirst ? n : (n - bk.perFirst) % bk.perCol;
+      const Pic &pc = bk.pics[pic]; int room = roomLines();
       int maxH = bk.perCol * bk.lineH - 16, w = pc.w, h = pc.h;
       if (w > bk.textW) { h = std::max(1, h * bk.textW / w); w = bk.textW; }
       if (h > maxH) { w = std::max(1, w * maxH / h); h = maxH; }
       int span = std::min(bk.perCol, (h + 16 + bk.lineH - 1) / bk.lineH);
-      if (span > cap - pos) for (int i = pos; i < cap; i++) bk.lines.push_back({p, p, false, true, false, 0});   // the rest of this column stays empty
+      if (span > room) for (int i = 0; i < room; i++) bk.lines.push_back({p, p, false, true, false, 0});   // the rest of this column stays empty
       for (int i = 0; i < span; i++) { Line L{p, p, false, true, false, 0}; L.pic = (int16_t)pic; if (!i) { L.span = span; L.pw = w; L.ph = h; } bk.lines.push_back(L); }
+      place();
     }
   };
   for (const char *p = head && art.skip && art.skip > c.text && art.skip <= c.end ? art.skip : c.text; p < c.end;) {
@@ -471,14 +488,12 @@ inline void paginate(const Canvas &cv, int size, int spacing, const char *at = n
   }
   pictures(c.end);
   if (art.on && bk.ch + 1 == (int)bk.chapters.size()) {   // room for the end card after the last words, kept whole as a picture is
-    int n = (int)bk.lines.size(), cap = n < bk.perFirst ? bk.perFirst : bk.perCol, pos = n < bk.perFirst ? n : (n - bk.perFirst) % bk.perCol;
-    int span = std::min(bk.perCol, (articleEndH(tall, !art.nextPath.empty()) + bk.lineH - 1) / bk.lineH);
-    if (span > cap - pos) for (int i = pos; i < cap; i++) bk.lines.push_back({c.end, c.end, false, true, false, 0});
+    int room = roomLines(), span = std::min(bk.perCol, (articleEndH(tall, !art.nextPath.empty()) + bk.lineH - 1) / bk.lineH);
+    if (span > room) for (int i = 0; i < room; i++) bk.lines.push_back({c.end, c.end, false, true, false, 0});
     for (int i = 0; i < span; i++) { Line L{c.end, c.end, false, true, false, 0}; L.kind = 4; if (!i) L.span = span; bk.lines.push_back(L); }
   }
-  int full = bk.cols * bk.perCol, first = bk.perFirst + (bk.cols - 1) * bk.perCol;
-  for (int l = 0; l < (int)bk.lines.size(); l += bk.pages.size() == 1 ? first : full) bk.pages.push_back(l);
-  if (bk.pages.empty()) bk.pages.push_back(0);
+  place();
+  if (bk.pages.size() > 1 && bk.pages.back() >= (int)bk.lines.size()) bk.pages.pop_back();   // a page begun by nothing
   bk.page = 0;
   if (at) while (bk.page + 1 < bk.npages() && (bk.pageStart(bk.page + 1) < at || (bk.pageStart(bk.page + 1) == at && bk.pageStart(bk.page) < at))) bk.page++;   // the first page that starts there: a picture's page and the text after it start at the same place
 }
@@ -802,12 +817,10 @@ inline void drawPic(Canvas &cv, const Pic &pc, int x, int y, int w, int h) {
 }
 // every line of the page with where it goes
 template <class F> inline void eachLine(F fn) {
-  int y = bk.textY, col = 0, inCol = 0, cap = bk.page == 0 ? bk.perFirst : bk.perCol;
-  if (bk.page == 0) y += bk.headH;
   int first = bk.pages[bk.page], end = bk.page + 1 < bk.npages() ? bk.pages[bk.page + 1] : (int)bk.lines.size();
   for (int i = first; i < end; i++) {
-    if (inCol == cap) { col++; inCol = 0; cap = bk.perCol; y = bk.textY; }
-    fn(bk.lines[i], bk.textX + col * (bk.textW + bk.colGap), y); y += bk.lineH; inCol++;
+    const Line &L = bk.lines[i];
+    fn(L, bk.textX + L.col * (bk.textW + bk.colGap), bk.textY + L.y + (bk.page == 0 && L.col == 0 ? bk.headH : 0));   // the chapter's first column starts under its heading
   }
 }
 inline void drawPage(Canvas &cv, const Range &sel = Range()) {
@@ -817,6 +830,7 @@ inline void drawPage(Canvas &cv, const Range &sel = Range()) {
     if (num) { char b[24]; snprintf(b, sizeof b, "CHAPTER %d", num); cv.textMid(F20S, bk.textX, y + 14, b, BLACK, LEFT, 1); y += 36; }
     for (auto &l : wrapTitle(title, titleFace(), bk.textW, cv)) { cv.textMid(titleFace(), bk.textX, y + 24, l.c_str()); y += 48; }
   }
+  struct Weight { Canvas &cv; ~Weight() { cv.weight = 0; } } restore{cv}; cv.weight = (uint8_t)cfg.bookWeight;   // the book's text only
   eachLine([&](const Line &L, int x, int ly) {
     if (L.pic < 0) { drawLine(cv, L, x, ly, sel); return; }
     if (L.span) drawPic(cv, bk.pics[L.pic], x + (bk.textW - L.pw) / 2, ly + (L.span * bk.lineH - L.ph) / 2, L.pw, L.ph);
