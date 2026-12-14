@@ -579,13 +579,13 @@ struct Fonts : Paged {
   }
   // a pack face that is not here: its name, and its size and the download mark, or how its fetch is going
   void packRow(int c, const Rect &r) {
-    const char *id = book::FACES[c].pack; int cy = r.y + FROW / 2, mark = r.x + r.w - 24 - 14;
-    text(F24, r.x + 24, cy - 14, fit(F24, book::FACES[c].name, r.w - 48 - 40));
-    int sy = cy + 16;
-    if (c == failRow) text(F20, r.x + 24, sy, failWhy == 1 ? "No Wi-Fi" : "Couldn't download");
-    else if (fontpack::state(id) == fontpack::NO_WIFI) text(F20, r.x + 24, sy, "No Wi-Fi");
-    else if (fontpack::want == id) { bar(r.x + 24, sy, 120, fontpack::busy && shelf::progress > 0 ? shelf::progress / 25 * 25 : 0); text(F20, r.x + 24 + 132, sy, "Downloading\xE2\x80\xA6"); }
-    else { const fontpack::Info *in = fontpack::info(id); text(F20, r.x + 24, sy, in ? in->size : ""); icon(IC28, mark, cy, IC_DOWNLOAD); }
+    // as designed (Design v2, Font list): the name on the first line, the state on the second, the mark where the check goes
+    const char *id = book::FACES[c].pack; int x = r.x + 24, mark = r.x + r.w - 38, base2 = r.y + 56;   // line centres: 25 and 56
+    text(F24, x, r.y + 25, fit(F24, book::FACES[c].name, r.w - 24 - 52 - 8));
+    if (c == failRow) text(F22M, x, base2, failWhy == 1 ? "No Wi-Fi" : "Couldn't download");
+    else if (fontpack::state(id) == fontpack::NO_WIFI) text(F22M, x, base2, "No Wi-Fi");
+    else if (fontpack::want == id) { bar(x, r.y + 56, 120, fontpack::busy && shelf::progress > 0 ? shelf::progress / 25 * 25 : 0); text(F22M, x + 132, base2, "Downloading\xE2\x80\xA6"); }
+    else { const fontpack::Info *in = fontpack::info(id); text(F22M, x, base2, in ? in->size : ""); icon(IC28, mark, r.y + 40, IC_DOWNLOAD); }
   }
   void activate(int i) override {
     const char *id = packOf(i);
