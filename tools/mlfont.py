@@ -26,19 +26,19 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONTS = os.path.join(ROOT, "fonts")
 OUT = os.path.join(ROOT, "build", "fonts")
 # versions: 2, the regular drawn heavier, so thin strokes and joins hold at the small sizes; 3, wide conjuncts whole;
-# 4, grey edges (Noto Serif Malayalam)
+# 4, grey edges (Noto Serif Malayalam); then each one up, four text sizes (22, 24, 28, 32)
 GREY_LO = 64
 # id: name, regular file, bold file (the same variable file for both), the regular's weight, how much ink a pixel
 # needs (of 255), the pack's version and whether it has edges. At weight 400 cut at half, Malayalam's thin joins come out a pixel wide in some places and two in
 # others, which reads as holes at 22 and 26 px: the regular is drawn at 500 instead, or for Manjari (a fixed regular)
 # cut at a third. The bold is 700 cut at half.
 FACES = {
-    "manjari": ("Manjari", "Manjari-Regular.ttf", "Manjari-Bold.ttf", 400, 85, 3, False),
-    "anek": ("Anek Malayalam", "AnekMalayalam[wdth,wght].ttf", "AnekMalayalam[wdth,wght].ttf", 500, 128, 3, False),
-    "arima": ("Arima", "Arima[wght].ttf", "Arima[wght].ttf", 500, 128, 3, False),
-    "notoserif": ("Noto Serif Malayalam", "NotoSerifMalayalam[wght].ttf", "NotoSerifMalayalam[wght].ttf", 500, 128, 4, True),
+    "manjari": ("Manjari", "Manjari-Regular.ttf", "Manjari-Bold.ttf", 400, 85, 4, False),
+    "anek": ("Anek Malayalam", "AnekMalayalam[wdth,wght].ttf", "AnekMalayalam[wdth,wght].ttf", 500, 128, 4, False),
+    "arima": ("Arima", "Arima[wght].ttf", "Arima[wght].ttf", 500, 128, 4, False),
+    "notoserif": ("Noto Serif Malayalam", "NotoSerifMalayalam[wght].ttf", "NotoSerifMalayalam[wght].ttf", 500, 128, 5, True),
 }
-SIZES = {False: (22, 26, 32), True: (22, 26, 32, 40)}   # reader text small, medium, large; bold also the 40 px chapter titles
+SIZES = {False: (22, 24, 28, 32), True: (22, 24, 28, 32, 40)}   # the reader's four text sizes; bold also the 40 px chapter titles
 PUA = 0xE000   # glyph id g is drawn through a copy of the font that maps U+E000 + g to it
 
 def instance(path, weight):

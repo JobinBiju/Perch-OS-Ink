@@ -43,11 +43,11 @@ READER = [
     ("RH", "AtkinsonHyperlegible-Regular.ttf@smooth@grey", "AtkinsonHyperlegible-Italic.ttf@smooth@grey", "AtkinsonHyperlegible-Bold.ttf@smooth@grey", "AtkinsonHyperlegible-BoldItalic.ttf@smooth@grey", 400, 1, "atkinson"),
     ("RX", "Lexend.ttf", "Lexend.ttf@slant", "Lexend.ttf", "Lexend.ttf@slant", 400, 0.94, None),
 ]
-LATIN_V = 1   # the Latin packs' version, in their names; raise it with a change to them (and in fontpack.h's LATIN)
+LATIN_V = 2   # 2: four text sizes (22, 24, 28, 32); the Latin packs' version, in their names; raise it with a change to them (and in fontpack.h's LATIN)
 PACKS = {}    # id: [(style, spec)]; style 0 regular, 1 italic, 2 bold, 3 bold italic
 for pre, reg, ital, bold, boldital, wreg, scale, pid in READER:
     specs = []
-    for px in (22, 26, 32):   # reader text: small, medium, large
+    for px in (22, 24, 28, 32):   # reader text: the four sizes of the Reading menu
         specs += [(0, (f"{pre}{px}", reg, px, wreg, 12, CHARS, scale)), (1, (f"{pre}{px}I", ital, px, wreg, 12, CHARS, scale)), (2, (f"{pre}{px}B", bold, px, 700, 12, CHARS, scale)), (3, (f"{pre}{px}Z", boldital, px, 700, 12, CHARS, scale))]
     specs.append((2, (f"{pre}40B", bold, 40, 700, 12, CHARS, scale)))   # chapter titles
     if pid: PACKS[pid] = specs

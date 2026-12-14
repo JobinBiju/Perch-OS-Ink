@@ -33,10 +33,11 @@ namespace fontpack {
 struct Info { const char *id, *name, *size; int v; };   // v: the pack's version, in its file name
 // the Malayalam typefaces, in the order the Font list shows them; `size` is what the list says before one is fetched
 // versions (as in tools/mlfont.py): 2, heavier regulars; 3, wide conjuncts (ജ്ഞ) no longer cut short; 4, grey letter edges
-static const Info ML[] = {{"manjari", "Manjari", "0.6 MB", 3}, {"anek", "Anek Malayalam", "0.5 MB", 3}, {"arima", "Arima", "0.9 MB", 3}, {"notoserif", "Noto Serif Malayalam", "0.7 MB", 4}};
+// (Noto Serif Malayalam); then each one up for four text sizes
+static const Info ML[] = {{"manjari", "Manjari", "0.8 MB", 4}, {"anek", "Anek Malayalam", "0.5 MB", 4}, {"arima", "Arima", "1.0 MB", 4}, {"notoserif", "Noto Serif Malayalam", "0.9 MB", 5}};
 static constexpr int NML = sizeof ML / sizeof ML[0], ML_DEFAULT = 3;   // Noto Serif Malayalam until another is chosen
 // the Latin reading faces that are packs (book::FACES names them by id); versions as tools/fontgen.py's LATIN_V
-static const Info LATIN[] = {{"sourceserif", "Source Serif 4", "0.4 MB", 1}, {"newsreader", "Newsreader", "0.4 MB", 1}, {"atkinson", "Atkinson Hyperlegible", "0.5 MB", 1}};
+static const Info LATIN[] = {{"sourceserif", "Source Serif 4", "0.5 MB", 2}, {"newsreader", "Newsreader", "0.5 MB", 2}, {"atkinson", "Atkinson Hyperlegible", "0.6 MB", 2}};
 static constexpr int NLATIN = sizeof LATIN / sizeof LATIN[0];
 // a pack the firmware carries, by file name: its bytes and length, or null. Set by the board.
 inline const uint8_t *(*builtin)(const char *file, size_t &n) = nullptr;

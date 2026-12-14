@@ -21,8 +21,8 @@ printf '{"items":[{"id":"%s","kind":"substack","title":"The Paper","url":"https:
 printf '{"items":[%s,%s,%s,%s,%s]}' "$(post 105 'Post five' 1795390005 900 0 0 | sed 's/"by"/"sub":"What the fifth post is about","by"/')" "$(post 104 'Post four, for subscribers' 1795390004 700 0 1)" "$(post 103 'Post three' 1795390003 2300 1 0)" "$(post 102 'Post two' 1795390002 500 0 0)" "$(post 101 'Post one' 1795390001 400 0 0)" > "$T/cloud/articles/$A.json"
 printf '{"items":[%s]}' "$(post f00000000b1 'A feed item' 1795380000 300 0 0)" > "$T/cloud/articles/$B.json"
 for p in 101 102 103 105; do text "Post $p" > "$T/cloud/articles/$A/$p.txt"; done; text "A feed item" > "$T/cloud/articles/$B/f00000000b1.txt"
-# this one's last page of words is nearly full, so its end card has a page to itself
-LONG="One sentence of the last part, written out at some length so that it fills a line and runs on to the next."; printf '%s %s %s\n' "$LONG" "$LONG" "$LONG" >> "$T/cloud/articles/$B/f00000000b1.txt"
+# this one's last page of words is nearly full at the default 24 px, so its end card has a page to itself
+LONG="One sentence of the last part, written out at some length so that it fills a line and runs on to the next."; printf '%s %s %s %s\n' "$LONG" "$LONG" "$LONG" "$LONG" >> "$T/cloud/articles/$B/f00000000b1.txt"
 printf 'PI\001\002\000\000\000\000' > "$T/cloud/articles/$A/103.img"
 { printf 'PG\010\000\060\000\060\000'; head -c 2304 /dev/zero | tr '\000' '\200'; } > "$T/cloud/articles/$A/logo.av"   # The Paper has a picture; Another Feed has none
 # a favourite brings its three newest open posts by themselves; the gated one is listed and not fetched; another source brings none

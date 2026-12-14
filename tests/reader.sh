@@ -59,8 +59,12 @@ is "$(field "$($SIM -root "$T/flash" -keep $OPEN book)" off)" "$(field "$S1" off
 is "$(field "$($SIM -root "$T/flash" -keep tap:200,400 book)" off)" "$(field "$S1" off)" "Home's continue card opens the saved place"
 # so do the reader's settings: Large text chosen in one run is still chosen in the next
 $SIM -root "$T/flash" -keep $OPEN tap:400,240 tap:754,196
-grep -q '^bookfont 2$' "$T/flash/perch.cfg" || { echo "reader test: text size not saved"; exit 1; }
+grep -q '^tsize 2$' "$T/flash/perch.cfg" || { echo "reader test: text size not saved"; exit 1; }
 is "$(field "$($SIM -root "$T/flash" -keep $OPEN book)" size)" 2 "saved text size is used after a restart"
+# the four sizes are 22, 24, 28, 32; a size saved when there were three (22, 26, 32) carries over, 26 as 24
+mkdir -p "$T/ts/books"; cp sim-data/flash/books/welcome.txt "$T/ts/books/"
+for old in "0 0" "1 1" "2 3"; do set -- $old; echo "bookfont $1" > "$T/ts/perch.cfg"; is "$(field "$($SIM -root $T/ts -keep $OPEN book)" size)" "$2" "an old text size $1 is size $2"; done
+is "$(field "$($SIM -root $T/ts -keep $OPEN tap:400,240 tap:754,196 tap:754,196 tap:754,196 tap:192,434 book)" size)" 3 "+ stops at 32"
 
 # a card adds its books to the same list; an empty device says so and ignores taps
 is "$(field "$($SIM -root "$T/flash" -card "$T/card" $OPEN book)" lib)" 2 "card books are listed"
@@ -178,7 +182,8 @@ is "$($WT $OPEN tap:400,240 tap:754,252 tap:192,434 key:next shot:$T/w2.png book
 ! cmp -s "$T/w1.png" "$T/w2.png" || { echo "reader test: a heavier weight is drawn heavier"; exit 1; }
 $WT $OPEN tap:400,240 tap:630,252 tap:630,252 tap:192,434 >/dev/null; grep -q '^weight 0$' "$T/wt/perch.cfg" || { echo "reader test: − stops at weight 1"; exit 1; }
 mkdir -p "$T/sp/books"; cp sim-data/flash/books/welcome.txt "$T/sp/books/"; echo "booksp 0" > "$T/sp/perch.cfg"
-is "$($SIM -root $T/sp -keep $OPEN key:next book)" "$($ST $OPEN tap:400,240 tap:630,308 tap:630,308 tap:630,308 tap:630,308 tap:192,434 key:next book)" "Tight saved before is line height 1"
+mkdir -p "$T/sq/books"; cp sim-data/flash/books/welcome.txt "$T/sq/books/"   # a fresh book: a saved place would pick another page
+is "$($SIM -root $T/sp -keep $OPEN key:next book)" "$($SIM -root $T/sq -keep $OPEN tap:400,240 tap:630,308 tap:630,308 tap:630,308 tap:192,434 key:next book)" "Tight saved before is line height 1"
 
 # paragraph gap: space before each paragraph spreads the chapter over more pages; back to 0 it is laid out as before
 mkdir -p "$T/gp/books"; cp sim-data/flash/books/welcome.txt "$T/gp/books/"; GP="$SIM -root $T/gp -keep"
@@ -199,7 +204,7 @@ is "$(field "$($SIM -root $T/base -keep $OPEN tap:400,240 tap:680,140 tap:600,23
 mkdir -p "$T/old/books"; cp sim-data/flash/books/welcome.txt "$T/old/books/"
 echo "bookface 6" > "$T/old/perch.cfg"; is "$(field "$($SIM -root $T/old -keep $OPEN book)" face)" 5 "an old Lexend stays Lexend"
 # (Atkinson Hyperlegible is a font pack: a stand-in service has it, and the book is set in it once it is fetched)
-mkdir -p "$T/oldc/fonts"; cp build/fonts/atkinson.v1.pfp "$T/oldc/fonts/"
+mkdir -p "$T/oldc/fonts"; cp build/fonts/atkinson.v2.pfp "$T/oldc/fonts/"
 echo "bookface 7" > "$T/old/perch.cfg"; is "$(field "$($SIM -root $T/old -keep -cloud $T/oldc $OPEN book)" face)" 4 "an old Roboto becomes Atkinson Hyperlegible"
 rm -f "$T/base/perch.cfg"
 # the cloud shelf (-cloud: <dir>/shelf holds the files and index.json the list): books arrive when the library is opened

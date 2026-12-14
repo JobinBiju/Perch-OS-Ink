@@ -57,7 +57,7 @@ is "$(field "$($SIM -root $T/r3 -keep -cloud $T/c3 $OPEN tap:400,240 book)" face
 mkdir -p "$T/l/books" "$T/l/fonts"; cp sim-data/flash/books/welcome.txt "$T/l/books/"; cp build/fonts/anek.v$VA.pfp "$T/l/fonts/"; echo "face 1" > "$T/l/perch.cfg"
 echo 503 > "$T/cloud/fonts-down"; is "$(field "$($SIM -root $T/l -keep -cloud $T/cloud $OPEN book)" face)" 0 "a Latin pack not here: the book is set in Literata"
 rm "$T/cloud/fonts-down"; is "$(field "$($SIM -root $T/l -keep -cloud $T/cloud open:books tap:200,200 tap:400,240 tap:680,140 tap:200,232 key:next book)" face)" 1 "the Font list fetches Source Serif 4 and sets the book in it"
-[ -e "$T/l/fonts/anek.v$VA.pfp" ] && [ -e "$T/l/fonts/sourceserif.v1.pfp" ] || { echo "malayalam test: Latin and Malayalam packs are kept side by side"; exit 1; }
+[ -e "$T/l/fonts/anek.v$VA.pfp" ] && [ -e "$T/l/fonts/sourceserif.v2.pfp" ] || { echo "malayalam test: Latin and Malayalam packs are kept side by side"; exit 1; }
 cp "$T/root/books/ml.txt" "$T/l/books/"; echo "mlface 1" >> "$T/l/perch.cfg"
 is "$(field "$($SIM -root $T/l -keep -cloud $T/cloud open:books tap:600,200 book)" face)" 103 "a Malayalam book beside a Latin pack is set in its own"
 # a chapter is shaped once: turning pages and changing the text size call HarfBuzz only for the chrome (a line each)
@@ -77,6 +77,6 @@ Perch
 1 Long
 '; printf '%s %s
 ' "$P" "$W"; } > "$T/r5/books/long.txt"
-B=$($SIM -root $T/r5 -keep -cloud $T/cloud open:books tap:200,200 tap:400,240 tap:754,196 key:next book); is "$(field "$B" face) $(field "$B" size)" "107 2" "a very long word at the large size"
+B=$($SIM -root $T/r5 -keep -cloud $T/cloud open:books tap:200,200 tap:400,240 tap:754,196 tap:754,196 key:next book); is "$(field "$B" face) $(field "$B" size)" "107 3" "a very long word at the large size"
 is "$(field "$B" split)" "" "no line starts inside a letter"
 echo "malayalam: ok"

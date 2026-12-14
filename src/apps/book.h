@@ -37,8 +37,9 @@ namespace book {
 // bold 40 px for chapter titles. cfg.bookFace picks one; Lexend has no italic of its own, so its italics are the upright
 // leaned. Three are built in (tools/fontgen.py); the others are font packs (`pack`, sys/fontpack.h LATIN), fetched
 // the first time one is chosen. Until it is here a book is set in Literata.
-struct Face { const char *name; const char *pack; const Font *f[3][4]; const Font *title; };
-#define PERCH_FACE(NAME, P) {NAME, nullptr, {{&P##22, &P##22I, &P##22B, &P##22Z}, {&P##26, &P##26I, &P##26B, &P##26Z}, {&P##32, &P##32I, &P##32B, &P##32Z}}, &P##40B}
+static constexpr int NSIZES = 4;
+struct Face { const char *name; const char *pack; const Font *f[NSIZES][4]; const Font *title; };
+#define PERCH_FACE(NAME, P) {NAME, nullptr, {{&P##22, &P##22I, &P##22B, &P##22Z}, {&P##24, &P##24I, &P##24B, &P##24Z}, {&P##28, &P##28I, &P##28B, &P##28Z}, {&P##32, &P##32I, &P##32B, &P##32Z}}, &P##40B}
 #define PERCH_PACK(NAME, ID) {NAME, ID, {}, nullptr}
 static const Face FACES[] = {PERCH_FACE("Literata", RD), PERCH_PACK("Source Serif 4", "sourceserif"), PERCH_PACK("Newsreader", "newsreader"),
                              PERCH_FACE("IBM Plex Serif", RP), PERCH_PACK("Atkinson Hyperlegible", "atkinson"), PERCH_FACE("Lexend", RX)};
@@ -50,7 +51,7 @@ inline int faceId() { return cfg.bookFace < 0 || cfg.bookFace >= NFACES ? 0 : cf
 // from the Latin typeface: cfg.mlFace. Until its pack is here the book cannot be set, and the reader says so.
 inline int mlId() { return cfg.mlFace < 0 || cfg.mlFace >= fontpack::NML ? fontpack::ML_DEFAULT : cfg.mlFace; }
 inline const Font *mlFont(int px, bool bold);   // the open Malayalam book's font at px, or null: below
-static const int TEXT_PX[3] = {22, 26, 32};
+static const int TEXT_PX[NSIZES] = {22, 24, 28, 32};
 // the chosen typeface by text size (0..2) and style bits (1 italic, 2 bold)
 // a pack face's font, loading the pack when it is here and asking for it once when it is not (a failed fetch is asked
 // again only from the Font list); null until it is here
@@ -64,9 +65,9 @@ inline const Font *packFont(const char *id, int style, int px) {
   return nullptr;
 }
 // the face a book is set in: the chosen one, or Literata while a chosen pack is not here
-inline int setIn() { const Face &F = FACES[faceId()]; return !F.pack || packFont(F.pack, 0, TEXT_PX[1]) ? faceId() : 0; }
+inline int setIn() { const Face &F = FACES[faceId()]; return !F.pack || packFont(F.pack, 0, TEXT_PX[0]) ? faceId() : 0; }
 inline const Font &face(int size, int style = 0) {
-  int s = size < 0 ? 0 : size > 2 ? 2 : size; if (const Font *m = mlFont(TEXT_PX[s], style & 2)) return *m;
+  int s = size < 0 ? 0 : size >= NSIZES ? NSIZES - 1 : size; if (const Font *m = mlFont(TEXT_PX[s], style & 2)) return *m;
   const Face &F = FACES[faceId()];
   if (F.pack) { if (const Font *l = packFont(F.pack, style & 3, TEXT_PX[s])) return *l; return *FACES[0].f[s][style & 3]; }
   return *F.f[s][style & 3];
@@ -413,7 +414,7 @@ inline void breakParagraph(const std::vector<Frag> &fr, std::vector<Line> &out, 
 // Portrait is one 416 px column; landscape is two 352 px columns, like an open book. Text is 22, 26 or 32 px; each
 // size has three line heights and its own paragraph indent. As many whole lines as fit are centred between the top
 // line of chrome and the footer.
-inline int indentPx() { static const int IND[3] = {24, 28, 34}; return IND[bk.size]; }
+inline int indentPx() { static const int IND[NSIZES] = {24, 26, 30, 34}; return IND[bk.size]; }
 // An article's head, as the design measures it: publication 32, title lines of 40, subtitle lines of 30 after 12, the
 // byline (48) after 18, a hairline 19 under it, and 20 to the body. Sideways the column is short: two lines each.
 struct ArticleHead { std::vector<std::string> title, sub; bool by; int h; };
@@ -432,8 +433,8 @@ inline int headingLines(const Canvas &cv, int w) { std::string t; chapterNum(bk.
 inline void paginate(const Canvas &cv, int size, int spacing, const char *at = nullptr) {
   uint32_t t0 = hal::ms(); struct Timed { uint32_t t0; ~Timed() { bk.layMs = hal::ms() - t0; } } timed{t0};
   // [text size][line height]: the first, middle and last are the Tight, Normal and Loose there were before
-  static const int LINE[3][5] = {{34, 36, 38, 40, 42}, {40, 43, 46, 49, 52}, {50, 53, 56, 59, 62}};
-  bk.size = size < 0 ? 0 : size > 2 ? 2 : size; bk.spacing = spacing < 0 ? 0 : spacing > 4 ? 4 : spacing; bk.family = familyId(); bk.laidW = cv.W; bk.laidH = cv.H;
+  static const int LINE[NSIZES][5] = {{34, 36, 38, 40, 42}, {37, 39, 42, 44, 47}, {43, 46, 50, 53, 56}, {50, 53, 56, 59, 62}};
+  bk.size = size < 0 ? 0 : size >= NSIZES ? NSIZES - 1 : size; bk.spacing = spacing < 0 ? 0 : spacing > 4 ? 4 : spacing; bk.family = familyId(); bk.laidW = cv.W; bk.laidH = cv.H;
   const Font &f = face(bk.size); bool tall = cv.H > cv.W; int room = tall ? 672 : 360;
   bk.lineH = LINE[bk.size][bk.spacing]; bk.cols = tall ? 1 : 2; bk.textX = 32;
   int boxH = room / bk.lineH * bk.lineH; bk.textY = tall ? 48 + (704 - boxH) / 2 : 56 + (360 - boxH) / 2;

@@ -608,8 +608,8 @@ struct Menu : Screen {
   Rect row(const Geo &g, int i) const { return {g.rows.x, g.rows.y + i * g.rowH, g.rows.w, g.rowH}; }
   // a stepper's value as shown, and its range: text size by its px, weight and line height from 1, the gap from 0
   static int &setting(int i) { return i == ROW_SIZE ? cfg.bookFont : i == ROW_WEIGHT ? cfg.bookWeight : i == ROW_LINE ? cfg.bookSpacing : cfg.bookGap; }
-  static int top(int i) { return i == ROW_SIZE || i == ROW_WEIGHT ? 2 : i == ROW_LINE ? 4 : 3; }
-  static int shown(int i) { int v = setting(i); return i == ROW_SIZE ? book::TEXT_PX[v < 0 ? 0 : v > 2 ? 2 : v] : i == ROW_GAP ? v : v + 1; }
+  static int top(int i) { return i == ROW_SIZE ? book::NSIZES - 1 : i == ROW_WEIGHT ? 2 : i == ROW_LINE ? 4 : 3; }
+  static int shown(int i) { int v = setting(i); return i == ROW_SIZE ? book::TEXT_PX[v < 0 ? 0 : v >= book::NSIZES ? book::NSIZES - 1 : v] : i == ROW_GAP ? v : v + 1; }
   // a round − or + button 44 px across; at the end of its range a ring of dots
   static void stepButton(int cx, int cy, bool plus, bool on) {
     if (on) outline(cx - 22, cy - 22, 44, 44, 22);
