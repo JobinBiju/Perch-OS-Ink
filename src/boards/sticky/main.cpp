@@ -40,6 +40,8 @@
 #include <miniz.h>   // the inflater in the chip's ROM
 #include "../../apps/sleep.h"
 #include "net.h"
+#include "ota.h"
+#include "old_storage.h"
 using namespace pin;
 
 // ---- the panel: SSD1677, 800 x 480. Its columns run right to left as the device is held, so rows are sent mirrored.
@@ -423,7 +425,8 @@ struct StickyCard : hal::Storage {
 
 static StickyPanel panel; static StickyTouch touch; static StickyKeys keys; static StickyPower power; static StickyClock rtc;
 static StickyEnv env; static StickyBuzzer buzzer; static StickyFlash flashVol; static StickyMotion motion; static StickyCard cardVol;
-static hal::Board sticky = {"reTerminal Sticky", 20, &panel, &touch, &keys, &power, &rtc, &motion, &flashVol, &buzzer, nullptr, &env, nullptr};
+static StickyUpdater updater;
+static hal::Board sticky = {"reTerminal Sticky", 20, &panel, &touch, &keys, &power, &rtc, &motion, &flashVol, &buzzer, nullptr, &env, nullptr, "sticky", &updater};
 hal::Board &hal::board() { return sticky; }
 uint32_t hal::ms() { return millis(); }
 uint32_t hal::entropy() { return esp_random(); }
@@ -515,6 +518,7 @@ static uint32_t mangaWake() {
   uint32_t s = manga::sleepFor(cfg.mangaCheck, st.hour, st.min); Serial.printf("sleep: manga check in %lu min\n", (unsigned long)(s / 60)); return s;
 }
 static void goToSleep() {
+  ota::good();   // a new firmware that got as far as being put to sleep works; waking is a reset, which would undo it
   // "In a book" means the page is on the screen, or under a menu opened from it. A book stays loaded after it is left
   // for Home, so that alone does not say the reader is where to come back to.
   bool reading = false; for (int i = 0; i < ui::depth; i++) if (ui::stack[i] == &reader::pageScreen) reading = true;
@@ -559,6 +563,11 @@ static void command() {
       else if (n == "texttime") { Serial.printf("lut: the text waveform runs %lu ms\n", (unsigned long)panel.timeText()); ui::refresher.forceFull = true; ui::invalidate(); }
       else if (n == "swap") panel.lutSwap = x; else if (n == "text") panel.lutText = x; else if (n == "add") panel.lutAdd = x; else if (n == "rate") panel.lutRate = (uint8_t)x;
       Serial.printf("lut: %s, %d frames (+%d going light) x %d passes, swap %d, page turns too %d, additions only %d, rate 0x%02X; text waveform for pages %d, its voltages %d\n", panel.lutOn ? "on" : "off", panel.lutFrames, panel.lutWhite, panel.lutPasses, panel.lutSwap, panel.lutText, panel.lutAdd, panel.lutRate, panel.lutPage, panel.lutVolts);
+    }
+    else if (w == "update") {   // update [check | install | test-fail]: test-fail makes the next update fail its first start, to see it go back
+      std::string n = arg(i); if (n == "check") update::check(); else if (n == "install") update::install(); else if (n == "test-fail") { store::set("uptest", "fail"); store::save(); }
+      const esp_partition_t *run = esp_ota_get_running_partition();
+      Serial.printf("update: build %u (%s) in %s%s, room for %u KB; state %d, why %d, offered %u, %u of %u bytes\n", (unsigned)update::thisBuild, PERCH_COMMIT, run ? run->label : "?", ota::trial ? ", on trial" : "", (unsigned)(updater.room() >> 10), update::state, update::why, (unsigned)update::offer.build, (unsigned)update::got, (unsigned)update::offer.size);
     }
     else if (w == "card") cardTest("on request");
     else if (w == "spi") { int m = atoi(arg(i).c_str()); if (m >= 4 && m <= 40) { panel.spi = SPISettings((uint32_t)m * 1000000, MSBFIRST, SPI_MODE0); store::set("spimhz", std::to_string(m)); store::save(); } Serial.printf("spi: the panel at %d MHz\n", m); ui::refresher.forceFull = true; ui::invalidate(); }
@@ -697,6 +706,30 @@ bool testSPIRAM(void) { return true; }   // the core's start-up test of all 8 MB
 // its peak, which with Articles and the rest loaded left the internal heap at 1 KB, and below that every request failed
 static void *tlsCalloc(size_t n, size_t size) { void *p = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); return p ? p : heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
 
+// a line or two in the middle of the glass before there is a screen to show it on
+static void notice(const char *a, const char *b) {
+  cv.setRotation(0); cv.clear(); cv.textMid(F28B, cv.W / 2, cv.H / 2 - 20, a, BLACK, CENTER); cv.textMid(F22, cv.W / 2, cv.H / 2 + 24, b, BLACK, CENTER);
+  ui::refresher.forceFull = true; ui::refresher.flush(cv, false);
+}
+// The first start on the flash's new layout: the storage is moved (old_storage.h). It waits for a card as long as it
+// takes, since going on without one would start an empty storage over the old one.
+static void moveStorage() {
+  if (!old_storage::pending() && !old_storage::there()) return;
+  move::Host h; h.room = 15u << 20;   // of 16 MB: what is left is for LittleFS itself
+  h.oldThere = old_storage::there; h.openOld = old_storage::open; h.closeOld = old_storage::close; h.makeNew = old_storage::makeNew; h.forgetOld = old_storage::forget;
+  h.pending = old_storage::pending; h.setPending = old_storage::setPending;
+  h.card = [] { return cardVol.mount() ? std::string(cardVol.root()) : std::string(); }; h.say = [](const char *s) { Serial.println(s); };
+  bool asked = false; Serial.println("move: the storage is in its old place"); notice("Moving your books and settings", "Keep Perch on. This takes a few minutes.");
+  for (;;) {
+    if (asked && cardVol.present()) { asked = false; notice("Moving your books and settings", "Keep Perch on. This takes a few minutes."); }
+    std::string why; uint32_t t0 = millis(); move::Result r = move::run(h, why); if (r == move::MOVED || r == move::NOTHING) { Serial.printf("move: done in %lu s\n", (unsigned long)((millis() - t0) / 1000)); return; }
+    Serial.printf("move: not done, %s\n", why.c_str());
+    if (r == move::NO_CARD && !asked) { asked = true; cardVol.unmount(); notice("Put in the microSD card", "Your books and settings are copied to it for a moment."); }
+    else if (r == move::FAILED) { cardVol.unmount(); notice("Your books and settings could not be moved", "They are still safe. Restart Perch to try again."); for (;;) delay(1000); }
+    cardVol.unmount(); delay(3000);
+  }
+}
+
 void setup() {
   fontpack::builtin = builtinPack;
   power.begin(); uint32_t began = millis();
@@ -710,9 +743,10 @@ void setup() {
   Wire1.begin(I2C_SDA, I2C_SCL, 100000);
   keys.begin(); if (!panel.begin()) Serial.println("panel: no memory");
   buzzer.begin(); touchLock = xSemaphoreCreateMutex(); touchOn = true; xTaskCreatePinnedToCore(touchTask, "touch", 4096, nullptr, 2, nullptr, 0);
-  uint32_t t0 = millis(); bool fs = flashVol.mount(); Serial.printf("flash: %s in %lu ms, %u KB free\n", fs ? "mounted" : "FAILED", (unsigned long)(millis() - t0), fs ? (unsigned)((LittleFS.totalBytes() - LittleFS.usedBytes()) >> 10) : 0);
+  ota::begin(); moveStorage();
+  uint32_t t0 = millis(); bool fs = flashVol.mount(); if (!fs) ota::goBack("the storage did not open"); Serial.printf("flash: %s in %lu ms, %u KB free\n", fs ? "mounted" : "FAILED", (unsigned long)(millis() - t0), fs ? (unsigned)((LittleFS.totalBytes() - LittleFS.usedBytes()) >> 10) : 0);
   if (cardVol.mount()) sticky.card = &cardVol;   // a second library, and where new books go
-  if (fs) { firstBooks(); store::begin("/flash"); store::loadSettings(); pairing::load(); cloud::load(); book::loadLast(); }
+  if (fs) { firstBooks(); store::begin("/flash"); store::loadSettings(); update::begin(); pairing::load(); cloud::load(); book::loadLast(); }
   if (fs) { panel.fastTemp = atoi(store::get("fasttemp", "-1").c_str()); panel.optAwake = store::get("optawake", "1") == "1"; panel.lutOn = store::get("lut", "1") == "1"; panel.optTemp = store::get("opttemp", "1") == "1"; panel.optRows = store::get("optrows", "1") == "1"; panel.optBooster = store::get("optbooster", "1") == "1";
             panel.lutPage = store::get("lutpage", "1") == "1"; int mhz = atoi(store::get("spimhz", "20").c_str()); if (mhz >= 4 && mhz <= 40) panel.spi = SPISettings((uint32_t)mhz * 1000000, MSBFIRST, SPI_MODE0);
             coalesce = store::get("coalesce", "1") == "1"; }
@@ -820,7 +854,14 @@ void loop() {
   if (sticky.card && !cardVol.counted && now - lastActive > 60000 && st.external) {
     uint32_t e = 0; rtc.now(e); cardVol.count(); store::set("cardused", std::to_string((unsigned long)(cardVol.used >> 10))); store::set("cardat", std::to_string((unsigned long)e)); store::save(); ui::invalidate();
   }
-  if (shelf::want || manga::want || articles::want || net::portal()) lastActive = now;   // a download keeps the device awake, and so does the setup page while it is being used; neither is the user
+  if (ota::trial && now > 10000) {   // a new firmware's first start: up, drawn and answering for ten seconds
+    if (store::get("uptest") == "fail") { store::set("uptest", ""); store::save(); Serial.println("update: a failed start, as asked for"); Serial.flush(); esp_restart(); }
+    ota::good();
+  }
+  if (update::state == update::RESTARTING) {   // written and checked: into it
+    if (book::bk.isOpen()) book::savePlace(); store::save(); ui::flush(); Serial.println("update: restarting"); Serial.flush(); if (cardVol.up) cardVol.unmount(); delay(300); esp_restart();
+  }
+  if (update::busy() || shelf::want || manga::want || articles::want || net::portal()) lastActive = now;   // a download keeps the device awake, and so does the setup page while it is being used; neither is the user
   if (net::service(millis() - lastUser > 1500 && !finger.down)) { files(); ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }   // requests wait for a pause in use
   // a screen's slow work (preparing photos), a piece at a time and only while nobody is touching
   if (ui::top() && !ui::overlay && !finger.down && millis() - lastUser > 400 && ui::top()->busy()) { files(); ui::top()->work(); lastActive = millis(); }

@@ -66,6 +66,7 @@
 #include "../../apps/games_solitaire.h"
 #include "../../apps/splash.h"
 #include "../../sys/reqauth.h"
+#include "../../sys/update.h"
 #include "../../sys/manga.h"
 #include <math.h>
 #include <zlib.h>
@@ -173,7 +174,16 @@ static bool simJpeg(const std::string &path, int need, std::vector<uint8_t> &lum
   if (ok) { int o = photos::orientation(path); photos::upright(lum, w, h, o == 6 ? 8 : o == 8 ? 6 : o); }   // back to how the file stores it
   return ok;
 }
-static hal::Board simBoard = {"reTerminal Sticky", 20, &panel, nullptr, nullptr, nullptr, &simClock, &simMotion, &flash, nullptr, nullptr, nullptr, nullptr};
+// the second place for firmware: 1 MB of memory, which a test can find written whole or not at all
+struct SimUpdater : hal::Updater {
+  std::vector<uint8_t> image; bool open = false, starts = false; uint32_t slot = 1u << 20;
+  uint32_t room() override { return slot; }
+  bool begin(uint32_t size) override { image.clear(); starts = false; open = size <= slot; return open; }
+  bool write(const uint8_t *p, size_t n) override { if (!open || image.size() + n > slot) return false; image.insert(image.end(), p, p + n); return true; }
+  bool finish(const std::string &want) override { bool ok = open && reqauth::shaHex(image.data(), image.size()) == want; open = false; starts = ok; return ok; }
+  void abort() override { open = false; image.clear(); }
+} simUpdater;
+static hal::Board simBoard = {"reTerminal Sticky", 20, &panel, nullptr, nullptr, nullptr, &simClock, &simMotion, &flash, nullptr, nullptr, nullptr, nullptr, "sticky", &simUpdater};
 static uint32_t fakeMs = 0; static bool netHeld = false;
 hal::Board &hal::board() { return simBoard; }
 uint32_t hal::ms() { return fakeMs; }
@@ -247,11 +257,25 @@ static int simFetch(const std::string &url, const std::string &, const std::stri
   FILE *o = fopen(path.c_str(), "wb"); if (!o) { fclose(in); return 500; }
   char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) fwrite(b, 1, n, o); fclose(in); fclose(o); return 200;
 }
+// an update's image, <dir>/firmware/<build>.bin, in pieces; "firmware-cut" holding "n bytes" cuts the next n answers short there
+static int simStream(const std::string &url, const std::string &, const std::function<bool(const uint8_t *, size_t)> &sink) {
+  if (FILE *log = fopen((cloudDir + "/firmware/fetched.log").c_str(), "a")) { fprintf(log, "%s\n", url.substr(url.find("/v1/")).c_str()); fclose(log); }
+  int cuts = 0; long at = -1; std::string cut = cloudDir + "/firmware-cut";
+  if (FILE *d = fopen(cut.c_str(), "r")) { if (fscanf(d, "%d %ld", &cuts, &at) != 2 || cuts < 1) at = -1; fclose(d); if (at >= 0) if (FILE *w = fopen(cut.c_str(), "w")) { fprintf(w, "%d %ld\n", cuts - 1, at); fclose(w); } }
+  FILE *in = fopen((cloudDir + "/firmware/" + url.substr(url.find_last_of('/') + 1)).c_str(), "rb"); if (!in) return 404;
+  uint8_t b[4096]; size_t n; long sent = 0; int code = 200;
+  while (code == 200 && (n = fread(b, 1, sizeof b, in)) > 0) { if (at >= 0 && sent + (long)n > at) { code = -3; break; } if (!sink(b, n)) code = -5; sent += n; }
+  fclose(in); return code;
+}
 static int simHttp(const char *method, const std::string &url, const std::string &, const std::string &body, std::string &out) {
   if (FILE *d = fopen((cloudDir + "/down").c_str(), "r")) { fclose(d); out.clear(); return 503; }   // a file named "down": the service refuses everything
   if (FILE *d = fopen((cloudDir + "/drop").c_str(), "r")) {   // a file named "drop" holding n: the next n requests get no answer at all
     int n = 0; if (fscanf(d, "%d", &n) != 1) n = 0; fclose(d);
     if (n > 0) { if (FILE *w = fopen((cloudDir + "/drop").c_str(), "w")) { fprintf(w, "%d\n", n - 1); fclose(w); } out.clear(); return -11; }
+  }
+  if (url.find("/v1/firmware/") != std::string::npos) {   // what the newest firmware is: <dir>/firmware/<board>.json
+    FILE *in = fopen((cloudDir + "/firmware/" + url.substr(url.find_last_of('/') + 1) + ".json").c_str(), "r"); out.clear(); if (!in) return 404;
+    char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) out.append(b, n); fclose(in); return 200;
   }
   if (url.find("/v1/shelf") != std::string::npos) {   // the shelf's list as a test wrote it: <dir>/shelf/index.json
     FILE *in = fopen((cloudDir + "/shelf/index.json").c_str(), "r"); out = "{\"items\":[]}"; if (!in) return 200;
@@ -400,6 +424,15 @@ static void run(const char *c, const char *prev) {
     fakeMs += 61000; printf("later=%d\n", (int)check(sign(issue(), "a.jpg"), key, "POST", "/photos/remove", "a.jpg", ""));
     return;
   }
+  if (is("update")) {   // update:check, update:install or update:retry do it (with net:0, only ask); then, or alone, how it stands
+    if (!strcmp(v, "check")) update::check(); else if (!strcmp(v, "install")) update::install(); else if (!strcmp(v, "retry")) update::retry();
+    if (!netHeld) update::service();
+    static const char *const S[] = {"idle", "checking", "current", "available", "installing", "restarting", "problem"}, *const W[] = {"", ":no-wifi", ":no-answer", ":stopped", ":damaged", ":battery", ":no-room", ":went-back"};
+    printf("update=%s%s build=%u offer=%u %s got=%u slot=%s updated=%d\n", S[update::state], W[update::why], update::thisBuild, update::offer.build, update::offer.version.empty() ? "-" : update::offer.version.c_str(), (unsigned)update::got, simUpdater.starts ? "starts" : "no", update::justUpdated); return;
+  }
+  if (is("build")) { update::thisBuild = strtoul(v, nullptr, 10); update::begin(); return; }   // this is firmware <n>, just started
+  if (is("battery")) { st.batPct = atoi(v); st.external = strchr(v, '+') != nullptr; return; }   // battery:20, or battery:20+ on USB
+  if (is("wifi")) { st.wifi = atoi(v) != 0; return; }
   if (is("book")) {
     if (book::bk.isOpen()) {
       if (book::bk.ml) printf("shapes=%u\n", (unsigned)fontpack::shapes);   // HarfBuzz calls so far
@@ -545,6 +578,7 @@ static void run(const char *c, const char *prev) {
     geo::parse(j); cities.state = 2; ui::invalidate();
   }
   if (netHeld) { ui::flush(); return; }
+  if (update::service()) ui::invalidate();   // an update being checked for or installed
   cloud::service(); for (int i = 0; i < 64 && shelf::want; i++) shelf::service();   // the shelf: a file a call on a device, all of them here
   if (is("mangacheck")) manga::check(true);
   if (is("articlescheck") || is("articlesrecheck")) { if (!articles::loaded) articles::load(); if (is("articlesrecheck")) for (auto &so : articles::all) so.checked = 0; articles::check(true); }
@@ -592,7 +626,7 @@ int main(int argc, char **argv) {
   network::connect = [](const std::string &ssid, const std::string &) { st.wifi = true; snprintf(st.ssid, sizeof st.ssid, "%s", ssid.c_str()); };
   network::forget = [] { st.wifi = false; st.ssid[0] = 0; };
   settings::sub[settings::R_BATTERY] = &info::batteryScreen; settings::sub[settings::R_STORAGE] = &info::storageScreen; settings::sub[settings::R_ABOUT] = &info::aboutScreen; settings::sub[settings::R_PORTAL] = &info::portalScreen; settings::sub[settings::R_MANGA] = &mangaui::settingsScreen; settings::sub[settings::R_ARTICLES] = &articlesui::settingsScreen;
-  book::shelfSetup(); shelf::fetch = syncUrl.empty() ? simFetch : curlFetch;
+  book::shelfSetup(); shelf::fetch = syncUrl.empty() ? simFetch : curlFetch; update::stream = simStream;
   if (!syncUrl.empty()) { cloud::http = curlHttp; if (!cloud::configure(syncUrl, syncKey)) { fprintf(stderr, "sim: -sync needs an https address and a key of 24-128 characters\n"); return 2; } }
   else if (!cloudDir.empty()) { cloud::http = simHttp; cloud::configure("https://sim.cloud", "simulated-home-key-0123456789"); }
   ui::push(&homeScreen); ui::flush();

@@ -1,7 +1,12 @@
-# reTerminal Sticky, 32 MB: one 8 MB app (no over-the-air slot yet) and the rest for books and settings.
-# Name,   Type, SubType, Offset,   Size
-nvs,      data, nvs,     0x9000,   0x5000,
-otadata,  data, ota,     0xe000,   0x2000,
-app0,     app,  ota_0,   0x10000,  0x800000,
-spiffs,   data, spiffs,  0x810000, 0x17E0000,
-coredump, data, coredump,0x1FF0000,0x10000,
+# reTerminal Sticky, 32 MB. Two places for the firmware, so an update can be written beside the one that is running
+# (sys/update.h). Both lie in the first 16 MB: the chip runs code only from there on this kind of flash. The other
+# 16 MB is for books and settings, called "spiffs" but holding LittleFS.
+# Until December 2026 there was one app of 8 MB with 24 MB of storage from 0x810000; a device with that layout is moved
+# over by its first start on this one (old_storage.h). This table can only be changed over USB.
+# Name,   Type, SubType, Offset,    Size
+nvs,      data, nvs,     0x9000,    0x5000,
+otadata,  data, ota,     0xe000,    0x2000,
+app0,     app,  ota_0,   0x10000,   0x7F0000,
+app1,     app,  ota_1,   0x800000,  0x7F0000,
+coredump, data, coredump,0xFF0000,  0x10000,
+spiffs,   data, spiffs,  0x1000000, 0x1000000,

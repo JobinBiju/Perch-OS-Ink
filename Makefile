@@ -41,17 +41,13 @@ shots: $(SIM)
 	$(SIM) tap:700,150 shot:sim-out/weather-landscape.png key:select tap:530,360 shot:sim-out/spotify-landscape.png key:select tap:700,360 tap:400,152 shot:sim-out/wifi-landscape.png tap:600,364 shot:sim-out/keyboard-landscape.png
 	$(SIM) -card sim-data/flash rot:1 tap:350,610 shot:sim-out/weather-portrait.png key:select tap:130,730 shot:sim-out/spotify-portrait.png key:select open:settings tap:240,152 shot:sim-out/wifi-portrait.png key:select tap:240,232 shot:sim-out/location-portrait.png key:select key:next tap:240,312 shot:sim-out/battery-portrait.png key:select tap:240,392 shot:sim-out/storage-portrait.png key:select tap:240,472 shot:sim-out/portal-portrait.png key:select tap:240,552 shot:sim-out/about-portrait.png
 
-test: $(SIM) $(FONTPACKS) $(LATINPACKS)
-	sh tests/refresh.sh $(SIM)
-	sh tests/reader.sh $(SIM)
-	sh tests/screens.sh $(SIM)
-	sh tests/manga.sh $(SIM)
-	sh tests/articles.sh $(SIM)
-	sh tests/games_word.sh $(SIM)
-	sh tests/games_mines.sh $(SIM)
-	sh tests/games_sudoku.sh $(SIM)
-	sh tests/games_solitaire.sh $(SIM)
-	sh tests/malayalam.sh $(SIM)
+# each test keeps to a folder of its own, so they run side by side: `make test` starts them all, `make test-reader` one
+TESTS := refresh reader screens manga articles games_word games_mines games_sudoku games_solitaire malayalam update move
+test:
+	@$(MAKE) --no-print-directory $(SIM) $(FONTPACKS) $(LATINPACKS)
+	@$(MAKE) --no-print-directory -j6 $(addprefix test-,$(TESTS))
+$(addprefix test-,$(TESTS)): test-%: $(SIM) $(FONTPACKS) $(LATINPACKS)
+	@sh tests/$*.sh $(SIM)
 
 fonts:
 	python tools/fontgen.py
@@ -62,4 +58,4 @@ book:
 clean:
 	rm -rf build sim-out
 
-.PHONY: sim shots test fonts mlfonts book clean
+.PHONY: sim shots test $(addprefix test-,$(TESTS)) fonts mlfonts book clean

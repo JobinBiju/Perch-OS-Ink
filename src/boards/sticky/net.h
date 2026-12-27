@@ -20,6 +20,7 @@
 #include "../../sys/shelf.h"
 #include "../../sys/photos.h"
 #include "../../sys/reqauth.h"
+#include "../../sys/update.h"
 #include <mbedtls/md.h>
 #include <mbedtls/sha256.h>
 
@@ -81,7 +82,7 @@ inline void takeScan() {
 // A download goes to memory first, so the worker never touches the file system or the card: the caller writes the
 // file when the bytes are all there. The server's certificate is checked against the public authorities built into
 // the core (Mozilla's list), so the home key and the Spotify tokens only ever go to the server that was named.
-struct Job { const char *method = "GET"; std::string url, key, body, out, ctype = "application/json"; bool toMemory = false; uint8_t *data = nullptr; size_t len = 0; int code = -1; uint32_t tlsMs = 0; volatile bool done = true; };
+struct Job { const char *method = "GET"; std::string url, key, body, out, ctype = "application/json"; bool toMemory = false; std::function<bool(const uint8_t *, size_t)> sink; uint8_t *data = nullptr; size_t len = 0; int code = -1; uint32_t tlsMs = 0; volatile bool done = true; };
 Job job; TaskHandle_t worker = nullptr; void (*pump)() = nullptr; void (*fullSpeed)() = nullptr; void (*filesReady)() = nullptr;
 static constexpr size_t MAX_DOWNLOAD = 6u << 20;
 inline void transfer() {   // on the worker
@@ -105,7 +106,17 @@ inline void transfer() {   // on the worker
   if (!job.body.empty()) h.addHeader("Content-Type", job.ctype.c_str());
   else if (strcmp(job.method, "GET")) h.addHeader("Content-Length", "0");   // Spotify answers 411 to a bodiless PUT or POST without it
   int code = h.sendRequest(job.method, (uint8_t *)job.body.data(), job.body.size());
-  if (code > 0 && !job.toMemory) job.out = h.getString().c_str();
+  if (code == 200 && job.sink) {   // firmware: handed on as it comes, on this task, never held whole
+    int size = h.getSize(); WiFiClient *st = h.getStreamPtr(); uint32_t idle = millis(); static uint8_t b[4096]; size_t got = 0;
+    if (size <= 0) code = -4;
+    while (code == 200 && got < (size_t)size) {
+      size_t n = st->available();
+      if (!n) { if (!h.connected() || millis() - idle > 15000) code = -3; else delay(1); continue; }
+      int r = st->read(b, n > sizeof b ? sizeof b : n); if (r <= 0) continue;
+      idle = millis(); got += r; if (!job.sink(b, r)) code = -5;
+    }
+  }
+  else if (code > 0 && !job.toMemory) job.out = h.getString().c_str();
   else if (code == 200) {
     int size = h.getSize(); WiFiClient *st = h.getStreamPtr(); uint32_t idle = millis();
     if (size <= 0 || (size_t)size > MAX_DOWNLOAD || !(job.data = (uint8_t *)ps_malloc(size))) code = -4;
@@ -151,6 +162,13 @@ inline int fetch(const std::string &url, const std::string &key, const std::stri
     if (millis() - t > 250) Serial.printf("slow: writing %u bytes took %lu ms\n", (unsigned)job.len, (unsigned long)(millis() - t));
   }
   free(job.data); job.data = nullptr; return code;
+}
+
+// GET handed to `sink` piece by piece as it arrives (an update's image)
+inline int stream(const std::string &url, const std::string &key, const std::function<bool(const uint8_t *, size_t)> &sink) {
+  if (!job.done) return -9;
+  job.method = "GET"; job.url = url; job.key = key; job.body.clear(); job.toMemory = false; job.sink = sink;
+  int code = run("update"); job.sink = nullptr; return code;
 }
 
 // ---- weather: Open-Meteo, the forecast source the LCD Perch uses. A known place carries its coordinates; any other
@@ -503,7 +521,7 @@ inline void setup(hal::Clock *clock) {
   reqauth::hmac = [](const std::string &key, const std::string &msg, uint8_t out[32]) { mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), (const uint8_t *)key.data(), key.size(), (const uint8_t *)msg.data(), msg.size(), out); };
   snprintf(st.host, sizeof st.host, "perch-ink.local"); rtc = clock; network::connect = connect; network::forget = forget; network::rescan = rescan;
   radiosChanged = [] { begin(); if (!wanted) { st.wifi = false; ui::invalidate(); } };
-  cloud::http = http; shelf::fetch = fetch; sp::load(); spotify::command = sp::command; begin();
+  cloud::http = http; shelf::fetch = fetch; update::stream = stream; sp::load(); spotify::command = sp::command; begin();
 }
 // from the main loop; true when something the screens show has changed. A request holds the loop for a second or two,
 // so they are made only while `quiet`: when nobody has touched the device for a moment.
@@ -523,6 +541,8 @@ inline bool service(bool quiet) {
     if (code == 200) { geo::parse(out); cities.state = 2; } else cities.state = 3;
     Serial.printf("city search: \"%s\" -> %d, %d found\n", cities.query.c_str(), code, (int)cities.found.size()); ui::invalidate(); return news;
   }
+  if (!now) update::offline();
+  if (now && update::service()) { ui::invalidate(); return news; }   // someone is looking at Software update
   if (now && sp::service()) { ui::invalidate(); return news; }   // the remote does not wait for a pause in use: it is the use
   if (!now || !quiet) return news;
   if (millis() - statAt > 10000) { statAt = millis(); int r = ::WiFi.RSSI(); if (r != st.rssi) st.rssi = r; shelf::check(false); manga::check(); articles::check(); }

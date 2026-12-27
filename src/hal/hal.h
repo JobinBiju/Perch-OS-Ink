@@ -2,6 +2,7 @@
 // What the OS needs from a board. Apps and the UI see only these interfaces; a file in boards/ wires real drivers
 // (or the desktop simulator) into them. An optional part is a null pointer, and the UI asks before showing its controls.
 #include <stdint.h>
+#include <string>
 #include "../gfx/canvas.h"
 
 namespace hal {
@@ -69,11 +70,23 @@ struct Buzzer { virtual void tone(int hz, int ms) = 0; virtual void volume(int) 
 struct Env { virtual bool read(float &celsius, float &humidity) = 0; virtual ~Env() {} };   // optional
 struct Light { virtual void set(uint8_t level) = 0; virtual ~Light() {} };                  // optional frontlight
 
+// A second place for firmware beside the running one (sys/update.h). write() may be called from another task than the rest.
+struct Updater {
+  virtual uint32_t room() = 0;                    // the largest image it takes; 0 when there is no second place
+  virtual bool begin(uint32_t size) = 0;          // empty the other place
+  virtual bool write(const uint8_t *p, size_t n) = 0;
+  virtual bool finish(const std::string &sha256) = 0;   // the bytes written have this SHA-256 (hex): start them next time
+  virtual void abort() = 0;
+  virtual ~Updater() {}
+};
+
 struct Board {
   const char *name;
   int partialBudget;        // partial refreshes allowed before a full one
   Panel *panel; Touch *touch; Keys *keys; Power *power; Clock *clock; Motion *motion; Storage *storage; Buzzer *buzzer;   // storage: the internal flash volume
   Storage *card; Env *env; Light *light;   // null when the board has none
+  const char *id = "";                     // which firmware it takes, in the service's addresses
+  Updater *updater = nullptr;
 };
 Board &board();             // defined once by the board being built
 uint32_t ms();              // milliseconds since boot, likewise
