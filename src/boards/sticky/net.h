@@ -95,6 +95,15 @@ struct RestingClient : WiFiClientSecure {
   int available() override { int n = WiFiClientSecure::available(); rested(n > 0); return n; }
   int read(uint8_t *b, size_t n) override { int r = WiFiClientSecure::read(b, n); rested(r > 0); return r; }
   int read() override { int c = WiFiClientSecure::read(); rested(c >= 0); return c; }
+  // Some routes lose every packet of one connection and carry the next (one of the service's two addresses did so to a
+  // third of them, on the user's line). Waiting longer for one that is lost is no use, so each gets time for its first
+  // packet and one repeat of it (after 3 s), and then another is opened.
+  int tries = 0;
+  bool open(const char *host) {
+    setHandshakeTimeout(15);
+    for (tries = 1; tries <= 4; tries++) { if (connect(host, 443, 3500)) { sslclient->socket_timeout = 15000; return true; } if (::WiFi.status() != WL_CONNECTED) break; }
+    return false;
+  }
 };
 inline void transfer() {   // on the worker
   // the handshake (with the certificate check) is most of a short request: the radio's power saving is off for it, as
@@ -102,17 +111,18 @@ inline void transfer() {   // on the worker
   bool dozed = ::WiFi.getSleep(); ::WiFi.setSleep(false);
   RestingClient c; c.useBuiltinCACertBundle(); HTTPClient h; h.setTimeout(15000); h.setConnectTimeout(8000);
   job.tlsMs = 0;
+  // begin() comes first: it closes a connection made before it knew the host, and each request then paid for two handshakes
+  if (!h.begin(c, job.url.c_str())) { job.code = -1; ::WiFi.setSleep(dozed); return; }
   size_t hs = job.url.find("://"), he = hs == std::string::npos ? hs : job.url.find_first_of("/:?", hs + 3);
   if (hs != std::string::npos && !job.url.compare(0, 8, "https://")) {   // connected here, so the log can say what the handshake took; HTTPClient goes on with this connection
     uint32_t t = millis(); std::string host = job.url.substr(hs + 3, he == std::string::npos ? std::string::npos : he - hs - 3);
-    if (!c.connect(host.c_str(), 443, 8000)) {   // why, in the log: out of memory for the handshake, no address for the name, or the server
+    if (!c.open(host.c_str())) {   // why, in the log: out of memory for the handshake, no address for the name, or the server
       char why[96] = ""; int e = c.lastError(why, sizeof why);
-      Serial.printf("net: connect to %s failed: %d %s (heap %u, largest %u)\n", host.c_str(), e, why, (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+      Serial.printf("net: connect to %s failed %d times: %d %s (heap %u, largest %u)\n", host.c_str(), c.tries > 4 ? 4 : c.tries, e, why, (unsigned)ESP.getFreeHeap(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
       job.code = -2; ::WiFi.setSleep(dozed); return;
     }
-    job.tlsMs = millis() - t;
+    job.tlsMs = millis() - t; if (c.tries > 1) Serial.printf("net: connected at try %d\n", c.tries);
   }
-  if (!h.begin(c, job.url.c_str())) { job.code = -1; ::WiFi.setSleep(dozed); return; }
   if (!job.key.empty()) h.addHeader("Authorization", ("Bearer " + job.key).c_str());
   if (!job.body.empty()) h.addHeader("Content-Type", job.ctype.c_str());
   else if (strcmp(job.method, "GET")) h.addHeader("Content-Length", "0");   // Spotify answers 411 to a bodiless PUT or POST without it
