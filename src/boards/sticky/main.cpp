@@ -719,13 +719,17 @@ static void moveStorage() {
   h.oldThere = old_storage::there; h.openOld = old_storage::open; h.closeOld = old_storage::close; h.makeNew = old_storage::makeNew; h.forgetOld = old_storage::forget;
   h.pending = old_storage::pending; h.setPending = old_storage::setPending;
   h.card = [] { return cardVol.mount() ? std::string(cardVol.root()) : std::string(); }; h.say = [](const char *s) { Serial.println(s); };
-  bool asked = false; Serial.println("move: the storage is in its old place"); notice("Moving your books and settings", "Keep Perch on. This takes a few minutes.");
+  // The card is switched on and off once before anything is drawn, as every other start does (setup). Until then its
+  // supply is undefined, and drawing first was seen to go wrong twice over: the refresh ended after 22 ms of its 1.7 s,
+  // and the card then took no writes (error 5), however often it was set up again.
+  cardVol.mount(); cardVol.unmount(); delay(300);
+  bool asked = false; int failed = 0; Serial.println("move: the storage is in its old place"); notice("Moving your books and settings", "Keep Perch on. This takes a few minutes.");
   for (;;) {
     if (asked && cardVol.present()) { asked = false; notice("Moving your books and settings", "Keep Perch on. This takes a few minutes."); }
     std::string why; uint32_t t0 = millis(); move::Result r = move::run(h, why); if (r == move::MOVED || r == move::NOTHING) { Serial.printf("move: done in %lu s\n", (unsigned long)((millis() - t0) / 1000)); return; }
     Serial.printf("move: not done, %s\n", why.c_str());
     if (r == move::NO_CARD && !asked) { asked = true; cardVol.unmount(); notice("Put in the microSD card", "Your books and settings are copied to it for a moment."); }
-    else if (r == move::FAILED) { cardVol.unmount(); notice("Your books and settings could not be moved", "They are still safe. Restart Perch to try again."); for (;;) delay(1000); }
+    else if (r == move::FAILED && ++failed >= 5) { cardVol.unmount(); notice("Your books and settings could not be moved", "They are still safe. Restart Perch to try again."); for (;;) delay(1000); }
     cardVol.unmount(); delay(3000);
   }
 }
@@ -745,7 +749,10 @@ void setup() {
   buzzer.begin(); touchLock = xSemaphoreCreateMutex(); touchOn = true; xTaskCreatePinnedToCore(touchTask, "touch", 4096, nullptr, 2, nullptr, 0);
   ota::begin(); moveStorage();
   uint32_t t0 = millis(); bool fs = flashVol.mount(); if (!fs) ota::goBack("the storage did not open"); Serial.printf("flash: %s in %lu ms, %u KB free\n", fs ? "mounted" : "FAILED", (unsigned long)(millis() - t0), fs ? (unsigned)((LittleFS.totalBytes() - LittleFS.usedBytes()) >> 10) : 0);
-  if (cardVol.mount()) sticky.card = &cardVol;   // a second library, and where new books go
+  if (cardVol.mount()) {   // a second library, and where new books go
+    sticky.card = &cardVol; std::string pak = std::string(cardVol.root()) + move::PACK;
+    if (!old_storage::pending() && move::there(pak)) Serial.printf("move: the copy left on the card is %s\n", remove(pak.c_str()) ? "STILL THERE" : "deleted");   // it holds the settings
+  }
   if (fs) { firstBooks(); store::begin("/flash"); store::loadSettings(); update::begin(); pairing::load(); cloud::load(); book::loadLast(); }
   if (fs) { panel.fastTemp = atoi(store::get("fasttemp", "-1").c_str()); panel.optAwake = store::get("optawake", "1") == "1"; panel.lutOn = store::get("lut", "1") == "1"; panel.optTemp = store::get("opttemp", "1") == "1"; panel.optRows = store::get("optrows", "1") == "1"; panel.optBooster = store::get("optbooster", "1") == "1";
             panel.lutPage = store::get("lutpage", "1") == "1"; int mhz = atoi(store::get("spimhz", "20").c_str()); if (mhz >= 4 && mhz <= 40) panel.spi = SPISettings((uint32_t)mhz * 1000000, MSBFIRST, SPI_MODE0);

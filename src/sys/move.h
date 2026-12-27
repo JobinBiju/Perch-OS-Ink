@@ -2,7 +2,7 @@
 // Moving the internal storage when the flash is divided anew. Room for updates over the air (a second place for the
 // firmware) had to come out of the storage, and storage of another size and place cannot be opened as it was. The old
 // one is still on the chip after the USB flash that changes the layout, so on the next start:
-//   1. it is opened read-only and packed into one file on the microSD card (.part), which is read back against it;
+//   1. it is opened read-only and packed into one file on the microSD card (.prt), which is read back against it;
 //   2. the file gets its real name: from then on the pack is known to be whole;
 //   3. the old one is made unrecognisable: the new one lies partly over it, so from here it is not to be read again;
 //   4. the new storage is made, filled from the pack and checked against it, and the pack is deleted (it holds the
@@ -13,6 +13,7 @@
 // bytes; last  0, 0, the number of entries (uint32). Little-endian. One file, because names the flash takes ("a: b")
 // are ones the card's FAT refuses.
 #include <dirent.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -38,7 +39,7 @@ struct Host {   // what the board does; each path is "" when it could not
   uint64_t room = 0;                         // bytes the new storage can take
 };
 struct Tally { uint32_t entries = 0; uint64_t bytes = 0; };
-static const char *const PACK = "/perch-move.pak";
+static const char *const PACK = "/perchmov.pak", *const PART = "/perchmov.prt";   // names of 8 and 3, the plainest a card takes
 
 inline bool there(const std::string &p) { struct stat s; return !stat(p.c_str(), &s); }
 inline bool put(FILE *f, const void *p, size_t n) { return fwrite(p, 1, n, f) == n; }
@@ -63,7 +64,7 @@ inline bool pack(const std::string &root, const std::string &file, uint64_t room
   std::vector<std::pair<std::string, long>> all; if (!list(root, "", all)) { why = "the old storage could not be read"; return false; }
   uint64_t need = 0; for (auto &e : all) need += e.second < 0 ? 8192 : (uint64_t)(e.second + 8191) / 4096 * 4096;   // whole blocks, and one for its place in the tree
   if (room && need > room) { why = "more than the new storage holds"; return false; }
-  FILE *f = fopen(file.c_str(), "wb"); if (!f) { why = "the card could not be written"; return false; }
+  errno = 0; FILE *f = fopen(file.c_str(), "wb"); if (!f) { why = "the card could not be written, error " + std::to_string(errno); return false; }
   bool ok = put(f, "PMV1", 4);
   for (auto &e : all) {
     if (!ok) break;
@@ -76,7 +77,7 @@ inline bool pack(const std::string &root, const std::string &file, uint64_t room
     if (ok) { t.entries++; t.bytes += e.second > 0 ? e.second : 0; }
   }
   ok = ok && head(f, 0, 0, t.entries); if (fflush(f)) ok = false; fsync(fileno(f)); if (fclose(f)) ok = false;
-  if (!ok) why = "the copy to the card failed";
+  if (!ok) why = "the copy to the card failed after " + std::to_string(t.entries) + " files and folders, error " + std::to_string(errno);
   return ok;
 }
 // read a pack through: put its files under root (WRITE), compare them with what is there (COMPARE), or only see that it is whole (LOOK)
@@ -113,11 +114,11 @@ inline Result run(const Host &h, std::string &why) {
   std::string card = h.card(); bool resume = h.pending();
   if (resume && (card.empty() || !there(card + PACK))) { why = "the card with the copy is not in"; return NO_CARD; }
   if (!resume) {
-    if (!card.empty()) { remove((card + PACK + ".part").c_str()); remove((card + PACK).c_str()); }   // cut off, or left when the last step was: it holds the settings
+    if (!card.empty()) { remove((card + PART).c_str()); remove((card + PACK).c_str()); }   // cut off, or left when the last step was: it holds the settings
     if (!h.oldThere()) return NOTHING;
     if (card.empty()) { why = "no card"; return NO_CARD; }
     std::string from = h.openOld(); if (from.empty()) { why = "the old storage did not open"; return FAILED; }
-    std::string part = card + PACK + ".part"; Tally t, c; bool ok = pack(from, part, h.room, t, why);
+    std::string part = card + PART; Tally t, c; bool ok = pack(from, part, h.room, t, why);
     if (ok) say("copied to the card", t);
     if (ok && (!readPack(part, from, COMPARE, c) || c.entries != t.entries)) { ok = false; why = "the copy on the card is not the same"; }
     h.closeOld();
