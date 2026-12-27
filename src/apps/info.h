@@ -1,9 +1,10 @@
 #pragma once
-// Read-only screens under Settings: Battery, Storage and About.
+// Screens under Settings: Battery, Storage, About and, from About, Software update.
 #include "../ui/ui.h"
 #include "book.h"
 #include "../sys/pairing.h"
 #include "../sys/sync.h"
+#include "../sys/update.h"
 #include "../gfx/qr.h"
 
 namespace info {
@@ -60,19 +61,88 @@ struct Storage : Screen {
   }
 } storageScreen;
 
+inline std::string shortVersion(std::string v) { while (v.size() > 2 && v.compare(v.size() - 2, 2, ".0") == 0 && v.find('.') != v.size() - 2) v.resize(v.size() - 2); return v; }   // 0.10.0 is 0.10
+
+// Software update, as designed on Design v2: one set of places whose words change with update::state. Opening it asks
+// the service; Install does the rest (sys/update.h). Progress is ten blocks, so the glass is redrawn once every tenth.
+struct Update : Screen {
+  int tenths = -1;   // blocks inked when last drawn
+  Rect act() const { return portrait() ? Rect{24, 696, 432, 64} : Rect{24, 376, 352, 64}; }
+  void enter() override { if (update::state != update::AVAILABLE && update::why != update::WENT_BACK) update::check(); }
+  void onBack() override { if (update::state == update::PROBLEM) update::set(update::offer.build > update::thisBuild ? update::AVAILABLE : update::IDLE); }   // said; not again when it is next opened
+  static std::string checkedWords() {
+    uint32_t now = 0; hal::Clock *c = hal::board().clock; if (!update::checkedAt || !c || !c->now(now)) return "Never";
+    int64_t off = atoi(store::get("tz", "330").c_str()) * 60; time_t t = update::checkedAt + off, n = now + off; struct tm g; gmtime_r(&t, &g); char b[32];
+    int days = (int)(n / 86400 - t / 86400); static const char *const M[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    if (days > 1 || days < 0) { snprintf(b, sizeof b, "%d %s", g.tm_mday, M[g.tm_mon]); return b; }
+    if (cfg.h24) snprintf(b, sizeof b, "%s, %02d:%02d", days ? "Yesterday" : "Today", g.tm_hour, g.tm_min);
+    else snprintf(b, sizeof b, "%s, %d:%02d %s", days ? "Yesterday" : "Today", g.tm_hour % 12 ? g.tm_hour % 12 : 12, g.tm_min, g.tm_hour < 12 ? "am" : "pm");
+    return b;
+  }
+  bool behind() const { return update::state == update::INSTALLING && update::percent() / 10 != tenths; }   // another tenth has arrived
+  void draw() override {
+    using namespace update; bool p = portrait(); const Offer &o = offer; char b[40];
+    cv.clear(); statusBar(); navHeader("Software update");
+    bool fresh = o.build > thisBuild, going = state == INSTALLING || state == RESTARTING; int x = p ? 24 : 408, w = p ? 432 : 368;
+    std::string ver = shortVersion(fresh ? o.version : std::string(PERCH_VERSION));
+    caption(24, 136, going ? ("INSTALLING " + ver).c_str() : fresh ? "NEW VERSION" : "INSTALLED");
+    if (going) {
+      tenths = state == RESTARTING ? 10 : percent() / 10; snprintf(b, sizeof b, "%d%%", tenths * 10); text(F84X, 24, 196, b, LEFT, BLACK, -3);
+      int bw = p ? 36 : 28, step = p ? 44 : 36; for (int i = 0; i < 10; i++) { if (i < tenths) fillRound(24 + i * step, 254, bw, 36, 4); else outline(24 + i * step, 254, bw, 36, 4); }
+    } else {
+      text(F84X, 24, 196, ver, LEFT, BLACK, -3);
+      if (fresh) { snprintf(b, sizeof b, "%.1f MB", o.size / 1048576.0); icon(IC24, 36, 272, IC_DOWNLOAD); text(F24S, 56, 272, b); }
+      else if (state == CURRENT) { icon(IC24, 36, 272, IC_CHECK); text(F24S, 56, 272, justUpdated ? "Updated" : "Up to date"); }
+    }
+    const char *said = nullptr;
+    if (going) said = "Keep Perch on.\nIt restarts by itself.";
+    else if (state == PROBLEM) switch (why) {
+      case NO_WIFI: said = "No Wi-Fi"; break;
+      case BATTERY: said = "Charge to 30% or plug in first."; break;
+      case WENT_BACK: said = "The update didn\xE2\x80\x99t start, so the previous version is back."; break;
+      case NO_ANSWER: said = "Couldn\xE2\x80\x99t check.\nTry again later."; break;
+      default: said = "The download stopped."; break;
+    }
+    if (said) {   // each sentence from the start of a line
+      int y = p ? 343 : 139; std::string s = said, l[3];
+      for (size_t i = 0; i <= s.size();) { size_t e = s.find('\n', i); if (e == std::string::npos) e = s.size(); int n = wrap(F24S, s.substr(i, e - i), w, 3, l); for (int k = 0; k < n; k++, y += 30) text(F24S, x, y, l[k]); i = e + 1; }
+    } else if (fresh) {
+      if (!o.notes.empty()) caption(x, p ? 340 : 136, "WHAT\xE2\x80\x99S NEW");
+      int y = p ? 384 : 180; for (auto &n : o.notes) { cv.fillCircle(x + 3, y, 3, BLACK); text(F24, x + 16, y, fit(F24, n, w - 16)); y += 36; }
+      text(F22, x, p ? 627 : 393, "Takes about 3 minutes."); text(F22, x, p ? 657 : 423, "Your books and settings stay.");
+    } else {
+      kv(x, p ? 328 : 124, w, 64, "Last checked", checkedWords(), false); snprintf(b, sizeof b, "%u", (unsigned)thisBuild); kv(x, p ? 392 : 188, w, 64, "Build", b, true);
+    }
+    if (going) return;
+    if (state == CHECKING) button(act(), "Checking\xE2\x80\xA6", false); else if (state == PROBLEM) button(act(), "Try again", true);
+    else if (fresh) button(act(), "Install", true); else button(act(), "Check now", false);
+  }
+  bool onEvent(const Event &e) override {
+    if (e.type != Ev::Tap || !inside(act(), e.x, e.y) || update::busy()) return false;
+    if (update::state == update::PROBLEM) update::retry(); else if (update::offer.build > update::thisBuild) update::install(); else update::check();
+    invalidate(); return true;
+  }
+} updateScreen;
+
 struct About : Screen {
+  static Rect row(int i) { return portrait() ? Rect{24, 116 + i * 64, 432, 64} : Rect{i < 5 ? 24 : 416, 124 + (i % 5) * 64, 360, 64}; }
+  bool onEvent(const Event &e) override {
+    if (e.type == Ev::Tap && update::supported() && inside(row(1), e.x, e.y)) { push(&updateScreen); return true; }
+    return false;
+  }
   void draw() override {
     bool p = portrait(); hal::Board &b = hal::board(); char s[48]; uint64_t used = 0, total = 0;
     cv.clear(); statusBar(); navHeader("About");
-    std::string v[10]; static const char *const K[10] = {"Name", "Board", "Display", "Wi-Fi", "IP", "Signal", "Location", "Battery", "Sensor", "Books"};
-    v[0] = store::get("name", "Perch Ink"); v[1] = b.name; v[2] = "800 × 480 · 4 greys"; v[3] = st.wifi ? st.ssid : "Off"; v[4] = st.wifi ? st.ip : "-";   // the name is this device's own, given in the phone app
+    std::string v[10]; static const char *const K[10] = {"Name", "Version", "Board", "Wi-Fi", "IP", "Signal", "Location", "Battery", "Sensor", "Books"};
+    v[0] = store::get("name", "Perch Ink"); v[1] = shortVersion(PERCH_VERSION) + " (" + std::to_string(update::thisBuild) + ")"; v[2] = b.name; v[3] = st.wifi ? st.ssid : "Off"; v[4] = st.wifi ? st.ip : "-";   // the name is this device's own, given in the phone app
     snprintf(s, sizeof s, "%d dBm", st.rssi); v[5] = st.wifi ? s : "-"; v[6] = cfg.city;
     snprintf(s, sizeof s, "%d.%02d V · %d%%", st.batMv / 1000, st.batMv % 1000 / 10, st.batPct); v[7] = s;
     if (st.envValid) { snprintf(s, sizeof s, "%.1f° · %d%%", st.inTemp, (int)(st.inHum + 0.5f)); v[8] = s; } else v[8] = "None";
     hal::Storage *vol = b.card ? b.card : b.storage; if (vol && vol->usage(used, total)) v[9] = std::string(b.card ? "SD · " : "Flash · ") + bytes(total - used) + " free";
     for (int i = 0; i < 10; i++) {
-      if (p) kv(24, 116 + i * 64, 432, 64, K[i], v[i], i == 9);
-      else kv(i < 5 ? 24 : 416, 124 + (i % 5) * 64, 360, 64, K[i], v[i], i % 5 == 4);
+      Rect r = row(i); bool last = p ? i == 9 : i % 5 == 4, opens = i == 1 && update::supported();   // Version leads to Software update
+      kv(r.x, r.y, r.w - (opens ? 32 : 0), r.h, K[i], v[i], true); if (opens) icon(IC24, r.x + r.w - 12, r.y + 32, IC_CHEVRON_RIGHT);
+      if (!last) rule(r.x, r.y + r.h - 1, r.w);
     }
   }
 } aboutScreen;

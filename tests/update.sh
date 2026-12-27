@@ -47,4 +47,13 @@ has "$(st "$($S build:100 update:check battery:29 update:install)")" "update=pro
 has "$(st "$($S build:100 update:check battery:29+ update:install)")" "slot=starts" "on USB it does not matter"
 has "$(st "$($S build:100 update:check wifi:0 update:install)")" "update=problem:no-wifi" "no Wi-Fi"
 has "$(st "$($S build:100 wifi:0 update:check)")" "update=problem:no-wifi" "nor to check"
+# the screen: Settings > About > the Version row opens it and it asks at once; its button installs, or tries again
+rm -f "$T/r/perch.cfg"; U="build:100 open:about tap:200,220"; offer
+has "$(st "$($S $U update:)")" "update=available" "opening Software update checks"
+has "$(st "$($S $U tap:200,400 update:)")" "update=restarting" "Install installs"; rm "$T/r/perch.cfg"
+has "$(st "$($S rot:1 build:100 open:about tap:200,210 tap:200,720 update:)")" "update=restarting" "and upright"; rm "$T/r/perch.cfg"
+has "$(st "$($S $U tap:600,400 update:)")" "update=available" "a tap beside the button does nothing"
+has "$(st "$($S $U battery:20 tap:200,400 battery:20+ tap:200,400 update:)")" "update=restarting" "Try again goes on with the install"; rm "$T/r/perch.cfg"
+$S $U net:0 tap:200,400 expect:text updategot:9000 expect:text updategot:11000 expect:fast shot:$T/a.png updategot:19000 shot:$T/b.png updategot:21000 shot:$T/c.png >/dev/null
+cmp -s "$T/a.png" "$T/b.png" && ! cmp -s "$T/b.png" "$T/c.png" || { echo "update test: the glass is redrawn once a tenth"; exit 1; }
 echo "update: ok"

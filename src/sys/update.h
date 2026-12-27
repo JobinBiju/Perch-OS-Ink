@@ -28,7 +28,7 @@ struct Offer { std::string version, sha; uint32_t build = 0, size = 0; std::vect
 // set by the board: GET url and hand its bytes to `sink` as they come, on another task; returns the HTTP status, or < 0
 // when the answer was cut short or `sink` refused
 inline std::function<int(const std::string &url, const std::string &key, const std::function<bool(const uint8_t *, size_t)> &sink)> stream;
-inline State state = IDLE; inline Why why = NONE; inline Offer offer; inline bool changed = false, justUpdated = false;
+inline State state = IDLE; inline Why why = NONE; inline Offer offer; inline bool justUpdated = false;
 inline uint32_t checkedAt = 0;             // when the service last answered, epoch seconds; 0 never
 inline volatile uint32_t got = 0;          // bytes of the image so far
 static constexpr int MIN_BATTERY = 30, TRIES = 3;
@@ -37,7 +37,7 @@ inline uint32_t thisBuild = PERCH_BUILD;   // (a variable, for the tests)
 inline bool supported() { return hal::board().updater && hal::board().updater->room() > 0; }
 inline int percent() { return offer.size ? (int)((uint64_t)got * 100 / offer.size) : 0; }
 inline bool busy() { return state == CHECKING || state == INSTALLING || state == RESTARTING; }
-inline void set(State s, Why w = NONE) { state = s; why = w; changed = true; }
+inline void set(State s, Why w = NONE) { state = s; why = w; }
 
 inline bool hex64(const std::string &s) { if (s.size() != 64) return false; for (char c : s) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false; return true; }
 inline bool parse(const std::string &j, Offer &o) {   // what the service said, believed only when all of it makes sense

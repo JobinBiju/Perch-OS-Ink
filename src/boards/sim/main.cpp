@@ -430,7 +430,8 @@ static void run(const char *c, const char *prev) {
     static const char *const S[] = {"idle", "checking", "current", "available", "installing", "restarting", "problem"}, *const W[] = {"", ":no-wifi", ":no-answer", ":stopped", ":damaged", ":battery", ":no-room", ":went-back"};
     printf("update=%s%s build=%u offer=%u %s got=%u slot=%s updated=%d\n", S[update::state], W[update::why], update::thisBuild, update::offer.build, update::offer.version.empty() ? "-" : update::offer.version.c_str(), (unsigned)update::got, simUpdater.starts ? "starts" : "no", update::justUpdated); return;
   }
-  if (is("build")) { update::thisBuild = strtoul(v, nullptr, 10); update::begin(); return; }   // this is firmware <n>, just started
+  if (is("build")) { update::thisBuild = strtoul(v, nullptr, 10); update::begin(); return; }
+  if (is("updategot")) { update::got = strtoul(v, nullptr, 10); if (info::updateScreen.behind()) ui::invalidate(); ui::flush(); return; }   // so much of an image, with net:0   // this is firmware <n>, just started
   if (is("battery")) { st.batPct = atoi(v); st.external = strchr(v, '+') != nullptr; return; }   // battery:20, or battery:20+ on USB
   if (is("wifi")) { st.wifi = atoi(v) != 0; return; }
   if (is("book")) {
@@ -552,6 +553,7 @@ static void run(const char *c, const char *prev) {
   else if (is("date")) { unsigned d = strtoul(v, nullptr, 10); st.year = d / 10000; st.month = d / 100 % 100; st.day = d % 100; }   // the day the games and the clock see
   else if (is("seed")) games::fixedSeed = strtoul(v, nullptr, 10);   // the games' "random" deals, the same every run
   else if (is("sounds")) { cfg.buzzer = atoi(v) > 0; if (atoi(v) > 0) cfg.sound = atoi(v); }   // 0 off, 1 to 3 how loud
+  else if (is("open") && !strcmp(v, "about")) ui::push(&info::aboutScreen);
   else if (is("open") && !strcmp(v, "connect")) ui::push(&info::connectScreen);
   else if (is("mangacheck")) {}
   else if (is("articlescheck") || is("articlesrecheck")) {}
