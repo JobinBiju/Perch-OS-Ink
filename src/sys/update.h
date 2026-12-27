@@ -91,11 +91,14 @@ inline bool service() {
 }
 inline void offline() { if (state == CHECKING || state == INSTALLING) set(PROBLEM, NO_WIFI); }   // Wi-Fi went before it began
 // at the start, once the settings are read: whether the last update is the one running
-inline void begin() {
+// The note of what was installed stays until the new firmware is kept: cleared by its first start, on trial, it was
+// gone when that start failed, and the one before it came back with nothing to say (seen on a device).
+inline void kept() { if (store::get("upto").empty()) return; store::set("upto", ""); store::set("upfrom", ""); store::save(); }
+inline void begin(bool onTrial = false) {
   checkedAt = strtoul(store::get("upchecked", "0").c_str(), nullptr, 10);
   uint32_t to = strtoul(store::get("upto", "0").c_str(), nullptr, 10); if (!to) return;
-  store::set("upto", ""); store::set("upfrom", ""); store::save();
   if (thisBuild >= to) justUpdated = true; else set(PROBLEM, WENT_BACK);
+  if (!onTrial) kept();
 }
 
 }  // namespace update

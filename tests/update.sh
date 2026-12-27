@@ -26,6 +26,9 @@ has "$($S build:142 update: | tail -1)" "updated=0" "said once"
 cp "$T/after" "$T/r/perch.cfg"; has "$(st "$($S build:100 update:)")" "update=problem:went-back" "the old firmware running again says the new one did not start"
 has "$(st "$($S build:100 update:)")" "update=idle" "and says that once"
 
+cp "$T/after" "$T/r/perch.cfg"; $S trial:142 update: >/dev/null; has "$(st "$($S build:100 update:)")" "update=problem:went-back" "the new firmware started, but failed before it was kept"
+cp "$T/after" "$T/r/perch.cfg"; $S trial:142 kept: >/dev/null; has "$(st "$($S build:142 update:)")" "updated=0" "once kept, there is nothing more to say"
+
 # a download that is cut short is started again, twice; then it says so, and trying again works
 echo "2 50000" > "$T/c/firmware-cut"; has "$(st "$($S build:100 update:check update:install)")" "got=100000 slot=starts" "two cuts are ridden out"
 echo "3 50000" > "$T/c/firmware-cut"; B=$($S build:100 update:check update:install update:retry); has "$(echo "$B" | sed -n 2p)" "update=problem:stopped" "three are not"; has "$(echo "$B" | sed -n 2p)" "slot=no" "and nothing is set to start"; has "$(st "$B")" "slot=starts" "try again installs"

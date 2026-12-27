@@ -518,7 +518,7 @@ static uint32_t mangaWake() {
   uint32_t s = manga::sleepFor(cfg.mangaCheck, st.hour, st.min); Serial.printf("sleep: manga check in %lu min\n", (unsigned long)(s / 60)); return s;
 }
 static void goToSleep() {
-  ota::good();   // a new firmware that got as far as being put to sleep works; waking is a reset, which would undo it
+  if (ota::trial) { ota::good(); update::kept(); }   // a new firmware that got as far as being put to sleep works; waking is a reset, which would undo it
   // "In a book" means the page is on the screen, or under a menu opened from it. A book stays loaded after it is left
   // for Home, so that alone does not say the reader is where to come back to.
   bool reading = false; for (int i = 0; i < ui::depth; i++) if (ui::stack[i] == &reader::pageScreen) reading = true;
@@ -753,7 +753,7 @@ void setup() {
     sticky.card = &cardVol; std::string pak = std::string(cardVol.root()) + move::PACK;
     if (!old_storage::pending() && move::there(pak)) Serial.printf("move: the copy left on the card is %s\n", remove(pak.c_str()) ? "STILL THERE" : "deleted");   // it holds the settings
   }
-  if (fs) { firstBooks(); store::begin("/flash"); store::loadSettings(); update::begin(); pairing::load(); cloud::load(); book::loadLast(); }
+  if (fs) { firstBooks(); store::begin("/flash"); store::loadSettings(); update::begin(ota::trial); pairing::load(); cloud::load(); book::loadLast(); }
   if (fs) { panel.fastTemp = atoi(store::get("fasttemp", "-1").c_str()); panel.optAwake = store::get("optawake", "1") == "1"; panel.lutOn = store::get("lut", "1") == "1"; panel.optTemp = store::get("opttemp", "1") == "1"; panel.optRows = store::get("optrows", "1") == "1"; panel.optBooster = store::get("optbooster", "1") == "1";
             panel.lutPage = store::get("lutpage", "1") == "1"; int mhz = atoi(store::get("spimhz", "20").c_str()); if (mhz >= 4 && mhz <= 40) panel.spi = SPISettings((uint32_t)mhz * 1000000, MSBFIRST, SPI_MODE0);
             coalesce = store::get("coalesce", "1") == "1"; }
@@ -864,7 +864,7 @@ void loop() {
   }
   if (ota::trial && now > 10000) {   // a new firmware's first start: up, drawn and answering for ten seconds
     if (store::get("uptest") == "fail") { store::set("uptest", ""); store::save(); Serial.println("update: a failed start, as asked for"); Serial.flush(); esp_restart(); }
-    ota::good();
+    ota::good(); update::kept();
   }
   if (update::state == update::RESTARTING) {   // written and checked: into it
     if (book::bk.isOpen()) book::savePlace(); store::save(); ui::flush(); Serial.println("update: restarting"); Serial.flush(); if (cardVol.up) cardVol.unmount(); delay(300); esp_restart();

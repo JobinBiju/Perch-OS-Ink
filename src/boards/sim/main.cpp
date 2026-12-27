@@ -431,6 +431,8 @@ static void run(const char *c, const char *prev) {
     printf("update=%s%s build=%u offer=%u %s got=%u slot=%s updated=%d\n", S[update::state], W[update::why], update::thisBuild, update::offer.build, update::offer.version.empty() ? "-" : update::offer.version.c_str(), (unsigned)update::got, simUpdater.starts ? "starts" : "no", update::justUpdated); return;
   }
   if (is("build")) { update::thisBuild = strtoul(v, nullptr, 10); update::begin(); return; }
+  if (is("trial")) { update::thisBuild = strtoul(v, nullptr, 10); update::begin(true); return; }   // the same, on its first start and not yet kept
+  if (is("kept")) { update::kept(); return; }
   if (is("updategot")) { update::got = strtoul(v, nullptr, 10); if (info::updateScreen.behind()) ui::invalidate(); ui::flush(); return; }   // so much of an image, with net:0   // this is firmware <n>, just started
   if (is("battery")) { st.batPct = atoi(v); st.external = strchr(v, '+') != nullptr; return; }   // battery:20, or battery:20+ on USB
   if (is("wifi")) { st.wifi = atoi(v) != 0; return; }
