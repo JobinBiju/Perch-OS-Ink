@@ -85,11 +85,20 @@ inline void takeScan() {
 struct Job { const char *method = "GET"; std::string url, key, body, out, ctype = "application/json"; bool toMemory = false; std::function<bool(const uint8_t *, size_t)> sink; uint8_t *data = nullptr; size_t len = 0; int code = -1; uint32_t tlsMs = 0; volatile bool done = true; };
 Job job; TaskHandle_t worker = nullptr; void (*pump)() = nullptr; void (*fullSpeed)() = nullptr; void (*filesReady)() = nullptr;
 static constexpr size_t MAX_DOWNLOAD = 6u << 20;
+// The HTTP library waits for bytes by asking again at once, for as long as the request's timeout (15 s). The worker shares
+// its core with the idle task, which the watchdog wants to see run every 5 s, so a server that paused in the middle of
+// an answer restarted the device. A read that brings nothing rests for a moment here, whoever asked.
+struct RestingClient : WiFiClientSecure {
+  int rested(int r) { if (r <= 0) delay(1); return r; }
+  int available() override { return rested(WiFiClientSecure::available()); }
+  int read(uint8_t *b, size_t n) override { return rested(WiFiClientSecure::read(b, n)); }
+  int read() override { int c = WiFiClientSecure::read(); if (c < 0) delay(1); return c; }
+};
 inline void transfer() {   // on the worker
   // the handshake (with the certificate check) is most of a short request: the radio's power saving is off for it, as
   // dozing between its round trips multiplies them; the board keeps the full clock while a job is out (fullSpeed)
   bool dozed = ::WiFi.getSleep(); ::WiFi.setSleep(false);
-  WiFiClientSecure c; c.useBuiltinCACertBundle(); HTTPClient h; h.setTimeout(15000); h.setConnectTimeout(8000);
+  RestingClient c; c.useBuiltinCACertBundle(); HTTPClient h; h.setTimeout(15000); h.setConnectTimeout(8000);
   job.tlsMs = 0;
   size_t hs = job.url.find("://"), he = hs == std::string::npos ? hs : job.url.find_first_of("/:?", hs + 3);
   if (hs != std::string::npos && !job.url.compare(0, 8, "https://")) {   // connected here, so the log can say what the handshake took; HTTPClient goes on with this connection
