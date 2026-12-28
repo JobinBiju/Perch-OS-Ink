@@ -518,6 +518,8 @@ static uint32_t mangaWake() {
   uint32_t s = manga::sleepFor(cfg.mangaCheck, st.hour, st.min); Serial.printf("sleep: manga check in %lu min\n", (unsigned long)(s / 60)); return s;
 }
 static void goToSleep() {
+  // not by the button or the control centre either: the download would be lost, and the screen says to keep Perch on
+  if (update::state == update::INSTALLING || update::state == update::RESTARTING) { Serial.println("sleep: not while an update is being installed"); return; }
   if (ota::trial) { ota::good(); update::kept(); }   // a new firmware that got as far as being put to sleep works; waking is a reset, which would undo it
   // "In a book" means the page is on the screen, or under a menu opened from it. A book stays loaded after it is left
   // for Home, so that alone does not say the reader is where to come back to.
@@ -870,7 +872,10 @@ void loop() {
     if (book::bk.isOpen()) book::savePlace(); store::save(); ui::flush(); Serial.println("update: restarting"); Serial.flush(); if (cardVol.up) cardVol.unmount(); delay(300); esp_restart();
   }
   if (update::busy() || shelf::want || manga::want || articles::want || net::portal()) lastActive = now;   // a download keeps the device awake, and so does the setup page while it is being used; neither is the user
-  if (net::service(millis() - lastUser > 1500 && !finger.down)) { files(); ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }   // requests wait for a pause in use
+  // This pass can last as long as a download does (an update took 380 s), so the idle time is counted from its end:
+  // counted from its start, the device would sleep the moment it was done, before starting the new firmware.
+  uint32_t asked = millis(); bool news = net::service(millis() - lastUser > 1500 && !finger.down); if (millis() - asked > 60000) lastActive = millis();
+  if (news) { files(); ui::dispatch({ui::Ev::Tick, 0, 0, 0}); }   // requests wait for a pause in use
   // a screen's slow work (preparing photos), a piece at a time and only while nobody is touching
   if (ui::top() && !ui::overlay && !finger.down && millis() - lastUser > 400 && ui::top()->busy()) { files(); ui::top()->work(); lastActive = millis(); }
   // manga pages downloaded and not yet prepared, a page at a time, only once nobody has touched for a moment
