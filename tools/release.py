@@ -4,7 +4,8 @@
 #   python3 tools/release.py publish
 #       puts both where the service reads them (Workers KV, through wrangler in ../perch-cloud): the image first, and the
 #       answer that offers it only once the image reads back the same. Every Sticky is offered it from then on.
-# The version is PERCH_VERSION in src/sys/state.h; the build number is the commit's place in main and only goes up.
+# The version is PERCH_VERSION in src/sys/state.h, raised for every release: 1.0, 1.1, 1.2 when there is something new,
+# 1.0.1 when it is small fixes. build stops when it is not above the one on offer. The build number, which is what a device compares, is the commit's place in main and only goes up.
 import hashlib, json, os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); OUT = os.path.join(ROOT, "build", "release")
@@ -20,6 +21,10 @@ def build(notes):
     git("fetch", "-q", "origin")
     if git("rev-parse", "HEAD") != git("rev-parse", "origin/main"): stop("main is not what is pushed")
     n = int(git("rev-list", "--count", "HEAD")); version = re.search(r'#define PERCH_VERSION "([0-9.]+)"', open(os.path.join(ROOT, "src", "sys", "state.h")).read()).group(1)
+    on = kv("get", f"fw:{BOARD}", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL); num = lambda v: [int(x) for x in v.split(".")]
+    if on.returncode: stop("what is on offer now could not be read")
+    now = json.loads(on.stdout)
+    if num(version) <= num(now["version"]): stop(f"{now['version']} (build {now['build']}) is on offer already: raise PERCH_VERSION above it and commit")
     subprocess.check_call(["pio", "run", "-s", "-e", "sticky"], cwd=ROOT)
     image = open(os.path.join(ROOT, ".pio", "build", "sticky", "firmware.bin"), "rb").read()
     if len(image) > SLOT: stop(f"{len(image)} bytes do not fit the {SLOT} of a slot")

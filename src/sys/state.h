@@ -36,7 +36,7 @@ struct Weather {
   Day days[5];                  // today first
 };
 // what Spotify is playing, as last polled
-#define PERCH_VERSION "0.10.0"  // what a board reports as its firmware; raised for a release (tools/release.py)
+#define PERCH_VERSION "1.0"     // what a board reports as its firmware: 1.0, 1.1, 1.2 for releases with something new, 1.0.1 for one of small fixes; raised every time (tools/release.py sees to it)
 struct Playing { bool valid = false, playing = false; std::string title, artist, device; int posSec = 0, durSec = 0, volume = 0; bool linked = true; };   // linked: the board has a Spotify sign-in
 struct Status {
   int hour = 0, min = 0, wday = 0, day = 1, month = 1, year = 2026;   // wday 0 = Sunday, month 1..12
