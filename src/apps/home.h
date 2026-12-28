@@ -114,7 +114,7 @@ struct Home : Paged {
     bool p = portrait(); char d[40]; clamp();
     cv.clear(); statusBar(page > 0);
     if (page) {
-      usageCard(p ? Rect{24, 56, 432, 152} : Rect{24, 272, 260, 184}); githubCard(p ? Rect{24, 224, 432, 204} : Rect{24, 64, 536, 200}); eventCard(p ? Rect{24, 444, 432, 104} : Rect{300, 272, 260, 184});
+      usageCard(p ? Rect{24, 56, 432, 152} : Rect{24, 64, 316, 170}); githubCard(p ? Rect{24, 224, 432, 204} : Rect{24, 250, 316, 206}); if (p) eventCard({24, 444, 432, 104}); else eventTall({356, 64, 212, 392});
       for (int i = 0; i < PER && PER + i < NAPPS; i++) drawTile(slot(i), APPS[PER + i]);
       drawPaging(); return;
     }
