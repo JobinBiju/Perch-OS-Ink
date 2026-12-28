@@ -38,6 +38,9 @@ is "$(cal "$(ev 17 11 0 11 45 'Say \"set\":0, {now}')")" 'soon:Say "set":0, {now
 # the answer is kept: with the service gone it is still shown, with its age
 printf '{"now":1,"claude":{"set":1,"at":%s,"s":42,"sr":%s,"w":168},"github":{"set":1,"at":%s,"end":"2026-11-17","today":5,"streak":23,"lv":"0123401234"},"cal":{"set":0}}' "$(at 17 10 12)" "$(at 17 11 0)" "$(at 17 10 0)" > "$T/cloud/widgets.json"
 rm -f "$T/root/widgets.json"; is "$($S widgets)" "claude=1 s=42 w=100 age=12 min ago|github=1 end=0 days=10|cal=0 nothing: day=+0 more=0 after=" "usage and activity"
+# set up, with nothing gathered yet: the card says so, whether or not the source failed
+W="$T/w0"; mkdir -p "$W/c" "$W/r"; printf '{"now":1,"claude":{"set":1,"at":0},"github":{"set":1,"at":0,"err":1},"cal":{"set":1,"at":%s,"events":[{"t":%s,"e":%s,"all":1,"d":"2026-11-17","de":"2026-11-18","n":"H"}]}}' "$(at 17 10 0)" "$(at 17 0 0)" "$(at 18 0 0)" > "$W/c/widgets.json"
+is "$($SIM -root "$W/r" -cloud "$W/c" swipe:up rot:1 widgets)" "claude=1 s=-1 w=-1 age=|github=1 end=0 days=0|cal=1 allday:H day=+0 more=0 after=" "set up, nothing yet; an all-day event that also has its times"
 touch "$T/cloud/down"; is "$($S tick:180 widgetscheck widgets | cut -d'|' -f1)" "claude=1 s=42 w=100 age=3 h ago" "kept through a restart without the service"; rm "$T/cloud/down"
 # a copy is asked for again after a quarter of an hour, not sooner; an answer that is no answer changes nothing
 sed 's/"s":42/"s":50/' "$T/cloud/widgets.json" > "$T/n" && mv "$T/n" "$T/cloud/widgets.json"
