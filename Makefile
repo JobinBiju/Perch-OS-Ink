@@ -37,12 +37,13 @@ shots: $(SIM)
 	$(SIM) rot:1 open:books tap:200,200 long:100,250 tap:300,390 shot:sim-out/highlight-portrait.png tap:350,736 key:next tap:400,28 shot:sim-out/bookmarked-portrait.png key:next long:100,300 tap:200,350 tap:350,736 tap:240,400 tap:350,624 shot:sim-out/notes-portrait.png key:select tap:300,290 shot:sim-out/goto-portrait.png
 	$(SIM) rot:1 open:books tap:200,200 key:next key:select sleep shot:sim-out/sleep-portrait.png rot:0 key:next sleep shot:sim-out/sleep-landscape.png
 	$(SIM) keylong:next key:next key:next shot:sim-out/home-focus.png
+	$(SIM) -root sim-out/widgets-root -cloud sim-data/cloud swipe:up shot:sim-out/home-widgets-landscape.png rot:1 shot:sim-out/home-apps-portrait.png
 	$(SIM) pull shot:sim-out/control-landscape.png rot:1 shot:sim-out/control-portrait.png
 	$(SIM) tap:700,150 shot:sim-out/weather-landscape.png key:select tap:530,360 shot:sim-out/spotify-landscape.png key:select tap:700,360 tap:400,152 shot:sim-out/wifi-landscape.png tap:600,364 shot:sim-out/keyboard-landscape.png
 	$(SIM) -card sim-data/flash rot:1 tap:350,610 shot:sim-out/weather-portrait.png key:select tap:130,730 shot:sim-out/spotify-portrait.png key:select open:settings tap:240,152 shot:sim-out/wifi-portrait.png key:select tap:240,232 shot:sim-out/location-portrait.png key:select key:next tap:240,312 shot:sim-out/battery-portrait.png key:select tap:240,392 shot:sim-out/storage-portrait.png key:select tap:240,472 shot:sim-out/portal-portrait.png key:select tap:240,552 shot:sim-out/about-portrait.png
 
 # each test keeps to a folder of its own, so they run side by side: `make test` starts them all, `make test-reader` one
-TESTS := refresh reader screens manga articles games_word games_mines games_sudoku games_solitaire malayalam update move
+TESTS := home refresh reader screens manga articles games_word games_mines games_sudoku games_solitaire malayalam update move
 test:
 	@$(MAKE) --no-print-directory $(SIM) $(FONTPACKS) $(LATINPACKS)
 	@$(MAKE) --no-print-directory -j6 $(addprefix test-,$(TESTS))

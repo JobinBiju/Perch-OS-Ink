@@ -23,9 +23,9 @@ panel, touch, three buttons, a battery, a clock, a room sensor and a microSD slo
 panel and is planned next. The colour-LCD original is [Perch OS](https://github.com/JobinBiju/Perch-OS); both sync
 through [Perch Cloud](https://github.com/JobinBiju/Perch-Cloud) and share one web Portal.
 
-| Home | Apps | Library | Reading |
+| Home | Widgets | Library | Reading |
 | :---: | :---: | :---: | :---: |
-| ![Home](docs/home-portrait.png) | ![The second page of apps](docs/home-apps-portrait.png) | ![Library](docs/library-portrait.png) | ![The Reading menu](docs/reading-portrait.png) |
+| ![Home](docs/home-portrait.png) | ![Home's second screen: Claude usage, GitHub activity and the next event over four apps](docs/home-apps-portrait.png) | ![Library](docs/library-portrait.png) | ![The Reading menu](docs/reading-portrait.png) |
 | **A page** | **Reading list** | **Following** | **Manga** |
 | ![A book page](docs/page-portrait.png) | ![Articles: Reading list](docs/articles-reading-portrait.png) | ![Articles: Following](docs/articles-following-portrait.png) | ![Manga](docs/manga-portrait.png) |
 | **Games** | **Photos** | **Settings** | **Control centre** |
@@ -42,7 +42,10 @@ the desktop simulator, with the sample book and made-up articles and manga.
 ## Apps
 
 - **Home**: the time, the weather with the room's temperature and humidity, a card to carry on with what you were
-  reading, and the apps on two pages.
+  reading, and four apps. A swipe turns the whole screen to a second one: how much of your Claude plan is used and when
+  it resets, your GitHub contributions, your next calendar event, and the other four apps. The three widgets are set up
+  in the cloud portal; [Perch Cloud](https://github.com/JobinBiju/Perch-Cloud) gathers them, so the Sticky never holds
+  an account, a token or a calendar address. The last answer is kept and says how old it is.
 - **Books**: a library with covers, search, sort and folders, and a reader with justified, hyphenated pages, eight
   typefaces in three sizes, three line spacings, pictures, bookmarks, highlights, a dictionary and Go to. Pages turn
   by tapping, swiping, the buttons or a tilt. Highlights are also written to `clippings.txt` in the Kindle's "My

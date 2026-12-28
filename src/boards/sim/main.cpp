@@ -27,6 +27,7 @@
 //   articles                 print every source and its posts (a source marked " (gone)" or " (failed)"); articlesage, articleshub, articleslatest, articlesscreen, article and
 //                            last print the hub's words, the Latest list, the screen on top, the open post, Home's card
 //   articlescheck|articlesrecheck   a pass over the followed sources now; articlesask:<post> articleskeep:<post>
+//   widgets, widgetscheck    print what Home's widgets say; ask the service for them now
 //   book                     print the open book's place: chapter, page, text size, typeface, offset, percent, and the library size
 // Options, before any command:
 //   -root <dir>   the internal volume (default sim-data/flash); books are read from <dir>/books
@@ -269,6 +270,10 @@ static int simStream(const std::string &url, const std::string &, const std::fun
 }
 static int simHttp(const char *method, const std::string &url, const std::string &, const std::string &body, std::string &out) {
   if (FILE *d = fopen((cloudDir + "/down").c_str(), "r")) { fclose(d); out.clear(); return 503; }   // a file named "down": the service refuses everything
+  if (url.find("/v1/widgets") != std::string::npos) {   // what Home's widgets show: <dir>/widgets.json; without one the service does not know the route. Not counted by "drop", below
+    FILE *in = fopen((cloudDir + "/widgets.json").c_str(), "r"); out.clear(); if (!in) return 404;
+    char b[4096]; size_t n; while ((n = fread(b, 1, sizeof b, in)) > 0) out.append(b, n); fclose(in); return 200;
+  }
   if (FILE *d = fopen((cloudDir + "/drop").c_str(), "r")) {   // a file named "drop" holding n: the next n requests get no answer at all
     int n = 0; if (fscanf(d, "%d", &n) != 1) n = 0; fclose(d);
     if (n > 0) { if (FILE *w = fopen((cloudDir + "/drop").c_str(), "w")) { fprintf(w, "%d\n", n - 1); fclose(w); } out.clear(); return -11; }
@@ -558,6 +563,12 @@ static void run(const char *c, const char *prev) {
   else if (is("open") && !strcmp(v, "about")) ui::push(&info::aboutScreen);
   else if (is("open") && !strcmp(v, "connect")) ui::push(&info::connectScreen);
   else if (is("mangacheck")) {}
+  else if (is("widgets")) {   // what Home's widgets say: usage, the days of activity, and the event picked with how many more there are
+    static const char *const WH[] = {"nothing", "now", "soon", "allday", "later"}; widgets::Next n = widgets::next();
+    printf("claude=%d s=%d w=%d age=%s|github=%d end=%d days=%d|cal=%d %s:%s day=%+d more=%d after=%s\n", widgets::claude.set, widgets::claude.s, widgets::claude.w, widgets::ago(widgets::claude.at).c_str(), widgets::github.set, widgets::github.end ? widgets::github.end - widgets::today() : 0, (int)widgets::github.lv.size(),
+           widgets::cal.set, WH[n.when], n.ev ? n.ev->n.c_str() : "", n.ev ? n.day - widgets::today() : 0, n.more, n.after ? n.after->n.c_str() : "");
+  }
+  else if (is("widgetscheck")) widgets::check(true);
   else if (is("articlescheck") || is("articlesrecheck")) {}
   else if (is("articlesask") || is("articleskeep")) {   // a post of the first source asked for, or kept for good
     if (!articles::loaded) articles::load();
@@ -585,6 +596,7 @@ static void run(const char *c, const char *prev) {
   if (update::service()) ui::invalidate();   // an update being checked for or installed
   cloud::service(); for (int i = 0; i < 64 && shelf::want; i++) shelf::service();   // the shelf: a file a call on a device, all of them here
   if (is("mangacheck")) manga::check(true);
+  widgets::check(); widgets::service(); if (widgets::changed) { widgets::changed = false; ui::invalidate(); }
   if (is("articlescheck") || is("articlesrecheck")) { if (!articles::loaded) articles::load(); if (is("articlesrecheck")) for (auto &so : articles::all) so.checked = 0; articles::check(true); }
   for (int i = 0; i < 4 && !fontpack::want.empty(); i++) fontpack::service();   // a font pack being waited for
   if (fontpack::changed) { fontpack::changed = false; ui::dispatch({ui::Ev::Tick, 0, 0, 0}); ui::invalidate(); }
@@ -633,7 +645,7 @@ int main(int argc, char **argv) {
   book::shelfSetup(); shelf::fetch = syncUrl.empty() ? simFetch : curlFetch; update::stream = simStream;
   if (!syncUrl.empty()) { cloud::http = curlHttp; if (!cloud::configure(syncUrl, syncKey)) { fprintf(stderr, "sim: -sync needs an https address and a key of 24-128 characters\n"); return 2; } }
   else if (!cloudDir.empty()) { cloud::http = simHttp; cloud::configure("https://sim.cloud", "simulated-home-key-0123456789"); }
-  ui::push(&homeScreen); ui::flush();
+  widgets::check(); widgets::service(); widgets::changed = false; ui::push(&homeScreen); ui::flush();
   try { for (int i = first; i < argc; i++) run(argv[i], i > first ? argv[i - 1] : ""); }
   catch (const std::exception &e) { fprintf(stderr, "sim: %s\n", e.what()); return 1; }
   if (serve) {

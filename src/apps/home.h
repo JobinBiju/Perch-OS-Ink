@@ -1,9 +1,11 @@
 #pragma once
-// Home: the resting screen. Clock and date, a weather card, a continue-reading card and four app tiles. The apps beyond
-// the first four are on further pages of tiles: a swipe sideways turns to them, and only the tiles change.
+// Home: the resting screen, two screenfuls of it. First the clock and date, a weather card, a continue-reading card and
+// four app tiles; then three widgets (Claude usage, GitHub activity, the next event: apps/home_widgets.h) over the other
+// four tiles. A swipe any way turns the whole screen, not the tiles alone.
 // Mono, so the clock ticks over by partial refresh once a minute.
 #include "../ui/ui.h"
 #include "../sys/photos.h"
+#include "home_widgets.h"
 
 namespace home {
 using namespace ui;
@@ -14,8 +16,6 @@ static constexpr int NAPPS = 8, PER = 4;   // tiles a page
 Screen *target[NAPPS];        // the screen each tile opens; null until that app exists
 Screen *weatherTarget;        // the weather card opens the same screen as its tile
 void (*openLastBook)();       // the continue-reading card; set by the reader
-static const char *const WDAYS[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
-static const char *const MONTHS[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
 
 // WMO weather code to a line icon
 inline const char *weatherIcon(int code) {
@@ -31,25 +31,29 @@ inline const char *weatherIcon(int code) {
 inline int shownTemp(int celsius) { return cfg.fahrenheit ? (celsius * 9 + (celsius < 0 ? -2 : 2)) / 5 + 32 : celsius; }
 
 struct Home : Paged {
-  // items of a page, in focus order: weather card, continue-reading card, then that page's tiles. Every page has the
-  // two cards, so a page is six items wide and the last one may be short of tiles.
-  int count() override { int pg = (NAPPS + PER - 1) / PER; return (pg - 1) * (2 + PER) + 2 + NAPPS - (pg - 1) * PER; }
+  // items in focus order: the weather card, the continue-reading card and four tiles; then the second screenful's four
+  // tiles. Its widgets only show, so they are not items.
+  int count() override { return 2 + NAPPS; }
   int perPage() override { return 2 + PER; }
-  int dotsX() override { return portrait() ? W() / 2 : 616; }   // under the tiles
+  int pages() override { return 2; }
+  int firstOn(int pg) override { return pg ? 2 + PER : 0; }
+  int pageOf(int i) override { return i >= 2 + PER; }
+  int dotsX() override { return portrait() ? W() / 2 : 616; }
   Rect slot(int k) override {
     bool p = portrait();
+    if (page) { if (!p) return {584, 64 + k * 96, 192, 80}; k += 2; }   // sideways a column of four; upright where the first screenful has them
     if (k == 0) return p ? Rect{24, 248, 432, 140} : Rect{24, 228, 408, 116};
     if (k == 1) return p ? Rect{24, 404, 432, 144} : Rect{24, 356, 408, 100};
     int i = k - 2;
     return p ? Rect{24 + (i % 2) * 224, 564 + (i / 2) * 104, 208, 88} : Rect{456 + (i % 2) * 168, 64 + (i / 2) * 192, 152, 176};
   }
   void activate(int i) override {
-    int k = i % perPage(), app = i / perPage() * PER + k - 2;
-    if (k == 0) { if (weatherTarget) push(weatherTarget); }
-    else if (k == 1) { if (last.valid && openLastBook) openLastBook(); else if (target[0]) push(target[0]); }
+    int app = i - 2;
+    if (i == 0) { if (weatherTarget) push(weatherTarget); }
+    else if (i == 1) { if (last.valid && openLastBook) openLastBook(); else if (target[0]) push(target[0]); }
     else if (app < NAPPS && target[app]) push(target[app]);
   }
-  bool onEvent(const Event &e) override {   // sideways turns the tiles, as up and down do
+  bool onEvent(const Event &e) override {   // sideways turns the screen, as up and down do
     if (e.type == Ev::Swipe && (e.arg == DIR_LEFT || e.arg == DIR_RIGHT)) { clamp(); turn(e.arg == DIR_LEFT ? 1 : -1); return true; }
     return Paged::onEvent(e);
   }
@@ -102,9 +106,18 @@ struct Home : Paged {
     text(F14M, tx + 188, by, b);
     icon(IC28, r.x + r.w - 32, cy, IC_CHEVRON_RIGHT);
   }
+  void drawTile(const Rect &r, const App &a) {
+    card(r); int cy = r.y + r.h / 2, in = portrait() ? 24 : 20;   // a 40 px glyph box and one label edge, the box this far in from the border
+    icon(IC40, r.x + in + 20, cy, a.icon); text(F24S, r.x + in + 40 + 14, cy, a.name);
+  }
   void draw() override {
-    bool p = portrait(); char d[40];
-    cv.clear(); statusBar(false);
+    bool p = portrait(); char d[40]; clamp();
+    cv.clear(); statusBar(page > 0);
+    if (page) {
+      usageCard(p ? Rect{24, 56, 432, 152} : Rect{24, 272, 260, 184}); githubCard(p ? Rect{24, 224, 432, 204} : Rect{24, 64, 536, 200}); eventCard(p ? Rect{24, 444, 432, 104} : Rect{300, 272, 260, 184});
+      for (int i = 0; i < PER && PER + i < NAPPS; i++) drawTile(slot(i), APPS[PER + i]);
+      drawPaging(); return;
+    }
     snprintf(d, sizeof d, "%s, %d %s", WDAYS[st.wday % 7], st.day, MONTHS[(st.month + 11) % 12]);
     {   // the clock, bold, with AM or PM after it on the same baseline (none in 24-hour mode); centred in portrait
       const Font &f = p ? F128B : F116B; std::string t = timeText(); const char *ap = cfg.h24 ? "" : st.hour < 12 ? "AM" : "PM";
@@ -114,11 +127,10 @@ struct Home : Paged {
     }
     if (p) text(F28, W() / 2, 210, d, CENTER); else text(F28, 24, 194, d);
     weatherCard(slot(0)); continueCard(slot(1));
-    clamp();
-    for (int i = 0; i < PER && page * PER + i < NAPPS; i++) {
-      Rect r = slot(2 + i); const App &a = APPS[page * PER + i]; card(r);
-      if (p) { icon(IC40, r.x + 24 + 20, r.y + r.h / 2, a.icon); text(F24S, r.x + 24 + 40 + 14, r.y + r.h / 2, a.name); }   // a 40 px glyph box and one label edge, 24 in from the border
-      else { icon(IC56, r.x + r.w / 2, r.y + 64, a.icon); text(F24S, r.x + r.w / 2, r.y + 131, a.name, CENTER); }
+    for (int i = 0; i < PER; i++) {
+      Rect r = slot(2 + i); const App &a = APPS[i];
+      if (p) drawTile(r, a);
+      else { card(r); icon(IC56, r.x + r.w / 2, r.y + 64, a.icon); text(F24S, r.x + r.w / 2, r.y + 131, a.name, CENTER); }
     }
     drawPaging();
   }
