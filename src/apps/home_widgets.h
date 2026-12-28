@@ -75,33 +75,38 @@ inline std::string span(const widgets::Event &e) {   // "11:00 – 11:45"; in 12
   return clockAt(a, a / 720 != b / 720) + " \xE2\x80\x93 " + clockAt(b);
 }
 inline std::string dayName(int day) { int td = widgets::today(); return day == td ? "today" : day == td + 1 ? "tomorrow" : WDAYS[widgets::wdayOf(day)]; }
-// upright: today's date on a tile, and beside it three lines
+inline std::string daysOff(int day) { int n = day - widgets::today(); return n < 2 ? dayName(day) : "in " + std::to_string(n) + " days"; }
+// the day the card's date is of: the event's, so the two are read together; today's while there is no event
+inline int cardDay(bool has, const widgets::Next &n) { return has && n.ev ? n.day : widgets::today(); }
+// upright: that date on a tile, and beside it three lines
 inline void eventCard(const Rect &r) {
-  using namespace widgets; card(r); int td = widgets::today(), y, m, d, x = r.x + 104, w = r.x + r.w - 22 - x; civil(td, y, m, d);
+  using namespace widgets; card(r); std::string no = missing(cal.set, cal.at); Next n = widgets::next();
+  int td = widgets::today(), on = cardDay(no.empty(), n), y, m, d, x = r.x + 104, w = r.x + r.w - 22 - x; civil(on, y, m, d);
   auto lines = [&](const std::string &cap, const Font &f, const std::string &title, const std::string &detail) { text(F16S, x, r.y + 28, caps(cap), LEFT, BLACK, 1); text(f, x, r.y + 54, fit(f, title, w)); text(F20, x, r.y + 82, fit(F20, detail, w)); };
-  fillRound(r.x + 16, r.y + 16, 72, 72, 12); text(F16S, r.x + 52, r.y + 36, caps(std::string(WDAYS[wdayOf(td)], 3)), CENTER, WHITE, 1); text(F28B, r.x + 52, r.y + 64, std::to_string(d), CENTER, WHITE);
-  std::string no = missing(cal.set, cal.at); if (!no.empty()) { text(F16S, x, r.y + 28, "CALENDAR", LEFT, BLACK, 1); text(F22, x, r.y + 58, no); return; }
-  Next n = widgets::next(); bool old = older(cal.at, 6); std::string upd = "pdated " + ago(cal.at);
+  fillRound(r.x + 16, r.y + 16, 72, 72, 12); text(F16S, r.x + 52, r.y + 36, caps(std::string(WDAYS[wdayOf(on)], 3)), CENTER, WHITE, 1); text(F28B, r.x + 52, r.y + 64, std::to_string(d), CENTER, WHITE);
+  if (!no.empty()) { text(F16S, x, r.y + 28, "CALENDAR", LEFT, BLACK, 1); text(F22, x, r.y + 58, no); return; }
+  bool old = older(cal.at, 6); std::string upd = "pdated " + ago(cal.at);
   if (!n.ev) { lines("Calendar", F24S, "Nothing coming up", old ? "U" + upd : "No events in the next 7 days"); return; }
-  const widgets::Event &e = *n.ev; std::string day = dayName(n.day);
+  const widgets::Event &e = *n.ev;
   auto at = [&](uint32_t t) { return dayOf(t) == td ? clockAt(minuteOf(t)) : std::string(WDAYS[wdayOf(dayOf(t))]); };
-  std::string cap = n.when == NOW ? "Now" DOT "until " + at(e.e) : n.when == SOON ? "Next" DOT + inTime(e.t) : n.when == ALLDAY ? "Today" DOT "all day" : day, det = n.when == NOW ? "Started " + at(e.t) : span(e);
-  det += old ? DOT "u" + upd : !n.more ? "" : n.day == td ? DOT + std::to_string(n.more) + " more today" : DOT + std::to_string(n.more + 1) + " events " + day;
+  std::string cap = n.when == NOW ? "Now" DOT "until " + at(e.e) : n.when == SOON ? "Next" DOT + inTime(e.t) : n.when == ALLDAY ? "Today" DOT "all day" : daysOff(n.day), det = n.when == NOW ? "Started " + at(e.t) : span(e);
+  det += old ? DOT "u" + upd : !n.more ? "" : n.day == td ? DOT + std::to_string(n.more) + " more today" : DOT + std::to_string(n.more) + " more";
   if (n.day == td && width(F20, det) > w && !old && n.more) det.erase(det.size() - 6);   // " today" goes first
   lines(cap, F24S, e.n.empty() ? "Busy" : e.n, det);
 }
-// sideways: a tall card, today's date large at its head, the event in the middle and one quiet line at the foot
+// sideways: a tall card, the event's date large at its head, the event in the middle and one quiet line at the foot
 inline void eventTall(const Rect &r) {
-  using namespace widgets; card(r); int td = widgets::today(), y, m, d, x = r.x + 20, w = r.w - 40; civil(td, y, m, d);
-  text(F16S, x, r.y + 30, caps(std::string(WDAYS[wdayOf(td)], 3)), LEFT, BLACK, 1); text(F52B, x, r.y + 74, std::to_string(d)); text(F20, x, r.y + 118, MONTHS[m - 1]);
+  using namespace widgets; card(r); std::string no = missing(cal.set, cal.at); Next n = widgets::next();
+  int td = widgets::today(), on = cardDay(no.empty(), n), y, m, d, x = r.x + 20, w = r.w - 40; civil(on, y, m, d);
+  text(F16S, x, r.y + 30, caps(std::string(WDAYS[wdayOf(on)], 3)), LEFT, BLACK, 1); text(F52B, x, r.y + 74, std::to_string(d)); text(F20, x, r.y + 118, MONTHS[m - 1]);
   auto two = [&](const Font &f, const char *a, const char *b) { text(f, x, r.y + 176, a); text(f, x, r.y + 204, b); };
-  std::string no = missing(cal.set, cal.at); if (!no.empty()) { std::string l[2]; int k = wrap(F22, no, no == "Set up in the portal" ? 120 : w, 2, l); two(F22, l[0].c_str(), k > 1 ? l[1].c_str() : ""); return; }
-  Next n = widgets::next(); bool old = older(cal.at, 6); std::string foot = "in the next 7 days", l[3];
+  if (!no.empty()) { std::string l[2]; int k = wrap(F22, no, no == "Set up in the portal" ? 120 : w, 2, l); two(F22, l[0].c_str(), k > 1 ? l[1].c_str() : ""); return; }
+  bool old = older(cal.at, 6); std::string foot = "in the next 7 days", l[3];
   if (!n.ev) two(F22S, "Nothing", "coming up");
   else {
     const widgets::Event &e = *n.ev; std::string day = dayName(n.day);
     text(F22S, x, r.y + 176, n.when == NOW ? "Now" : e.all ? "All day" : clockAt(minuteOf(e.t)));
-    text(F20, x, r.y + 202, n.when == NOW ? "until " + (dayOf(e.e) == td ? clockAt(minuteOf(e.e)) : std::string(WDAYS[wdayOf(dayOf(e.e))])) : n.when == SOON ? inTime(e.t) : day);
+    text(F20, x, r.y + 202, n.when == NOW ? "until " + (dayOf(e.e) == td ? clockAt(minuteOf(e.e)) : std::string(WDAYS[wdayOf(dayOf(e.e))])) : n.when == SOON ? inTime(e.t) : daysOff(n.day));
     int k = wrap(F22S, e.n.empty() ? "Busy" : e.n, w, 3, l); for (int i = 0; i < k; i++) text(F22S, x, r.y + 240 + i * 28, l[i]);
     foot = n.more ? std::to_string(n.more) + " more " + (n.day > td + 1 ? "that day" : day) : "";
   }
