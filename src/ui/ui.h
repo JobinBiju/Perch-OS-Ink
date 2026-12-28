@@ -205,6 +205,7 @@ struct Screen {
   virtual bool grey() const { return false; }              // true: needs the four grey levels, so it always full-refreshes
   virtual bool holdsRotation() const { return false; }     // true: the device turning does not turn this screen
   virtual void onBack() {}                                 // called just before the screen is closed by "back"
+  virtual void toStart() {}                                // the swipe home: only Home is asked, to show its first screenful
   virtual bool busy() { return false; }                    // true: slow work is waiting; the board calls work() between events
   virtual void work() {}                                   // one piece of it, a few seconds at most
   virtual ~Screen() {}
@@ -229,7 +230,7 @@ inline void dispatch(const Event &e) {
   if (overlay) { overlay->onEvent(e); return; }
   if (statusSheet && ((e.type == Ev::Swipe && e.arg == DIR_DOWN && e.y < SB_H) || (e.type == Ev::KeyLong && e.arg == hal::ACT_SELECT))) { overlay = statusSheet; overlay->enter(); invalid = true; return; }
   Screen *s = top(); if (!s) return;
-  if (depth >= 2 && homeSwipe(e)) { while (depth >= 2) { top()->onBack(); pop(); } return; }   // from the bottom edge: every screen closes, as "back" would close each, down to Home
+  if (homeSwipe(e)) { while (depth >= 2) { top()->onBack(); pop(); } top()->toStart(); return; }   // from the bottom edge: every screen closes, as "back" would close each, down to Home, and Home shows its first screenful
   if (depth >= 2 && edgeSwipe(e)) { s->onBack(); pop(); return; }   // from the edge: back, whatever the screen does with swipes
   if (s->onEvent(e)) return;
   if (powerKey && e.type == Ev::Key && e.arg == hal::ACT_SELECT) { powerKey(); return; }   // on a board whose Select is also its power button, Home included

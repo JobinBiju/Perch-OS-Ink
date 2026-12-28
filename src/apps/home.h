@@ -53,6 +53,7 @@ struct Home : Paged {
     else if (i == 1) { if (last.valid && openLastBook) openLastBook(); else if (target[0]) push(target[0]); }
     else if (app < NAPPS && target[app]) push(target[app]);
   }
+  void toStart() override { focus = -1; if (page) { page = 0; invalidate(); } }
   bool onEvent(const Event &e) override {   // sideways turns the screen, as up and down do
     if (e.type == Ev::Swipe && (e.arg == DIR_LEFT || e.arg == DIR_RIGHT)) { clamp(); turn(e.arg == DIR_LEFT ? 1 : -1); return true; }
     return Paged::onEvent(e);

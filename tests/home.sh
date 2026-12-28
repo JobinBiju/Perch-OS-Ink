@@ -14,6 +14,11 @@ cal() { rm -rf "$T/root/widgets.json"; printf '{"now":1,"claude":{"set":0},"gith
 $SIM -root $T/root swipe:up expect:text tap:680,104 expect:text >/dev/null
 $SIM -root $T/root swipe:left tap:200,150 expect:none tap:150,360 expect:none tap:420,360 expect:none swipe:down expect:text swipe:down expect:none swipe:right expect:none >/dev/null
 $SIM -root $T/root tap:616,459 expect:text swipe:right expect:text tap:200,280 expect:text >/dev/null   # the dots, and back to the weather card
+# up from the bottom edge is always the first screenful: from the second, from an app opened there or two screens deep; there it does nothing
+for w in rot:0 rot:1; do
+  $SIM -root $T/root $w shot:"$T/h.png" swipe:up expect:text swipe:home expect:text shot:"$T/h1.png" swipe:home expect:none swipe:up open:games open:word swipe:home expect:text shot:"$T/h2.png" >/dev/null
+  cmp -s "$T/h.png" "$T/h1.png" && cmp -s "$T/h.png" "$T/h2.png" || { echo "home test: a swipe up from the bottom edge ends on the first screenful"; exit 1; }
+done
 # by the buttons the focus goes through the first screenful's six items and on to the second's four; there the tenth is the last
 $SIM -root $T/root keylong:next key:next key:next key:next key:next key:next key:next shot:"$T/f7.png" key:next key:next key:next expect:fast key:next expect:none >/dev/null
 $SIM -root $T/root swipe:up keylong:next shot:"$T/g7.png" >/dev/null; cmp -s "$T/f7.png" "$T/g7.png" || { echo "home test: the seventh item is the second screenful's first tile"; exit 1; }

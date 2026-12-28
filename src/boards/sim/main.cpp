@@ -4,6 +4,7 @@
 //   touch:x0,y0,x1,y1,ms     a finger down at x0,y0 for ms milliseconds, moved to x1,y1 and lifted
 //   swipe:left|right|up|down   from the middle of the screen
 //   swipe:back               from the left edge to the right: back, on every screen
+//   swipe:home               up from the bottom edge: Home's first screenful, from every screen
 //   open:photos              the Photos grid
 //   open:connect             the code the Perch app scans (with -sync); invite prints what it says
 //   splash                   the startup screen
@@ -532,6 +533,7 @@ static void run(const char *c, const char *prev) {
   else if (is("touch") && sscanf(v, "%d,%d,%d,%d,%d", &x, &y, &x1, &y1, &ms) == 5) touch(x, y, ms < 1 ? 1 : ms, x1 - x, y1 - y);
   else if (is("long") && sscanf(v, "%d,%d", &x, &y) == 2) touch(x, y, 700);
   else if (is("swipe") && !strcmp(v, "back")) touch(8, ui::H() / 2, 40, 160, 0);
+  else if (is("swipe") && !strcmp(v, "home")) touch(ui::W() / 2, ui::H() - 8, 40, 0, -160);
   else if (is("swipe")) {
     int d = 120, dx = !strcmp(v, "left") ? -d : !strcmp(v, "right") ? d : 0, dy = !strcmp(v, "up") ? -d : !strcmp(v, "down") ? d : 0;
     if (!dx && !dy) fail("unknown direction", c);
